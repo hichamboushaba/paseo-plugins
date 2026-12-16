@@ -2,7 +2,7 @@
 
 Versions match the npm package and the `keep-awake/v<version>` tags.
 
-## Unreleased
+## 0.1.5 - 2026-12-16
 
 ### Changed
 
