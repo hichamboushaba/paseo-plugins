@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { profileIdSchema, type ProfileColor } from "../shared/providers.js";
+import { managedProviderIdSchema, profileIdSchema, type ManagedProviderId, type ProfileColor } from "../shared/providers.js";
 import {
   agentPinSchema,
   pluginSettingsSchema,
@@ -45,9 +45,17 @@ export const storedStateSchema = z.object({
   routingRules: z.array(routingRuleDtoSchema),
   agentPins: z.record(z.string(), agentPinSchema),
   settings: pluginSettingsSchema,
+  /** The account label each profile's sign-in was last seen with, per provider. Partial, so a missing provider is fine. */
+  knownAccounts: z.record(z.string(), z.partialRecord(managedProviderIdSchema, z.string())).default({}),
 });
 
 export type StoredState = z.infer<typeof storedStateSchema>;
+
+export interface KnownAccountUpdate {
+  readonly profileId: string;
+  readonly providerId: ManagedProviderId;
+  readonly label: string;
+}
 
 export interface ProfileInputs {
   readonly id: string;
@@ -180,7 +188,8 @@ export function seedState(now: number): StoredState {
     projectAssignments: {},
     routingRules: [],
     agentPins: {},
-    settings: { showDefaultPill: false },
+    settings: { showDefaultPill: false, dismissedSuggestions: [] },
+    knownAccounts: {},
   };
 }
 
@@ -260,6 +269,7 @@ function transferHostDefaults(state: StoredState, newHolderId: string, now: numb
   previous.preparedError = null;
   previous.resolvedPaths = null;
   previous.updatedAt = now;
+  delete state.knownAccounts[previous.id];
   // Agents pinned to a plain host-default profile keep their native CLI sessions in ~/.claude,
   // ~/.codex and ~/.gemini, so their pins move with the host-default ownership.
   const hadOverrides =
@@ -440,6 +450,8 @@ export const profileDraftOps = {
       profile.resolvedPaths = null;
       profile.preparedSignature = null;
       profile.preparedError = null;
+      // The folders now point at a different sign-in, so the account seen before no longer applies.
+      delete draft.knownAccounts[id];
     }
     return { profile, displacedProfileId };
   },
@@ -450,6 +462,7 @@ export const profileDraftOps = {
     const blocked = removeBlockReason(draft, profile, closed);
     if (blocked !== null) throw storeError("conflict", blocked);
     draft.profiles = draft.profiles.filter((candidate) => candidate.id !== id);
+    delete draft.knownAccounts[id];
     draft.routingRules = draft.routingRules.filter((rule) => rule.profileId !== id);
     for (const [projectId, profileId] of Object.entries(draft.projectAssignments)) {
       if (profileId === id) delete draft.projectAssignments[projectId];
@@ -500,6 +513,13 @@ export const profileDraftOps = {
     profile.preparedSignature = null;
     profile.preparedError = null;
     profile.resolvedPaths = null;
+    delete draft.knownAccounts[id];
+  },
+
+  setKnownAccounts(draft: StoredState, updates: readonly KnownAccountUpdate[]): void {
+    for (const update of updates) {
+      draft.knownAccounts[update.profileId] = { ...draft.knownAccounts[update.profileId], [update.providerId]: update.label };
+    }
   },
 
   setPin(draft: StoredState, pin: AgentPin): void {
@@ -507,8 +527,13 @@ export const profileDraftOps = {
     draft.agentPins[pin.agentId] = pin;
   },
 
-  setSettings(draft: StoredState, patch: Partial<PluginSettings>): PluginSettings {
-    draft.settings = { ...draft.settings, ...patch };
+  setSettings(draft: StoredState, patch: { showDefaultPill?: boolean; dismissSuggestion?: string }): PluginSettings {
+    const { dismissedSuggestions, showDefaultPill } = draft.settings;
+    draft.settings = {
+      showDefaultPill: patch.showDefaultPill ?? showDefaultPill,
+      dismissedSuggestions:
+        patch.dismissSuggestion === undefined ? dismissedSuggestions : [...new Set([...dismissedSuggestions, patch.dismissSuggestion])],
+    };
     return draft.settings;
   },
 };

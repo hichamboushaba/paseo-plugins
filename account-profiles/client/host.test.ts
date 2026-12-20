@@ -7,6 +7,7 @@ import {
   createValueStore,
   focusAgentComposer,
   hasActiveDraftTab,
+  createFocusTracker,
   pickActiveDraftWorkspaceId,
 } from "./host.js";
 
@@ -56,6 +57,17 @@ test("one source subscription feeds every listener, and stopping it ends the sou
   assert.equal(stopped, 1);
 });
 
+test("getState returns null until the source sends a state, then the latest one", () => {
+  const source: { emit?: (state: PluginState) => void } = {};
+  const fanout = createStateFanout((onState) => {
+    source.emit = onState;
+    return () => undefined;
+  });
+  assert.equal(fanout.getState(), null);
+  source.emit?.(STATE);
+  assert.equal(fanout.getState(), STATE);
+});
+
 test("createValueStore notifies listeners only when the value changes", () => {
   const store = createValueStore<string | null>(null);
   let notifications = 0;
@@ -74,45 +86,55 @@ test("createValueStore notifies listeners only when the value changes", () => {
   assert.equal(notifications, 1);
 });
 
-test("hasActiveDraftTab recognizes paseo/draft and paseo/new_tab but ignores active agents", () => {
+test("only a new chat counts as a draft, not the empty new-tab page Paseo reports for unopened workspaces", () => {
   assert.equal(hasActiveDraftTab(layoutWith("paseo/draft")), true);
-  assert.equal(hasActiveDraftTab(layoutWith("paseo/new_tab")), true);
+  assert.equal(hasActiveDraftTab(layoutWith("paseo/new_tab")), false);
   assert.equal(hasActiveDraftTab(layoutWith("paseo/agent")), false);
 });
 
-test("pickActiveDraftWorkspaceId returns the single draft workspace, or the most recently active one, or null when ambiguous", () => {
-  const layouts = new Map<string, PluginWorkspaceLayoutState>([
-    ["ws-agent", layoutWith("paseo/agent")],
-    ["ws-draft-1", layoutWith("paseo/draft")],
-    ["ws-draft-2", layoutWith("paseo/new_tab")],
-  ]);
-  const read = (id: string) => layouts.get(id) ?? null;
+test("a draft belongs to the only workspace showing one, or the one it was opened in", () => {
+  assert.equal(pickActiveDraftWorkspaceId(["a"], null), "a");
+  assert.equal(pickActiveDraftWorkspaceId(["a", "b"], "b"), "b");
+  assert.equal(pickActiveDraftWorkspaceId(["a", "b"], "elsewhere"), null);
+  assert.equal(pickActiveDraftWorkspaceId(["a", "b"], null), null);
+});
 
-  assert.equal(pickActiveDraftWorkspaceId(["ws-agent", "ws-draft-1"], read, new Map()), "ws-draft-1");
-  assert.equal(pickActiveDraftWorkspaceId(["ws-agent"], read, new Map()), null);
-  assert.equal(pickActiveDraftWorkspaceId(["ws-draft-1", "ws-draft-2"], read, new Map()), null);
-  assert.equal(
-    pickActiveDraftWorkspaceId(
-      ["ws-draft-1", "ws-draft-2"],
-      read,
-      new Map([
-        ["ws-draft-1", 100],
-        ["ws-draft-2", 250],
-      ]),
-    ),
-    "ws-draft-2",
-  );
-  assert.equal(
-    pickActiveDraftWorkspaceId(
-      ["ws-draft-1", "ws-draft-2"],
-      read,
-      new Map([
-        ["ws-draft-1", 250],
-        ["ws-draft-2", 250],
-      ]),
-    ),
-    null,
-  );
+test("the focus tracker follows tab switches, and ignores loading layouts and changes to the same tab", () => {
+  const layouts = new Map<string, { focused: string | null; changed: () => void }>();
+  let now = 0;
+  const tracker = createFocusTracker((id) => {
+    const layout = layouts.get(id)!;
+    return {
+      get: () => layoutWith("paseo/draft", layout.focused),
+      subscribe: (listener) => {
+        layout.changed = () => listener({ type: "changed" });
+        return () => {
+          layout.changed = () => undefined;
+        };
+      },
+    };
+  }, () => now);
+  const focus = (id: string, tabId: string | null) => {
+    layouts.get(id)!.focused = tabId;
+    layouts.get(id)!.changed();
+  };
+  layouts.set("a", { focused: "a1", changed: () => undefined });
+  layouts.set("b", { focused: null, changed: () => undefined });
+  tracker.track(["a", "b"]);
+
+  focus("b", "b1");
+  assert.equal(tracker.justSwitchedIn(), null, "a layout that loads is not a switch");
+  focus("a", "a2");
+  focus("b", "b1");
+  assert.equal(tracker.justSwitchedIn(), "a", "a background change keeps the same tab");
+  focus("b", "b2");
+  assert.equal(tracker.justSwitchedIn(), "b");
+  now += 2_001;
+  assert.equal(tracker.justSwitchedIn(), null, "an old switch does not say what is on screen");
+  now = 0;
+  tracker.stop();
+  focus("a", "a3");
+  assert.equal(tracker.justSwitchedIn(), "b");
 });
 
 interface FakeComposer {

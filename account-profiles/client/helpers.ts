@@ -1,7 +1,8 @@
 import { profileIdSchema } from "../shared/providers.js";
-import type { ProfileColor } from "../shared/providers.js";
+import type { ManagedProviderId, ProfileColor } from "../shared/providers.js";
 import { profileNameSchema } from "../shared/types.js";
 import type {
+  AccountChange,
   ProfileDto,
   ProfileResolutionSource,
   ProviderAuthStatus,
@@ -88,6 +89,20 @@ export function joinProfileNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   if (names.length === 2) return `${names[0]} or ${names[1]}`;
   return `${names.slice(0, -1).join(", ")}, or ${names[names.length - 1]}`;
+}
+
+/** "Work in shop-app. Personal in blog." A profile with several projects shows how many instead. */
+export function describeProfilesByProject(previews: readonly { profileName: string; projectName?: string }[]): string {
+  const projects = new Map<string, Set<string>>();
+  for (const { profileName, projectName } of previews) {
+    const names = projects.get(profileName) ?? new Set<string>();
+    if (projectName !== undefined) names.add(projectName);
+    projects.set(profileName, names);
+  }
+  return [...projects]
+    .sort(([, a], [, b]) => a.size - b.size)
+    .map(([profileName, names]) => `${profileName} in ${names.size === 1 ? [...names][0] : `${names.size} projects`}.`)
+    .join(" ");
 }
 
 /** Short description shown beneath a profile option in the composer picker. */
@@ -282,4 +297,13 @@ export function errorMessage(cause: unknown, fallback: string): string {
   // Paseo wraps a plugin's message as "Request failed: <message> requestType=… code=…".
   const message = cause.message.replace(/^Request failed: /u, "").replace(/ requestType=\S+(?: code=\S+)?/gu, "");
   return message === "" ? fallback : message;
+}
+
+/** The account a profile's sign-in was last seen with, when it now shows a different one. Null when nothing changed. */
+export function changedAccountFrom(
+  changes: readonly AccountChange[],
+  profileId: string,
+  providerId: ManagedProviderId,
+): string | null {
+  return changes.find((change) => change.profileId === profileId && change.providerId === providerId)?.from ?? null;
 }

@@ -89,6 +89,14 @@ export function Button({
   );
 }
 
+/**
+ * Buttons at the end of a SettingsSection header. Paseo gives that slot no height, and on phones it squeezes content
+ * without a height of its own, which hides the labels.
+ */
+export function HeaderActions({ children }: { children: ReactNode }) {
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8, height: 30 }}>{children}</View>;
+}
+
 export function toneColor(theme: PluginTheme, tone: AuthTone): string {
   switch (tone) {
     case "success":
@@ -173,6 +181,18 @@ export function WarningBanner({ lines, theme }: { lines: readonly string[]; them
           </Text>
         ))}
       </View>
+    </View>
+  );
+}
+
+/** Warns that a profile's sign-in now shows another account. Pass `onAccept` where the user can accept the change. */
+export function AccountChangeLine({ from, theme, onAccept }: { from: string; theme: PluginTheme; onAccept?: () => void }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+      <Text style={{ flexShrink: 1, color: theme.colors.statusWarning, fontSize: sizes(theme).xs, lineHeight: 17 }}>
+        {`Changed from ${from}. Existing chats now use this account.`}
+      </Text>
+      {onAccept === undefined ? null : <Button label="OK" size="sm" theme={theme} onPress={onAccept} />}
     </View>
   );
 }

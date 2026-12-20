@@ -55,8 +55,8 @@ export function DisplaySettingsScreen({ theme, layout, pluginHost }: PluginSurfa
       >
         <SettingsCard>
           <SettingsSwitch
-            label="Show pill on default profile"
-            hint="When off, the pill shows only for other profiles, or when setup fails."
+            label="Show the default profile"
+            hint="When off, the composer pill and sidebar badge show only other profiles, or a failed setup."
             value={settings?.showDefaultPill ?? false}
             disabled={settings === undefined}
             onValueChange={(value) =>

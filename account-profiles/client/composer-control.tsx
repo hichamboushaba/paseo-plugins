@@ -1,11 +1,12 @@
 import { type PluginComposer, useComposer, useNewWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
 import { Select } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { isManagedProvider, REQUESTED_PROFILE_METADATA_KEY } from "../shared/providers.js";
 import type { ResolvePreview } from "../shared/types.js";
 import {
   AUTO_VALUE,
   formatProfileOptionDescription,
+  describeProfilesByProject,
   formatShortResolutionReason,
   joinProfileNames,
   requestedProfileIdOf,
@@ -40,65 +41,39 @@ export function NewWorkspaceProjectTracker({ pluginHost }: HostProps) {
 /** Composer control for a new chat or the New workspace screen. Running chats keep the profile they were pinned to. */
 export function ProfileComposerControl({ pluginHost }: HostProps) {
   const composer = useComposer();
+  // Read once, as the composer appears: that is the only moment a tab switch says which workspace it is in.
+  const [openedIn] = useState(() => pluginHost.focusTracker.justSwitchedIn());
   if (composer.context === "agent" || !isManagedProvider(composer.agent.provider)) return null;
-  return <ProfileSelect composer={composer} pluginHost={pluginHost} />;
+  return <ProfileSelect composer={composer} pluginHost={pluginHost} openedIn={openedIn} />;
 }
 
-interface DraftWorkspaces {
-  /** Workspaces that could own this draft, most likely first. */
-  candidates: string[];
-  /** The one workspace this draft belongs to, when the layout makes it unambiguous. */
-  picked: string | null;
-}
+const BY_PROJECT_NAME = { groupBy: (workspace: { projectDisplayName: string }) => workspace.projectDisplayName };
 
-/** Which workspaces on this host could own the draft composer this control sits in. */
-function useDraftWorkspaces(pluginHost: PluginHost, enabled: boolean): DraftWorkspaces {
+/** Workspaces that could own the draft composer this control sits in. Just one when the plugin can tell. */
+function useDraftWorkspaces(pluginHost: PluginHost, enabled: boolean, openedIn: string | null): string[] {
   const workspaces = useWorkspaces();
   const workspaceIds = useMemo(() => workspaces.map((ref) => ref.id), [workspaces]);
   const workspaceKey = workspaceIds.join("\n");
-  const activityRef = useRef<Map<string, number>>(new Map());
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    if (!enabled || workspaceIds.length === 0) return;
-    const unsubs: (() => void)[] = [];
-    for (const workspaceId of workspaceIds) {
-      try {
-        unsubs.push(
-          pluginHost.workspaceLayout(workspaceId).subscribe(() => {
-            activityRef.current.set(workspaceId, Date.now());
-            setTick((value) => value + 1);
-          }),
-        );
-      } catch {
-        // This client does not know the workspace's layout; skip it.
-      }
-    }
-    return () => {
-      for (const unsub of unsubs) unsub();
-    };
+    if (!enabled) return;
+    pluginHost.focusTracker.track(workspaceIds);
+    return pluginHost.focusTracker.subscribe(() => setTick((value) => value + 1));
   }, [enabled, pluginHost, workspaceKey]);
 
   return useMemo(() => {
     void tick;
-    if (!enabled) return { candidates: [], picked: null };
-    const readLayout = (workspaceId: string) => {
-      try {
-        return pluginHost.workspaceLayout(workspaceId).get();
-      } catch {
-        return null;
-      }
-    };
-    const picked = pickActiveDraftWorkspaceId(workspaceIds, readLayout, activityRef.current);
-    if (picked !== null) return { candidates: [picked], picked };
-    const drafts = listActiveDraftWorkspaceIds(workspaceIds, readLayout);
+    if (!enabled) return [];
+    const drafts = listActiveDraftWorkspaceIds(workspaceIds, (workspaceId) => pluginHost.workspaceLayout(workspaceId).get());
+    const picked = pickActiveDraftWorkspaceId(drafts, openedIn);
+    if (picked !== null) return [picked];
     // When no layout shows a draft tab, every workspace is a candidate, so the label still names real profiles.
-    const candidates = (drafts.length > 0 ? drafts : workspaceIds).slice(0, MAX_PREVIEW_WORKSPACES);
-    return { candidates, picked: null };
-  }, [enabled, pluginHost, workspaceKey, tick]);
+    return (drafts.length > 0 ? drafts : workspaceIds).slice(0, MAX_PREVIEW_WORKSPACES);
+  }, [enabled, pluginHost, workspaceKey, tick, openedIn]);
 }
 
-type AutoPreview = Pick<ResolvePreview, "profileName" | "source" | "matchedPattern">;
+type AutoPreview = Pick<ResolvePreview, "profileName" | "source" | "matchedPattern"> & { projectName?: string };
 
 interface AutoLabel {
   label: string;
@@ -114,11 +89,11 @@ function autoLabelFor(previews: readonly AutoPreview[]): AutoLabel | null {
   }
   return {
     label: `Auto · ${joinProfileNames(names)}`,
-    description: "Depends on the workspace",
+    description: describeProfilesByProject(previews),
   };
 }
 
-function ProfileSelect({ composer, pluginHost }: HostProps & { composer: PluginComposer }) {
+function ProfileSelect({ composer, pluginHost, openedIn }: HostProps & { composer: PluginComposer; openedIn: string | null }) {
   const state = useAccountProfilesState();
   useStateInvalidationSubscription(pluginHost);
 
@@ -128,7 +103,7 @@ function ProfileSelect({ composer, pluginHost }: HostProps & { composer: PluginC
     pluginHost.getNewWorkspaceProject,
   );
   const isNewWorkspace = composer.context === "new-workspace";
-  const drafts = useDraftWorkspaces(pluginHost, composer.context === "draft");
+  const drafts = useDraftWorkspaces(pluginHost, composer.context === "draft", openedIn);
 
   const profiles = state.data?.profiles ?? [];
   const rules = state.data?.routingRules ?? [];
@@ -142,7 +117,13 @@ function ProfileSelect({ composer, pluginHost }: HostProps & { composer: PluginC
   );
   // Draft: resolve every workspace the draft could belong to, so the label names the profile even when the
   // layout cannot say which workspace is on screen.
-  const many = useResolvePreviews(isNewWorkspace || routingIsTrivial ? [] : drafts.candidates);
+  const many = useResolvePreviews(isNewWorkspace || routingIsTrivial ? [] : drafts);
+
+  const byProject = useWorkspaces(BY_PROJECT_NAME);
+  const projectNames = useMemo(
+    () => new Map(byProject.flatMap((group) => group.items.map((ref) => [ref.id, group.key] as const))),
+    [byProject],
+  );
 
   const autoPreviews: AutoPreview[] = useMemo(() => {
     if (isNewWorkspace) return single.data ? [single.data] : [];
@@ -154,11 +135,11 @@ function ProfileSelect({ composer, pluginHost }: HostProps & { composer: PluginC
     }
     const resolved = many.data;
     if (resolved === undefined) return [];
-    return drafts.candidates.flatMap((workspaceId) => {
+    return drafts.flatMap((workspaceId) => {
       const preview = resolved.get(workspaceId);
-      return preview === undefined ? [] : [preview];
+      return preview === undefined ? [] : [{ ...preview, projectName: projectNames.get(workspaceId) }];
     });
-  }, [isNewWorkspace, single.data, routingIsTrivial, defaultProfile, many.data, drafts.candidates]);
+  }, [isNewWorkspace, single.data, routingIsTrivial, defaultProfile, many.data, drafts, projectNames]);
 
   const loading = isNewWorkspace ? single.isPending : !routingIsTrivial && many.isPending;
   const auto =

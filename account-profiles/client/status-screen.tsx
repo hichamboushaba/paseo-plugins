@@ -3,18 +3,19 @@ import { useAgent } from "@getpaseo/plugin/client";
 import { Loading, ProviderIcon, ScrollView, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { isManagedProvider, MANAGED_PROVIDERS, PROVIDER_DISPLAY_NAMES } from "../shared/providers.js";
-import type { ProfileDto, ProviderStatusMap } from "../shared/types.js";
+import type { AccountChange, ProfileDto, ProviderStatusMap } from "../shared/types.js";
 import { ResolutionBlock, SignInBlock } from "./composer-pill.js";
 import { ContinueInNewChat } from "./continue-chat.js";
 import {
   authStatusTone,
+  changedAccountFrom,
   errorMessage,
   formatAuthDetail,
   formatAuthStatus,
   formatIsolationMode,
 } from "./helpers.js";
 import type { HostProps } from "./host.js";
-import { Badge, Button, CardRow, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
+import { AccountChangeLine, Badge, Button, CardRow, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
 import { useAccountProfilesState, useAgentProfile, useAuthStatus, useStateInvalidationSubscription } from "./state.js";
 
 /** Account Profile screen. Opened with an `agentId`, shows that chat's profile; without one, summarizes all profiles. */
@@ -87,7 +88,12 @@ function AgentProfileStatus({
 
           {signIn !== null && managed !== null ? (
             <CardRow>
-              <SignInBlock providerId={managed} status={signIn} theme={theme} />
+              <SignInBlock
+                providerId={managed}
+                status={signIn}
+                changedFrom={changedAccountFrom(auth.data?.accountChanges ?? [], resolved.profileId, managed)}
+                theme={theme}
+              />
             </CardRow>
           ) : null}
 
@@ -165,7 +171,13 @@ function AllProfiles({ theme, layout, pluginHost }: PluginScreenProps & HostProp
       ) : (
         <View style={{ gap: 12 }}>
           {profiles.map((profile) => (
-            <ProfileSummary key={profile.id} profile={profile} byProvider={auth.data?.byProfile[profile.id]} theme={theme} />
+            <ProfileSummary
+            key={profile.id}
+            profile={profile}
+            byProvider={auth.data?.byProfile[profile.id]}
+            accountChanges={auth.data?.accountChanges ?? []}
+            theme={theme}
+          />
           ))}
         </View>
       )}
@@ -176,10 +188,12 @@ function AllProfiles({ theme, layout, pluginHost }: PluginScreenProps & HostProp
 function ProfileSummary({
   profile,
   byProvider,
+  accountChanges,
   theme,
 }: {
   profile: ProfileDto;
   byProvider: ProviderStatusMap | undefined;
+  accountChanges: readonly AccountChange[];
   theme: PluginTheme;
 }) {
   const sz = sizes(theme);
@@ -197,6 +211,7 @@ function ProfileSummary({
         const status = byProvider?.[providerId];
         if (status === undefined) return null;
         const detail = formatAuthDetail(status);
+        const changedFrom = changedAccountFrom(accountChanges, profile.id, providerId);
         return (
           <CardRow key={providerId} vertical={10} gap={3}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -208,6 +223,11 @@ function ProfileSummary({
             </View>
             {detail === null ? null : (
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, paddingLeft: 23 }}>{detail}</Text>
+            )}
+            {changedFrom === null ? null : (
+              <View style={{ paddingLeft: 23 }}>
+                <AccountChangeLine from={changedFrom} theme={theme} />
+              </View>
             )}
           </CardRow>
         );

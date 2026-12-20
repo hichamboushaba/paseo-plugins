@@ -43,6 +43,16 @@ test("an existing state.json is read as is and never reseeded", async (t) => {
   assert.equal(reopened.snapshot().profiles.length, 2);
 });
 
+test("a state.json saved before dismissed suggestions and account labels existed still loads, with none of either", async (t) => {
+  const { file } = setup(t);
+  const { settings: _settings, knownAccounts: _knownAccounts, ...rest } = seedState(100);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...rest, settings: { showDefaultPill: true } }));
+  const store = await openProfileStore({ filePath: file, now: () => 999 });
+  assert.deepEqual(store.snapshot().settings, { showDefaultPill: true, dismissedSuggestions: [] });
+  assert.deepEqual(store.snapshot().knownAccounts, {});
+});
+
 test("a damaged state.json fails closed: the open throws and the file is left exactly as it was", async (t) => {
   const { file } = setup(t);
   mkdirSync(path.dirname(file), { recursive: true });

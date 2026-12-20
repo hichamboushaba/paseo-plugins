@@ -2,6 +2,7 @@ import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
+  acceptAccountRpc,
   assignProjectRpc,
   cleanupProfileRpc,
   continueInNewChatRpc,
@@ -192,4 +193,8 @@ export function useContinueInNewChat() {
 
 export function useSwitchProfile() {
   return useInvalidatingMutation(useRpc(switchProfileRpc));
+}
+
+export function useAcceptAccount() {
+  return useInvalidatingMutation(useRpc(acceptAccountRpc));
 }

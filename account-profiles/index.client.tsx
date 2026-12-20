@@ -2,11 +2,13 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { bindHost } from "./client/bind-host.js";
 import { NewWorkspaceProjectTracker, ProfileComposerControl } from "./client/composer-control.js";
 import { createProfilePill } from "./client/composer-pill.js";
-import { createStateFanout, createValueStore, type PluginHost } from "./client/host.js";
+import { createFocusTracker, createStateFanout, createValueStore, type PluginHost } from "./client/host.js";
+import { LimitNotice } from "./client/limit-notice.js";
 import { DisplaySettingsScreen } from "./client/settings-display.js";
 import { ProfilesSettingsScreen } from "./client/settings-profiles.js";
 import { RoutingSettingsScreen } from "./client/settings-routing.js";
 import { AccountProfileScreen } from "./client/status-screen.js";
+import { ProfileWorkspaceBadge } from "./client/workspace-badge.js";
 import { watchStateSubscription } from "./shared/rpc.js";
 
 export default function contribute(client: PluginClientContext) {
@@ -22,6 +24,10 @@ export default function contribute(client: PluginClientContext) {
   });
   stops.push(state.stop);
 
+  const focusTracker = createFocusTracker((workspaceId) => client.workspaceLayout(workspaceId));
+  state.subscribe((next) => focusTracker.track(Object.keys(next.workspaceProfiles)));
+  stops.push(focusTracker.stop);
+
   const newWorkspaceProject = createValueStore<string | null>(null);
 
   // Every component below is bound to this host once so Paseo keeps a stable component per registration.
@@ -29,6 +35,7 @@ export default function contribute(client: PluginClientContext) {
     openSettings: (id) => client.openSettings(id),
     composers: (selector) => client.composers(selector),
     workspaceLayout: (workspaceId) => client.workspaceLayout(workspaceId),
+    focusTracker,
     openAgentTab(workspaceId, agentId) {
       try {
         client.workspaceLayout(workspaceId).open({ panelId: "paseo/agent", params: { agentId } });
@@ -38,6 +45,7 @@ export default function contribute(client: PluginClientContext) {
       }
     },
     subscribeState: state.subscribe,
+    getState: state.getState,
     getNewWorkspaceProject: newWorkspaceProject.get,
     setNewWorkspaceProject: newWorkspaceProject.set,
     subscribeNewWorkspaceProject: newWorkspaceProject.subscribe,
@@ -82,7 +90,16 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
   stops.push(client.addComposerItem({ id: "profile", Component: bindHost(ProfileComposerControl, host) }));
+  stops.push(client.addChatFooterItem({ id: "limit-notice", Component: bindHost(LimitNotice, host) }));
   stops.push(client.addComposerPillItem({ id: "profile", title: "Account profile", Component: createProfilePill(host) }));
+  stops.push(
+    client.addWorkspaceRowBadgeItem({
+      id: "profile",
+      title: "Account profile",
+      icon: "Users",
+      Component: bindHost(ProfileWorkspaceBadge, host),
+    }),
+  );
 
   stops.push(
     client.addCommandCenterItem({

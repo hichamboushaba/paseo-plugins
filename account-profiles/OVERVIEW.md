@@ -23,7 +23,7 @@ Config files seeded into an isolated profile are sanitized once on first copy an
 ## Setup and requirements
 
 - Paseo 0.21.6 or later.
-- macOS is the supported and tested platform.
+- macOS is used daily. On Linux the tests pass, but signing in is not verified.
 - Install the Claude Code (`claude`), Codex (`codex`), and Antigravity (`agy`) CLIs on the daemon host for sign-in.
 - Sign in to each provider on a profile using **Sign in** or **Copy command** on the Profiles settings tab.
 - Disable the `zerosub` plugin if installed, as both plugins manage provider login environment variables.
@@ -33,10 +33,12 @@ No account, token, or API key is required for the plugin itself.
 
 ## Capabilities and data access
 
-- **Settings**: three tabs—Profiles, Routing, and Display—for creating and editing profiles, assigning existing CLI logins and defaults, setting per-project assignments and routing rules, testing routing, viewing diagnostics, and toggling default-profile pill visibility.
-- **Composer**: an Account profile picker on new chats and the New workspace screen that previews what **Auto** will resolve to (for example, `Auto · Work`), plus a per-chat pill above running chats showing the active profile, reason, sign-in status, in-place profile switching for idle Claude Code chats, and **Continue in a new chat** with optional conversation carry-over for all providers.
+- **Settings**: three tabs—Profiles, Routing, and Display—for creating and editing profiles, assigning existing CLI logins and defaults, setting per-project assignments and routing rules, accepting suggested folder rules, testing routing, viewing diagnostics, and toggling whether the default profile shows in the composer pill and sidebar badge.
+- **Composer**: an Account profile picker on new chats and the New workspace screen that previews what **Auto** will resolve to (for example, `Auto · Work`), plus a per-chat pill above running chats showing the active profile, reason, sign-in status, in-place profile switching for idle Claude Code chats, and **Continue in a new chat** with optional conversation carry-over for all providers. A chat whose account hit a usage limit shows a notice that offers another profile.
+- **Sidebar**: each workspace row shows the profiles of its open chats.
 - **Usage sidebar**: registers isolated-profile usage sources for Claude Code, Codex, and Antigravity alongside Paseo's own cards for your existing CLI logins. Only signed-in isolated profiles appear, labeled with the profile name and account email. Claude and Codex refresh automatically; Antigravity refreshes on demand.
 - **Commands**: `/profile` slash command (and `/profile settings`) plus Command Center items.
+- **Stored locally**: `state.json` in Paseo's data folder keeps profile settings, routing rules, each chat's profile, and the account email or ID each profile was last signed in with.
 - **Reads**: each profile's provider folders and non-secret account metadata, macOS Keychain entries for isolated Claude profiles (`Claude Code-credentials-*`) or `.credentials.json`, Codex `auth.json` in memory only (tokens are never logged or returned to clients), and Paseo's `config.json` plugin-enable flag for conflict detection.
 - **Runs locally**: `claude auth status --json`, `agy login --status`, `agy usage --json`, `git remote get-url origin` (when Git remote rules exist), `security find-generic-password` (for isolated Claude usage on macOS), and provider login commands when you open a sign-in terminal.
 - **Network requests**: queries Anthropic's OAuth usage endpoint (`api.anthropic.com/api/oauth/usage`) for signed-in isolated Claude profiles and OpenAI's Codex usage endpoint (`chatgpt.com/backend-api/wham/usage`) for signed-in isolated Codex profiles, plus requests made by the provider CLIs themselves.
@@ -51,3 +53,5 @@ No account, token, or API key is required for the plugin itself.
 - Only one profile can own the existing CLI logins at a time.
 - If the same account is signed in on two profiles, a warning is shown because usage quotas are shared per account.
 - Covers Claude Code, Codex, and Antigravity only.
+- Account changes are noticed when sign-in status is checked (when a Profiles screen or a chat's status opens, or on Refresh status), not in the background.
+- The usage-limit notice is kept in memory, so a Paseo restart clears it.

@@ -14,9 +14,11 @@ import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { MANAGED_PROVIDERS, type ManagedProviderId, PROVIDER_DISPLAY_NAMES } from "../shared/providers.js";
 import { getLoginCommandRpc, openLoginTerminalRpc } from "../shared/rpc.js";
-import type { ProfileDto, ProviderAuthStatus, ProviderStatusMap } from "../shared/types.js";
+import type { AccountChange, ProfileDto, ProviderAuthStatus, ProviderStatusMap } from "../shared/types.js";
+import { SuggestedRules } from "./suggested-rules.js";
 import {
   authStatusTone,
+  changedAccountFrom,
   deleteBlockReason,
   errorMessage,
   formatAuthDetail,
@@ -28,11 +30,13 @@ import {
 } from "./helpers.js";
 import type { HostProps } from "./host.js";
 import {
+  AccountChangeLine,
   Badge,
   Button,
   CardRow,
   ColorDot,
   ErrorText,
+  HeaderActions,
   Muted,
   type PluginTheme,
   sizes,
@@ -40,6 +44,7 @@ import {
 } from "./parts.js";
 import { type ProfileModalTarget, ProfileModal } from "./profile-modal.js";
 import {
+  useAcceptAccount,
   useAccountProfilesState,
   useAuthStatus,
   useCleanupProfile,
@@ -160,6 +165,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
 
   return (
     <View style={{ gap: layout.compact ? 16 : 20 }}>
+      <SuggestedRules theme={theme} />
       <WarningBanner lines={warningLines} theme={theme} />
 
       {state.data?.hostReady === false ? (
@@ -198,7 +204,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
         title="Profiles"
         info="Each profile has its own sign-ins, chat history, and CLI settings."
         trailing={
-          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+          <HeaderActions>
             <Button
               label={refreshAuth.isPending ? "Refreshing…" : "Refresh status"}
               icon="RefreshCw"
@@ -219,7 +225,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
               variant="primary"
               onPress={() => setModal({ profile: null, key: nextKey.current++ })}
             />
-          </View>
+          </HeaderActions>
         }
       >
         {profiles.length === 0 ? (
@@ -235,6 +241,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
                 key={profile.id}
                 profile={profile}
                 statuses={auth.data?.byProfile[profile.id]}
+                accountChanges={auth.data?.accountChanges ?? []}
                 theme={theme}
                 compact={layout.compact}
                 navigation={navigation}
@@ -314,6 +321,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
 function ProfileCard({
   profile,
   statuses,
+  accountChanges,
   theme,
   compact,
   navigation,
@@ -325,6 +333,7 @@ function ProfileCard({
 }: {
   profile: ProfileDto;
   statuses: ProviderStatusMap | undefined;
+  accountChanges: readonly AccountChange[];
   theme: PluginTheme;
   compact: boolean;
   navigation: PluginSurfaceProps["navigation"];
@@ -409,6 +418,7 @@ function ProfileCard({
           profile={profile}
           providerId={providerId}
           status={statuses?.[providerId]}
+          changedFrom={changedAccountFrom(accountChanges, profile.id, providerId)}
           theme={theme}
           compact={compact}
           navigation={navigation}
@@ -475,6 +485,7 @@ function ProviderRow({
   profile,
   providerId,
   status,
+  changedFrom,
   theme,
   compact,
   navigation,
@@ -482,6 +493,7 @@ function ProviderRow({
   profile: ProfileDto;
   providerId: ManagedProviderId;
   status: ProviderAuthStatus | undefined;
+  changedFrom: string | null;
   theme: PluginTheme;
   compact: boolean;
   navigation: PluginSurfaceProps["navigation"];
@@ -490,6 +502,7 @@ function ProviderRow({
   const paseo = usePaseo();
   const loginCommand = useRpc(getLoginCommandRpc);
   const openTerminal = useRpc(openLoginTerminalRpc);
+  const acceptAccount = useAcceptAccount();
   const [busy, setBusy] = useState(false);
   const name = PROVIDER_DISPLAY_NAMES[providerId];
   const detail = status === undefined ? null : formatAuthDetail(status);
@@ -556,6 +569,20 @@ function ProviderRow({
             >
               {detail}
             </Text>
+          )}
+          {changedFrom === null ? null : (
+            <View style={{ paddingLeft: 24 }}>
+              <AccountChangeLine
+                from={changedFrom}
+                theme={theme}
+                onAccept={() =>
+                  acceptAccount.mutate(
+                    { profileId: profile.id, providerId },
+                    { onError: (cause) => toast.error(errorMessage(cause, "Could not accept the new account.")) },
+                  )
+                }
+              />
+            </View>
           )}
         </View>
 

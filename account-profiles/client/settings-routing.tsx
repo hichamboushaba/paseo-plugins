@@ -15,8 +15,9 @@ import { resolvePreviewRpc } from "../shared/rpc.js";
 import type { ProfileDto, ResolvePreview, RoutingRuleDto } from "../shared/types.js";
 import { AUTO_VALUE, errorMessage, formatResolutionDetail, formatResolutionSource, formatRuleKind } from "./helpers.js";
 import type { HostProps } from "./host.js";
-import { Badge, Button, CardRow, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
+import { Badge, Button, CardRow, ColorDot, ErrorText, HeaderActions, Muted, type PluginTheme, sizes } from "./parts.js";
 import { type RuleModalTarget, RuleModal } from "./rule-modal.js";
+import { SuggestedRules } from "./suggested-rules.js";
 import {
   useAccountProfilesState,
   useAssignProject,
@@ -101,6 +102,8 @@ export function RoutingSettingsScreen({ theme, layout, pluginHost }: PluginSurfa
 
   return (
     <View style={{ gap: layout.compact ? 16 : 20 }}>
+      <SuggestedRules theme={theme} />
+
       <SettingsSection
         title="Project assignments"
         info="Pick a project's profile, or leave it on Auto to use routing rules."
@@ -140,15 +143,17 @@ export function RoutingSettingsScreen({ theme, layout, pluginHost }: PluginSurfa
         title="Routing rules"
         info="Pick a profile by folder or Git remote. Lower priority numbers are checked first."
         trailing={
-          <Button
-            label="Add rule"
-            icon="Plus"
-            size="sm"
-            variant="primary"
-            theme={theme}
-            disabled={profiles.length === 0}
-            onPress={() => setRuleModal({ rule: null, key: nextKey.current++ })}
-          />
+          <HeaderActions>
+            <Button
+              label="Add rule"
+              icon="Plus"
+              size="sm"
+              variant="primary"
+              theme={theme}
+              disabled={profiles.length === 0}
+              onPress={() => setRuleModal({ rule: null, key: nextKey.current++ })}
+            />
+          </HeaderActions>
         }
       >
         <SettingsCard>

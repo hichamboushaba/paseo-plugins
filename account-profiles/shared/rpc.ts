@@ -35,6 +35,12 @@ export const getAuthStatusRpc = defineRpc({
   output: authStatusResponseSchema,
 });
 
+export const acceptAccountRpc = defineRpc({
+  name: "profiles.accept-account",
+  input: z.object({ profileId: profileIdSchema, providerId: managedProviderIdSchema }).strict(),
+  output: z.object({ accepted: z.literal(true) }),
+});
+
 export const createProfileRpc = defineRpc({
   name: "profiles.create",
   input: z
@@ -87,9 +93,16 @@ export const cleanupProfileRpc = defineRpc({
   output: z.object({ removed: z.boolean(), path: z.string() }),
 });
 
+// Not `pluginSettingsSchema.partial()`: its defaults would fill in every setting left out, so saving one would reset the rest.
 export const updateSettingsRpc = defineRpc({
   name: "settings.update",
-  input: pluginSettingsSchema.partial().strict(),
+  input: z
+    .object({
+      showDefaultPill: z.boolean().optional(),
+      /** Added to the dismissed ones, so two quick dismissals both stick. */
+      dismissSuggestion: z.string().optional(),
+    })
+    .strict(),
   output: z.object({ settings: pluginSettingsSchema }),
 });
 

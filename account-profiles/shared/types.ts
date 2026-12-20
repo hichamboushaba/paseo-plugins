@@ -94,9 +94,19 @@ export const duplicateAccountWarningSchema = z.object({
 });
 export type DuplicateAccountWarning = z.infer<typeof duplicateAccountWarningSchema>;
 
+/** A profile's sign-in for one provider now shows a different account than the one it was last seen with. */
+export const accountChangeSchema = z.object({
+  profileId: profileIdSchema,
+  providerId: managedProviderIdSchema,
+  from: z.string(),
+  to: z.string(),
+});
+export type AccountChange = z.infer<typeof accountChangeSchema>;
+
 export const authStatusResponseSchema = z.object({
   byProfile: z.record(z.string(), providerStatusMapSchema),
   duplicateWarnings: z.array(duplicateAccountWarningSchema),
+  accountChanges: z.array(accountChangeSchema),
 });
 export type AuthStatusResponse = z.infer<typeof authStatusResponseSchema>;
 
@@ -116,6 +126,8 @@ export type HostDiagnostics = z.infer<typeof hostDiagnosticsSchema>;
 
 export const pluginSettingsSchema = z.object({
   showDefaultPill: z.boolean().default(false),
+  /** Suggested routing rules the user dismissed, as `${pattern}=>${profileId}`. */
+  dismissedSuggestions: z.array(z.string()).default([]),
 });
 export type PluginSettings = z.infer<typeof pluginSettingsSchema>;
 
@@ -133,6 +145,8 @@ export const pluginStateSchema = z.object({
   host: hostDiagnosticsSchema.nullable(),
   warnings: z.array(pluginWarningSchema),
   settings: pluginSettingsSchema,
+  /** The profiles of each workspace's open chats, one entry per profile. */
+  workspaceProfiles: z.record(z.string(), z.array(profileIdSchema)),
 });
 export type PluginState = z.infer<typeof pluginStateSchema>;
 
@@ -152,5 +166,7 @@ export const agentProfileViewSchema = z.object({
   managed: z.boolean(),
   pinned: z.boolean(),
   resolved: resolvePreviewSchema.nullable(),
+  /** The chat's last turn failed because its account reached a usage limit. */
+  limitReached: z.boolean(),
 });
 export type AgentProfileView = z.infer<typeof agentProfileViewSchema>;

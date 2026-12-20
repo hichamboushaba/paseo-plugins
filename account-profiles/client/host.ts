@@ -1,4 +1,4 @@
-import type { PluginClientContext, PluginWorkspaceLayoutState } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginWorkspaceLayout, PluginWorkspaceLayoutState } from "@getpaseo/plugin/client";
 import type { PluginState } from "../shared/types.js";
 
 export type SettingsId = "profiles" | "routing" | "display";
@@ -8,10 +8,13 @@ export interface PluginHost {
   openSettings(id: SettingsId): void;
   composers: PluginClientContext["composers"];
   workspaceLayout: PluginClientContext["workspaceLayout"];
+  focusTracker: FocusTracker;
   /** Opens and focuses an agent tab inside its workspace; returns true if the layout accepted it. */
   openAgentTab(workspaceId: string, agentId: string): boolean;
   /** Adds a listener to the host's single state subscription. Returns the function that removes it. */
   subscribeState(listener: (state: PluginState) => void): () => void;
+  /** The latest state from that subscription, or null before the first one arrives. */
+  getState(): PluginState | null;
   /** Tracks the project currently chosen on the New workspace screen for this host. */
   getNewWorkspaceProject(): string | null;
   setNewWorkspaceProject(projectId: string | null): void;
@@ -28,7 +31,9 @@ export interface HostProps {
  */
 export function createStateFanout(open: (onState: (state: PluginState) => void) => () => void) {
   const listeners = new Set<(state: PluginState) => void>();
+  let latest: PluginState | null = null;
   const stop = open((state) => {
+    latest = state;
     for (const listener of [...listeners]) listener(state);
   });
   return {
@@ -38,6 +43,7 @@ export function createStateFanout(open: (onState: (state: PluginState) => void) 
         listeners.delete(listener);
       };
     },
+    getState: (): PluginState | null => latest,
     stop,
   };
 }
@@ -64,16 +70,17 @@ export function createValueStore<T>(initial: T) {
   };
 }
 
-const DRAFT_PANEL_IDS = new Set(["paseo/draft", "paseo/new_tab"]);
+/** Not `paseo/new_tab`: that page has no composer, and Paseo reports one for every workspace this device never opened. */
+const DRAFT_PANEL_ID = "paseo/draft";
 
-/** True when a workspace's layout currently shows a draft or new-chat tab in its focused or active main pane. */
+/** True when a workspace's layout currently shows a new chat in its focused or active main pane. */
 export function hasActiveDraftTab(layout: PluginWorkspaceLayoutState): boolean {
   const activeTabIds = new Set<string>();
   if (layout.focusedTabId !== null) activeTabIds.add(layout.focusedTabId);
   for (const pane of layout.panes) {
     if (pane.kind === "main" && pane.activeTabId !== null) activeTabIds.add(pane.activeTabId);
   }
-  return layout.tabs.some((tab) => activeTabIds.has(tab.id) && DRAFT_PANEL_IDS.has(tab.panelId));
+  return layout.tabs.some((tab) => activeTabIds.has(tab.id) && tab.panelId === DRAFT_PANEL_ID);
 }
 
 /** Every workspace whose layout shows a draft or new-chat tab in a focused or active main pane. */
@@ -88,35 +95,66 @@ export function listActiveDraftWorkspaceIds(
 }
 
 /**
- * Finds the workspace ID whose draft composer is most likely active.
- * - One workspace with an active draft tab -> returns it.
- * - Multiple workspaces with active draft tabs -> prefers the one touched most recently (if recorded),
- *   otherwise returns null so callers never guess the wrong workspace.
+ * The workspace a draft composer belongs to. Paseo does not say, so with several open drafts this takes `openedIn`, the
+ * workspace whose tab opened as the composer appeared. Null when that is unknown, so callers never guess an account.
  */
-export function pickActiveDraftWorkspaceId(
-  workspaceIds: readonly string[],
-  readLayout: (workspaceId: string) => PluginWorkspaceLayoutState | null,
-  lastActivityByWorkspace: ReadonlyMap<string, number>,
-): string | null {
-  const candidates = listActiveDraftWorkspaceIds(workspaceIds, readLayout);
-  if (candidates.length === 0) return null;
-  if (candidates.length === 1) return candidates[0] ?? null;
+export function pickActiveDraftWorkspaceId(draftWorkspaceIds: readonly string[], openedIn: string | null): string | null {
+  if (draftWorkspaceIds.length === 1) return draftWorkspaceIds[0] ?? null;
+  return openedIn !== null && draftWorkspaceIds.includes(openedIn) ? openedIn : null;
+}
 
-  let bestId: string | null = null;
-  let bestAt = -1;
-  let tied = false;
-  for (const id of candidates) {
-    const at = lastActivityByWorkspace.get(id);
-    if (at === undefined) continue;
-    if (at > bestAt) {
-      bestId = id;
-      bestAt = at;
-      tied = false;
-    } else if (at === bestAt) {
-      tied = true;
-    }
-  }
-  return tied ? null : bestId;
+/** How soon after a tab switch a composer must appear to count as the one that switch opened. */
+const JUST_SWITCHED_MS = 2_000;
+
+export interface FocusTracker {
+  /** Starts watching workspaces that are not watched yet. */
+  track(workspaceIds: readonly string[]): void;
+  /** The workspace where the user switched tabs a moment ago, or null. Older switches say nothing about what is on screen. */
+  justSwitchedIn(): string | null;
+  /** Calls `listener` after any watched layout changes. */
+  subscribe(listener: () => void): () => void;
+  stop(): void;
+}
+
+/** Notices tab switches. Runs from plugin start, so it already watches when a new chat opens. */
+export function createFocusTracker(
+  layoutOf: (workspaceId: string) => Pick<PluginWorkspaceLayout, "get" | "subscribe">,
+  now: () => number = Date.now,
+): FocusTracker {
+  const stops = new Map<string, () => void>();
+  const listeners = new Set<() => void>();
+  let last: { workspaceId: string; at: number } | null = null;
+  return {
+    track(workspaceIds) {
+      for (const workspaceId of workspaceIds) {
+        if (stops.has(workspaceId)) continue;
+        const layout = layoutOf(workspaceId);
+        let focusedTabId = layout.get().focusedTabId;
+        stops.set(
+          workspaceId,
+          layout.subscribe(() => {
+            const next = layout.get().focusedTabId;
+            // A change from or to null is a layout loading or closing. Same-tab changes are titles and background work.
+            if (next !== null && focusedTabId !== null && next !== focusedTabId) last = { workspaceId, at: now() };
+            focusedTabId = next;
+            for (const listener of [...listeners]) listener();
+          }),
+        );
+      }
+    },
+    justSwitchedIn: () => (last !== null && now() - last.at <= JUST_SWITCHED_MS ? last.workspaceId : null),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    stop() {
+      for (const stop of stops.values()) stop();
+      stops.clear();
+      listeners.clear();
+    },
+  };
 }
 
 /**

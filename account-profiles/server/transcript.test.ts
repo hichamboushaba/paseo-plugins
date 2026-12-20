@@ -15,6 +15,19 @@ test("buildTranscript keeps only non-empty user and assistant messages", () => {
   assert.equal(result, "User:\nHello\n\nAssistant:\nHi there");
 });
 
+test("buildTranscript carries a message from another chat as a user message", () => {
+  const fromOtherChat = {
+    type: "tool_call",
+    name: "agent_message",
+    agentMessage: { event: "message", sender: "agent-1", text: "Please review the diff" },
+  };
+  const result = buildTranscript([
+    { item: fromOtherChat },
+    { item: { type: "assistant_message", text: "Reviewed" } },
+  ]);
+  assert.equal(result, "User:\nPlease review the diff\n\nAssistant:\nReviewed");
+});
+
 test("buildTranscript returns null when there are no user or assistant messages", () => {
   assert.equal(buildTranscript([{ item: { type: "tool_call", text: "ignored" } }]), null);
   assert.equal(buildTranscript([]), null);

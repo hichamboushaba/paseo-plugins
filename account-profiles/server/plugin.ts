@@ -13,6 +13,7 @@ import type {
 import {
   CONFLICT_ENV_VARS,
   MANAGED_ENV_KEYS,
+  MANAGED_PROVIDERS,
   PARENT_AGENT_LABEL,
   PROVIDER_DISPLAY_NAMES,
   REQUESTED_PROFILE_METADATA_KEY,
@@ -26,6 +27,7 @@ import {
   type ResolverInput,
 } from "../shared/resolver.js";
 import {
+  type AccountChange,
   type AgentPin,
   type AuthStatusResponse,
   type HostDiagnostics,
@@ -39,6 +41,7 @@ import {
   type RoutingRuleDto,
 } from "../shared/types.js";
 import {
+  acceptAccountRpc,
   cleanupProfileRpc,
   continueInNewChatRpc,
   createProfileRpc,
@@ -91,6 +94,7 @@ import {
 } from "./isolation.js";
 import { registerUsageSources } from "./usage-source.js";
 import { type UsagePayload } from "./usage-parsers.js";
+import { isUsageLimitError } from "./usage-limit.js";
 import {
   defaultProfileOf,
   findProfile,
@@ -105,6 +109,7 @@ import {
   requireProfile,
   STATE_FILE_NAME,
   storeError,
+  type KnownAccountUpdate,
   type ProfileStore,
   type StoredProfile,
   type StoredState,
@@ -262,6 +267,51 @@ function sameWrap(a: PluginLaunchWrap, b: PluginLaunchWrap): boolean {
   return a.length === b.length && a.every((part, index) => part === b[index]);
 }
 
+/** The account a signed-in provider shows, by email or else account ID. Null when nobody is signed in. */
+function accountLabelOf(status: ProviderAuthStatus | undefined): string | null {
+  if (status?.status !== "authenticated") return null;
+  const label = status.email ?? status.accountId;
+  return isString(label) ? label : null;
+}
+
+/** False when a profile was deleted, reset or given other folders since `before` was read, so a check of it is out of date. */
+function hasSameSignIn(state: StoredState, before: StoredProfile): boolean {
+  const now = findProfile(state, before.id);
+  return (
+    now !== null &&
+    profileConfigSignature(now) === profileConfigSignature(before) &&
+    // A check of an unprepared profile prepares it, so only a lost preparation means a reset.
+    (before.preparedSignature === null || now.preparedSignature === before.preparedSignature)
+  );
+}
+
+/**
+ * Compares each signed-in account with the one its profile was last seen with. A profile with chats keeps its stored
+ * label until the user accepts the change; one without chats takes the new label. Pure: the caller stores `updates`.
+ */
+function compareAccounts(
+  state: StoredState,
+  profiles: readonly StoredProfile[],
+  byProfile: Readonly<Record<string, ProviderStatusMap>>,
+): { accountChanges: AccountChange[]; updates: KnownAccountUpdate[] } {
+  const accountChanges: AccountChange[] = [];
+  const updates: KnownAccountUpdate[] = [];
+  for (const profile of profiles) {
+    const hasChats = Object.values(state.agentPins).some((pin) => pin.profileId === profile.id);
+    for (const providerId of MANAGED_PROVIDERS) {
+      const label = accountLabelOf(byProfile[profile.id]?.[providerId]);
+      if (label === null) continue;
+      const known = state.knownAccounts[profile.id]?.[providerId];
+      if (known === undefined || !hasChats) {
+        if (known !== label) updates.push({ profileId: profile.id, providerId, label });
+      } else if (known !== label) {
+        accountChanges.push({ profileId: profile.id, providerId, from: known, to: label });
+      }
+    }
+  }
+  return { accountChanges, updates };
+}
+
 /** Creates the Account Profiles server plugin. Every dependency is injectable so tests can drive it without the daemon. */
 export function createServerPlugin(server: PluginServerContext, overrides: Partial<AccountProfilesDeps> = {}): PluginCleanup {
   const deps = resolveDeps(overrides);
@@ -274,6 +324,8 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   let disposed = false;
   let diagnosticsCache: { value: Promise<HostDiagnostics>; expiresAt: number } | null = null;
   const taskChains = new Map<string, Promise<unknown>>();
+  /** Chats whose last turn failed on a usage limit. Kept in memory only: a restart clears them. */
+  const usageLimitedChats = new Set<string>();
 
   function getStore(): Promise<ProfileStore> {
     storePromise ??= openProfileStore({ filePath: stateFile, now: deps.now }).catch((error: unknown) => {
@@ -296,6 +348,23 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       homeDir: deps.homeDir,
       runCommand: deps.runCommand,
     };
+  }
+
+  /** Refuses a profile whose sign-in for one provider has ended. Only that provider is probed. */
+  async function requireSignedIn(profile: StoredProfile, paths: ResolvedProfilePaths, providerId: ManagedProviderId): Promise<void> {
+    const probe = probeDeps();
+    const signIn =
+      providerId === "claude"
+        ? await probeClaudeAuthStatus(paths, probe)
+        : providerId === "codex"
+          ? await probeCodexAuthStatus(paths, probe)
+          : await probeAntigravityAuthStatus(paths, probe);
+    if (signIn.status === "unauthenticated" || signIn.status === "expired") {
+      throw storeError(
+        "conflict",
+        `"${profile.name}" is signed out of ${PROVIDER_DISPLAY_NAMES[providerId]}. Sign in from Settings first.`,
+      );
+    }
   }
 
   /** Creates or refreshes a profile's folders. Records the outcome on the profile and throws when preparation fails. */
@@ -385,17 +454,35 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     return Object.values(state.agentPins).filter((pin) => deps.now() - pin.pinnedAt >= NEW_PIN_MS);
   }
 
-  /** Chats missing from Paseo's list. Good enough to show a count, but the list also leaves out chats whose provider is off. */
-  async function unlistedChats(paseo: PaseoApi, state: StoredState): Promise<Set<string>> {
+  /**
+   * Reads Paseo's chat list once. `closed` holds the settled pins the list leaves out, such as archived chats or chats
+   * whose provider is off, so they count as closed. `workspaceProfiles` holds the profiles of each workspace's open
+   * chats, leaving out subagents. Every page is read whenever any chat is pinned, so no workspace is missed.
+   */
+  async function scanChats(
+    paseo: PaseoApi,
+    state: StoredState,
+  ): Promise<{ closed: Set<string>; workspaceProfiles: Record<string, string[]> }> {
     const closed = new Set(settledPins(state).map((pin) => pin.agentId));
+    const profilesByWorkspace = new Map<string, Set<string>>();
+    const hasPins = Object.keys(state.agentPins).length > 0;
     let cursor: string | undefined;
-    while (closed.size > 0) {
+    while (hasPins) {
       const page = await paseo.agents.list({ includeBackground: true, page: { limit: AGENT_LIST_PAGE_SIZE, cursor } });
-      for (const entry of page.entries) closed.delete(entry.agent.id);
+      for (const entry of page.entries) {
+        closed.delete(entry.agent.id);
+        const pin = state.agentPins[entry.agent.id];
+        const workspaceId = entry.agent.workspaceId;
+        if (pin === undefined || !isString(workspaceId) || entry.agent.labels[PARENT_AGENT_LABEL] !== undefined) continue;
+        const profiles = profilesByWorkspace.get(workspaceId) ?? new Set<string>();
+        profiles.add(pin.profileId);
+        profilesByWorkspace.set(workspaceId, profiles);
+      }
       if (page.pageInfo.nextCursor === null) break;
       cursor = page.pageInfo.nextCursor;
     }
-    return closed;
+    const workspaceProfiles = Object.fromEntries([...profilesByWorkspace].map(([id, profiles]) => [id, [...profiles]]));
+    return { closed, workspaceProfiles };
   }
 
   /** A profile's archived and deleted chats, read one by one so deleting or resetting never overlooks an open chat. */
@@ -412,7 +499,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   async function buildState(paseo: PaseoApi, fresh: boolean): Promise<PluginState> {
     const store = await getStore();
     const snapshot = store.snapshot();
-    const closed = await unlistedChats(paseo, snapshot);
+    const { closed, workspaceProfiles } = await scanChats(paseo, snapshot);
     const host = await hostDiagnostics(fresh);
     const warnings: PluginWarning[] = host.conflictEnvKeys.map((key) => ({
       code: "conflict_env_var",
@@ -433,12 +520,13 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       host,
       warnings,
       settings: snapshot.settings,
+      workspaceProfiles,
     };
   }
 
   async function profileDtoById(paseo: PaseoApi, id: string): Promise<ProfileDto> {
     const snapshot = (await getStore()).snapshot();
-    const closed = await unlistedChats(paseo, snapshot);
+    const { closed } = await scanChats(paseo, snapshot);
     return profileDtoOf(requireProfile(snapshot, id), pinnedAgentCount(snapshot, id, closed));
   }
 
@@ -500,11 +588,19 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   }
 
   async function authStatus(profileId: string | undefined, refresh: boolean): Promise<AuthStatusResponse> {
-    const snapshot = (await getStore()).snapshot();
+    const store = await getStore();
+    const snapshot = store.snapshot();
     const profiles = profileId === undefined ? snapshot.profiles : [requireProfile(snapshot, profileId)];
     const entries = await Promise.all(profiles.map(async (profile) => [profile.id, await authStatusFor(profile, refresh)] as const));
     const byProfile = Object.fromEntries(entries);
-    return { byProfile, duplicateWarnings: duplicateWarnings(byProfile) };
+    const { accountChanges, updates } = compareAccounts(snapshot, profiles, byProfile);
+    if (updates.length > 0) {
+      await store.mutate((draft) => {
+        const checked = profiles.filter((profile) => hasSameSignIn(draft, profile));
+        profileDraftOps.setKnownAccounts(draft, compareAccounts(draft, checked, byProfile).updates);
+      });
+    }
+    return { byProfile, duplicateWarnings: duplicateWarnings(byProfile), accountChanges };
   }
 
   async function locateContext(paseo: PaseoApi, input: { workspaceId: string | null; cwd: string }): Promise<AgentContext> {
@@ -756,12 +852,29 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     return { profile, argv, commandPreview: argv.map(shellQuote).join(" ") };
   }
 
+  /** Drops a chat's usage-limit mark, and tells the watchers only when there was one. */
+  function forgetUsageLimit(agentId: string): void {
+    if (usageLimitedChats.delete(agentId)) publishState();
+  }
+
   const unhooks: Array<() => void> = [
     server.addHook("agent.open.before", async ({ request }, context) => handleAgentOpen(request, context.paseo)),
-    server.addHook("agent.turn.after", async () => {
-      clearAuthCaches();
+    // A chat is pinned before Paseo lists it, so the sidebar badges are refreshed once it appears.
+    server.addHook("agent.create.after", async () => publishState()),
+    server.addHook("agent.turn.before", async ({ agent }) => {
+      forgetUsageLimit(agent.id);
     }),
-    server.addHook("agent.archive.after", async () => publishState()),
+    server.addHook("agent.turn.after", async ({ agent, outcome }) => {
+      clearAuthCaches();
+      if (outcome.kind === "failed" && isUsageLimitError(outcome.error) && !usageLimitedChats.has(agent.id)) {
+        usageLimitedChats.add(agent.id);
+        publishState();
+      }
+    }),
+    server.addHook("agent.archive.after", async ({ agent }) => {
+      usageLimitedChats.delete(agent.id);
+      publishState();
+    }),
   ];
 
   // One state payload is built per change and shared by every watcher, so N watchers cost one build.
@@ -805,6 +918,20 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     const refresh = input.refresh === true;
     if (refresh) clearAuthCaches(input.profileId);
     return authStatus(input.profileId, refresh);
+  });
+
+  server.handle(acceptAccountRpc, async (input) => {
+    const store = await getStore();
+    const profile = requireProfile(store.snapshot(), input.profileId);
+    const label = accountLabelOf((await authStatusFor(profile, false))[input.providerId]);
+    if (label === null) {
+      throw storeError("conflict", `"${profile.name}" is not signed in to ${PROVIDER_DISPLAY_NAMES[input.providerId]}.`);
+    }
+    await store.mutate((draft) => {
+      if (!hasSameSignIn(draft, profile)) throw storeError("conflict", `"${profile.name}" just changed. Refresh the status, then try again.`);
+      profileDraftOps.setKnownAccounts(draft, [{ profileId: profile.id, providerId: input.providerId, label }]);
+    });
+    return { accepted: true as const };
   });
 
   server.handle(createProfileRpc, async (input, context) => {
@@ -962,6 +1089,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   server.handle(getAgentProfileRpc, async (input, context: PluginHandlerContext) => {
     const store = await getStore();
     const state = store.snapshot();
+    const limitReached = usageLimitedChats.has(input.agentId);
     const pin = state.agentPins[input.agentId] as AgentPin | undefined;
     if (pin !== undefined) {
       requirePinnedProfile(state, pin);
@@ -975,13 +1103,14 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
           ruleId: pin.ruleId,
           matchedPattern: pin.matchedPattern,
         }),
+        limitReached,
       };
     }
     const refreshed = await context.paseo.agents.ref(input.agentId).refresh();
     if (refreshed === null) throw storeError("not_found", `No agent with id ${input.agentId}.`);
     const agent = refreshed.agent;
     if (!isManagedProvider(agent.provider)) {
-      return { agentId: input.agentId, managed: false, pinned: false, resolved: null };
+      return { agentId: input.agentId, managed: false, pinned: false, resolved: null, limitReached };
     }
     const resolution = await planAgent(context.paseo, state, {
       reason: null,
@@ -991,14 +1120,14 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       parentAgentId: agent.labels[PARENT_AGENT_LABEL] ?? null,
       requestedProfileId: requestedProfileIdOf(agent.metadata ?? {}),
     });
-    return { agentId: input.agentId, managed: true, pinned: false, resolved: previewOf(state, resolution) };
+    return { agentId: input.agentId, managed: true, pinned: false, resolved: previewOf(state, resolution), limitReached };
   });
 
   server.handle(continueInNewChatRpc, async (input, context: PluginHandlerContext) => {
     const store = await getStore();
     const state = store.snapshot();
     const profile = requireProfile(state, input.profileId);
-    await pathsFor(profile);
+    const paths = await pathsFor(profile);
     const agentRef = context.paseo.agents.ref(input.agentId);
     const refreshed = await agentRef.refresh();
     if (refreshed === null) throw storeError("not_found", `No agent with id ${input.agentId}.`);
@@ -1009,6 +1138,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     if (!isString(source.workspaceId)) {
       throw storeError("invalid", "This chat has no workspace to start a new chat in.");
     }
+    await requireSignedIn(profile, paths, source.provider);
 
     let prompt: string | undefined;
     if (input.carryContext === true) {
@@ -1052,10 +1182,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       throw storeError("invalid", `This chat already uses "${targetProfile.name}".`);
     }
     // Checked before reading the chat, because it can take seconds and a turn could start meanwhile.
-    const signIn = await probeClaudeAuthStatus(targetProfile.resolvedPaths, probeDeps());
-    if (signIn.status === "unauthenticated" || signIn.status === "expired") {
-      throw storeError("conflict", `"${targetProfile.name}" is signed out of Claude Code. Sign in from Settings, then switch.`);
-    }
+    await requireSignedIn(targetProfile, targetProfile.resolvedPaths, "claude");
 
     const agentRef = context.paseo.agents.ref(input.agentId);
     const refreshed = await agentRef.refresh();
@@ -1120,6 +1247,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       );
     }
 
+    forgetUsageLimit(input.agentId);
     return { agentId: input.agentId, profileId: input.profileId, mode: "in_place" as const };
   });
 

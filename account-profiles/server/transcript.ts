@@ -4,6 +4,8 @@ export const TRANSCRIPT_OMISSION_MARKER = "[earlier messages omitted]";
 export interface TranscriptItemLike {
   readonly type: string;
   readonly text?: string;
+  /** A message another chat sent this one. Paseo stores it as a tool call. */
+  readonly agentMessage?: { readonly text?: string };
 }
 
 export interface TranscriptEntryLike {
@@ -11,6 +13,8 @@ export interface TranscriptEntryLike {
 }
 
 function formatMessage(item: TranscriptItemLike): string | null {
+  const agentText = typeof item.agentMessage?.text === "string" ? item.agentMessage.text.trim() : "";
+  if (agentText !== "") return `User:\n${agentText}`;
   if (item.type !== "user_message" && item.type !== "assistant_message") return null;
   const text = typeof item.text === "string" ? item.text.trim() : "";
   if (text === "") return null;

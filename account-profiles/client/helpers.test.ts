@@ -3,7 +3,9 @@ import { test } from "node:test";
 import type { ProfileDto, ProviderAuthStatus } from "../shared/types.js";
 import {
   authStatusTone,
+  changedAccountFrom,
   deleteBlockReason,
+  describeProfilesByProject,
   errorMessage,
   foldersChanged,
   formatAuthDetail,
@@ -251,4 +253,20 @@ test("a failed call reports its message, or the fallback when it has none", () =
 test("a failed call's message loses the wrapper Paseo adds", () => {
   const wrapped = "Request failed: Profile is in use. requestType=plugin.rpc.invoke.request code=handler_error";
   assert.equal(errorMessage(new Error(wrapped), "Could not save."), "Profile is in use.");
+});
+
+test("a changed account is found for its own profile and provider only", () => {
+  const changes = [{ profileId: "work", providerId: "claude" as const, from: "a@x.com", to: "b@x.com" }];
+  assert.equal(changedAccountFrom(changes, "work", "claude"), "a@x.com");
+  assert.equal(changedAccountFrom(changes, "work", "codex"), null);
+  assert.equal(changedAccountFrom(changes, "personal", "claude"), null);
+});
+
+test("when Auto depends on the project, each profile says where it applies", () => {
+  const preview = (profileName: string, projectName: string) => ({ profileName, projectName });
+  assert.equal(describeProfilesByProject([preview("Work", "shop-app"), preview("Personal", "blog")]), "Work in shop-app. Personal in blog.");
+  assert.equal(
+    describeProfilesByProject([preview("Work", "a"), preview("Work", "b"), preview("Work", "b"), preview("Personal", "blog")]),
+    "Personal in blog. Work in 2 projects.",
+  );
 });

@@ -20,6 +20,8 @@
   "type": "module",
   "files": [
     "paseo-plugin.json",
+    "icon.png",
+    "images/",
     "index.client.tsx",
     "index.server.ts",
     "assets/",

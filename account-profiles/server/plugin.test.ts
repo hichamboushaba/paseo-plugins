@@ -8,6 +8,7 @@ import { hashAccountKey } from "@getpaseo/plugin/server/usage";
 import { createServerPlugin, type AccountProfilesDeps } from "./plugin.js";
 import type { RunCommand } from "./auth-probes.js";
 import type { GitRemoteLookup } from "./git-remote.js";
+import { PARENT_AGENT_LABEL } from "../shared/providers.js";
 
 type PaseoApi = PluginHookContext["paseo"];
 type AnyHandler = (input: unknown, context: unknown) => unknown;
@@ -507,8 +508,75 @@ test("archiving a chat keeps its pin, so it reopens on the same profile", async 
   const h = await harness(t);
   await assignWork(h);
   await h.open({ agentId: "arch-1" });
-  await h.hooks.get("agent.archive.after")?.({}, {});
+  await h.hooks.get("agent.archive.after")?.({ agent: { id: "arch-1" }, archivedAt: "2026-12-20T00:00:00Z" }, {});
   assert.equal(h.readState().agentPins["arch-1"].profileId, "work");
+});
+
+test("a turn that hits a usage limit marks its chat until the next turn starts, a switch, or archive", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "limit-1": { id: "limit-1", provider: "claude", cwd: "/repos/app", workspaceId: "ws-1", labels: {}, metadata: {}, model: null, currentModeId: null, thinkingOptionId: null, status: "idle", persistence: null },
+    },
+  });
+  await h.open({ agentId: "limit-1", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+  const limitReached = async () => ((await h.rpc("agent.get-profile", { agentId: "limit-1" })) as { limitReached: boolean }).limitReached;
+  const turnAfter = (message: string) =>
+    h.hooks.get("agent.turn.after")?.({ agent: { id: "limit-1" }, turnId: "t1", outcome: { kind: "failed", error: { message } } }, {});
+
+  await turnAfter("You've hit your weekly limit");
+  assert.equal(await limitReached(), true);
+  await h.hooks.get("agent.turn.before")?.({ agent: { id: "limit-1" }, turnId: "t2" }, {});
+  assert.equal(await limitReached(), false);
+
+  await turnAfter("You've hit your session limit");
+  assert.equal(await limitReached(), true);
+  await h.rpc("agent.switch-profile", { agentId: "limit-1", profileId: "work" });
+  assert.equal(await limitReached(), false);
+
+  await turnAfter("You've hit your usage limit");
+  await h.hooks.get("agent.archive.after")?.({ agent: { id: "limit-1" }, archivedAt: "2026-12-20T00:00:00Z" }, {});
+  assert.equal(await limitReached(), false);
+});
+
+test("a completed turn or a failure that is not a usage limit does not mark a chat", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "ok-1": { id: "ok-1", provider: "codex", cwd: "/repos/app", workspaceId: "ws-1", labels: {}, metadata: {}, model: null, currentModeId: null, thinkingOptionId: null },
+    },
+  });
+  await h.open({ agentId: "ok-1" });
+  const turnAfter = h.hooks.get("agent.turn.after");
+  await turnAfter?.({ agent: { id: "ok-1" }, turnId: "t1", outcome: { kind: "completed" } }, {});
+  await turnAfter?.({ agent: { id: "ok-1" }, turnId: "t2", outcome: { kind: "failed", error: { message: "API Error: 529 overloaded" } } }, {});
+  const view = (await h.rpc("agent.get-profile", { agentId: "ok-1" })) as { limitReached: boolean };
+  assert.equal(view.limitReached, false);
+});
+
+test("agent.continue-with-profile refuses a profile signed out of the chat's provider, and probes only that provider", async (t) => {
+  const probed: string[] = [];
+  const h = await harness(t, {
+    agents: {
+      "src-claude": { id: "src-claude", provider: "claude", cwd: "/repos/app", workspaceId: "ws-1", labels: {}, metadata: {}, model: null, currentModeId: null, thinkingOptionId: null, status: "idle" },
+    },
+    runCommand: async (file, args) => {
+      probed.push(path.basename(file));
+      if (args[0] === "auth") return { exitCode: 0, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
+      throw new Error(`unexpected command ${args.join(" ")}`);
+    },
+  });
+  const claude = path.join(h.binDir, "claude");
+  writeFileSync(claude, "#!/bin/sh\nexit 0\n");
+  chmodSync(claude, 0o755);
+  await h.open({ agentId: "src-claude", provider: "claude" });
+
+  await assert.rejects(
+    h.rpc("agent.continue-with-profile", { agentId: "src-claude", profileId: "work" }),
+    /"Work" is signed out of Claude Code/u,
+  );
+  assert.deepEqual(h.agentCreates, []);
+  assert.ok(probed.length > 0);
+  assert.ok(probed.every((name) => name === "claude"));
 });
 
 test("continue in a new chat opens a chat in the same workspace under the target profile, and leaves the original pinned", async (t) => {
@@ -615,6 +683,112 @@ test("state.watch sends the current state, then a fresh one after each change, a
   assert.ok(events.at(-1)!.state.profiles.some((profile) => profile.id === "scratch"));
   cleanup();
   controller.abort();
+});
+
+test("auth status remembers each profile's account, and a profile with chats reports a changed account until the user accepts it", async (t) => {
+  let email = "a@x.com";
+  const h = await harness(t, {
+    runCommand: async (_file, args) => {
+      if (args[0] !== "auth") throw new Error(`unexpected command ${args.join(" ")}`);
+      return { exitCode: 0, stdout: JSON.stringify({ loggedIn: true, email }), stderr: "" };
+    },
+  });
+  const claude = path.join(h.binDir, "claude");
+  writeFileSync(claude, "#!/bin/sh\nexit 0\n");
+  chmodSync(claude, 0o755);
+  await h.open({ agentId: "chat-1", provider: "claude" });
+  const claudeChanges = async () =>
+    ((await h.rpc("auth.status", { profileId: "personal", refresh: true })) as { accountChanges: unknown[] }).accountChanges;
+
+  assert.deepEqual(await claudeChanges(), []);
+  assert.equal(h.readState().knownAccounts.personal.claude, "a@x.com");
+
+  email = "b@x.com";
+  assert.deepEqual(await claudeChanges(), [
+    { profileId: "personal", providerId: "claude", from: "a@x.com", to: "b@x.com" },
+  ]);
+  assert.equal(h.readState().knownAccounts.personal.claude, "a@x.com");
+
+  await h.rpc("profiles.accept-account", { profileId: "personal", providerId: "claude" });
+  assert.deepEqual(await claudeChanges(), []);
+  assert.equal(h.readState().knownAccounts.personal.claude, "b@x.com");
+});
+
+test("a profile with no chats takes a new account silently, and changing its folders forgets the account", async (t) => {
+  let email = "c@x.com";
+  const h = await harness(t, {
+    runCommand: async (_file, args) => {
+      if (args[0] !== "auth") throw new Error(`unexpected command ${args.join(" ")}`);
+      return { exitCode: 0, stdout: JSON.stringify({ loggedIn: true, email }), stderr: "" };
+    },
+  });
+  const claude = path.join(h.binDir, "claude");
+  writeFileSync(claude, "#!/bin/sh\nexit 0\n");
+  chmodSync(claude, 0o755);
+  const workStatus = () => h.rpc("auth.status", { profileId: "work", refresh: true }) as Promise<{ accountChanges: unknown[] }>;
+
+  assert.deepEqual((await workStatus()).accountChanges, []);
+  assert.equal(h.readState().knownAccounts.work.claude, "c@x.com");
+
+  email = "d@x.com";
+  assert.deepEqual((await workStatus()).accountChanges, []);
+  assert.equal(h.readState().knownAccounts.work.claude, "d@x.com");
+
+  await h.rpc("profiles.update", { id: "work", claudeDirOverride: path.join(h.home, "work-claude") });
+  assert.equal(h.readState().knownAccounts.work, undefined);
+});
+
+test("accepting an account refuses a profile that is signed out of that provider", async (t) => {
+  const h = await harness(t, {
+    runCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ loggedIn: false }), stderr: "" }),
+  });
+  const claude = path.join(h.binDir, "claude");
+  writeFileSync(claude, "#!/bin/sh\nexit 0\n");
+  chmodSync(claude, 0o755);
+
+  await assert.rejects(
+    h.rpc("profiles.accept-account", { profileId: "work", providerId: "claude" }),
+    /"Work" is not signed in to Claude Code/u,
+  );
+  assert.equal(h.readState().knownAccounts.work, undefined);
+});
+
+test("state lists the profiles of each workspace's open chats, leaving out subagents", async (t) => {
+  const chat = (id: string, labels: Record<string, string> = {}): FakeAgentRecord => ({
+    id,
+    provider: "codex",
+    cwd: "/repos/app",
+    workspaceId: "ws-1",
+    labels,
+    metadata: {},
+    model: null,
+    currentModeId: null,
+    thinkingOptionId: null,
+  });
+  const h = await harness(t, {
+    agents: {
+      "chat-a": chat("chat-a"),
+      subagent: chat("subagent", { [PARENT_AGENT_LABEL]: "chat-a" }),
+    },
+  });
+  await h.open({ agentId: "chat-a", metadata: { "account-profiles.requestedProfileId": "work" } });
+  await h.open({
+    agentId: "subagent",
+    labels: { [PARENT_AGENT_LABEL]: "chat-a" },
+    metadata: { "account-profiles.requestedProfileId": "personal" },
+  });
+
+  const { state } = (await h.rpc("state.get", null)) as { state: { workspaceProfiles: Record<string, string[]> } };
+  assert.deepEqual(state.workspaceProfiles, { "ws-1": ["work"] });
+});
+
+test("settings.update changes only the setting it names, so saving dismissed suggestions keeps the default-pill setting", async (t) => {
+  const h = await harness(t);
+  await h.rpc("settings.update", { showDefaultPill: true });
+  const saved = await h.rpc("settings.update", { dismissSuggestion: "~/DevProjects/personal=>personal" });
+  assert.deepEqual(saved, {
+    settings: { showDefaultPill: true, dismissedSuggestions: ["~/DevProjects/personal=>personal"] },
+  });
 });
 
 test("routing preview reports the profile a project would get, and refuses an unknown project", async (t) => {
@@ -1287,4 +1461,33 @@ test("a chat that starts while its profile is being reset keeps its folders", as
   ]);
   assert.equal(existsSync(opened?.env.CLAUDE_CONFIG_DIR ?? ""), true);
   await assert.rejects(h.rpc("profiles.cleanup", { id: "scratch" }), /used by 1 chat/u);
+});
+
+test("a sign-in check that finishes after its profile was reset does not bring back the old account", async (t) => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started: () => void = () => undefined;
+  const probing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const h = await harness(t, {
+    runCommand: async () => {
+      started();
+      await held;
+      return { exitCode: 0, stdout: JSON.stringify({ loggedIn: true, email: "old@example.com" }), stderr: "" };
+    },
+  });
+  const claude = path.join(h.binDir, "claude");
+  writeFileSync(claude, "#!/bin/sh\nexit 0\n");
+  chmodSync(claude, 0o755);
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  const check = h.rpc("auth.status", { profileId: "work", refresh: true });
+  await probing;
+  await h.rpc("profiles.cleanup", { id: "work" });
+  release();
+  await check;
+  assert.equal(h.readState().knownAccounts.work, undefined);
 });

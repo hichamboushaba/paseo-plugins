@@ -15,10 +15,11 @@ import {
   formatIsolationMode,
   formatResolutionDetail,
   formatResolutionSource,
+  changedAccountFrom,
   shouldShowComposerPill,
 } from "./helpers.js";
 import { focusAgentComposer, type HostProps, type PluginHost } from "./host.js";
-import { Badge, Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
+import { AccountChangeLine, Badge, Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
 import { useAccountProfilesState, useAgentProfile, useAuthStatus, useStateInvalidationSubscription } from "./state.js";
 
 /**
@@ -108,7 +109,12 @@ function ProfilePopover({ agentId, theme, close, pluginHost }: PluginComposerPil
               <View style={{ borderTopWidth: 1, borderColor: theme.colors.border, paddingTop: 12, gap: 12 }}>
                 <ResolutionBlock resolution={resolved} theme={theme} />
                 {signIn !== null && managed !== null ? (
-                  <SignInBlock providerId={managed} status={signIn} theme={theme} />
+                  <SignInBlock
+                    providerId={managed}
+                    status={signIn}
+                    changedFrom={changedAccountFrom(auth.data?.accountChanges ?? [], resolved.profileId, managed)}
+                    theme={theme}
+                  />
                 ) : null}
               </View>
 
@@ -177,10 +183,13 @@ export function ResolutionBlock({
 export function SignInBlock({
   providerId,
   status,
+  changedFrom,
   theme,
 }: {
   providerId: ManagedProviderId;
   status: ProviderAuthStatus;
+  /** The account this sign-in was last seen with, when it now shows a different one. */
+  changedFrom: string | null;
   theme: PluginTheme;
 }) {
   const detail = formatAuthDetail(status);
@@ -194,6 +203,7 @@ export function SignInBlock({
         <Badge label={formatAuthStatus(status.status)} tone={authStatusTone(status.status)} theme={theme} />
       </View>
       {detail === null ? null : <Muted theme={theme}>{detail}</Muted>}
+      {changedFrom === null ? null : <AccountChangeLine from={changedFrom} theme={theme} />}
     </View>
   );
 }
