@@ -2,6 +2,12 @@
 
 Versions match the npm package and the `keep-awake/v<version>` tags.
 
+## Unreleased
+
+### Fixed
+
+- On Linux, the GNOME suspend inhibitor is re-acquired promptly when the session manager disappears or restarts, including after an initially failed owner query.
+
 ## 0.1.5 - 2026-12-16
 
 ### Changed
