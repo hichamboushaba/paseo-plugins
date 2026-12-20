@@ -8,6 +8,7 @@ import {
   pluginSettingsSchema,
   profileColorSchema,
   profileNameSchema,
+  profileRemoveBlockReason,
   resolvedProfilePathsSchema,
   routingRuleDtoSchema,
   type AgentPin,
@@ -20,7 +21,7 @@ import {
 export const STATE_FILE_NAME = "state.json";
 const STATE_VERSION = 1;
 
-export const storedProfileSchema = z.object({
+const storedProfileSchema = z.object({
   id: profileIdSchema,
   name: profileNameSchema,
   color: profileColorSchema,
@@ -38,7 +39,7 @@ export const storedProfileSchema = z.object({
 
 export type StoredProfile = z.infer<typeof storedProfileSchema>;
 
-export const storedStateSchema = z.object({
+const storedStateSchema = z.object({
   version: z.literal(STATE_VERSION),
   profiles: z.array(storedProfileSchema),
   projectAssignments: z.record(z.string(), profileIdSchema),
@@ -57,7 +58,7 @@ export interface KnownAccountUpdate {
   readonly label: string;
 }
 
-export interface ProfileInputs {
+interface ProfileInputs {
   readonly id: string;
   readonly name: string;
   readonly color: ProfileColor;
@@ -68,7 +69,7 @@ export interface ProfileInputs {
   readonly agyDirOverride: string | null;
 }
 
-export interface ProfilePatch {
+interface ProfilePatch {
   readonly name?: string;
   readonly color?: ProfileColor;
   readonly usesHostDefaults?: boolean;
@@ -78,7 +79,7 @@ export interface ProfilePatch {
   readonly agyDirOverride?: string | null;
 }
 
-export interface RulePatch {
+interface RulePatch {
   readonly kind?: RoutingRuleKind;
   readonly pattern?: string;
   readonly profileId?: string;
@@ -92,9 +93,9 @@ function blankToNull(value: string | null | undefined): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
-export type StoreErrorCode = "not_found" | "conflict" | "invalid";
+type StoreErrorCode = "not_found" | "conflict" | "invalid";
 
-export interface StoreError extends Error {
+interface StoreError extends Error {
   readonly code: StoreErrorCode;
 }
 
@@ -103,7 +104,7 @@ export function storeError(code: StoreErrorCode, message: string): StoreError {
 }
 
 /** The part of a profile that decides whether its folders were prepared for the current config. */
-export interface ProfileSignatureInput {
+interface ProfileSignatureInput {
   readonly id: string;
   readonly usesHostDefaults: boolean;
   readonly claudeDirOverride: string | null;
@@ -164,15 +165,7 @@ export function requirePinnedProfile(state: StoredState, pin: AgentPin): StoredP
 
 /** Why a profile cannot be deleted or have its folders cleaned up yet, or null when it can. */
 export function removeBlockReason(state: StoredState, profile: StoredProfile, closed: ReadonlySet<string>): string | null {
-  if (profile.isDefault) return `"${profile.name}" is the default profile. Make another profile the default first.`;
-  if (profile.usesHostDefaults) {
-    return `"${profile.name}" uses your existing CLI logins. Give them to another profile first.`;
-  }
-  const count = pinnedAgentCount(state, profile.id, closed);
-  if (count === 0) return null;
-  return count === 1
-    ? `"${profile.name}" is used by 1 chat. Archive it first.`
-    : `"${profile.name}" is used by ${count} chats. Archive them first.`;
+  return profileRemoveBlockReason(profile, pinnedAgentCount(state, profile.id, closed));
 }
 
 /** Seeds the first-run profiles: Personal uses this computer's existing sign-ins, and Work is isolated. */
@@ -194,7 +187,7 @@ export function seedState(now: number): StoredState {
 }
 
 /** Throws when the state breaks a rule the store relies on. Reads and writes both go through this check. */
-export function assertStateInvariants(state: StoredState): void {
+function assertStateInvariants(state: StoredState): void {
   const ids = new Set<string>();
   for (const profile of state.profiles) {
     if (ids.has(profile.id)) throw new Error(`Duplicate account profile id "${profile.id}".`);
@@ -219,7 +212,7 @@ function stateReadError(filePath: string, reason: string): Error {
 }
 
 /** Reads and validates state.json. A missing file seeds the defaults; a damaged file throws and is never overwritten. */
-export async function loadOrSeedState(filePath: string, now: number): Promise<{ state: StoredState; seeded: boolean }> {
+async function loadOrSeedState(filePath: string, now: number): Promise<{ state: StoredState; seeded: boolean }> {
   let raw: string;
   try {
     raw = await fs.readFile(filePath, "utf8");
@@ -246,7 +239,7 @@ export async function loadOrSeedState(filePath: string, now: number): Promise<{ 
 }
 
 /** Writes via a temp file and rename, so a crash never leaves a half-written state.json. */
-export async function writeStateAtomically(filePath: string, state: StoredState): Promise<void> {
+async function writeStateAtomically(filePath: string, state: StoredState): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const staging = `${filePath}.${randomUUID()}.tmp`;

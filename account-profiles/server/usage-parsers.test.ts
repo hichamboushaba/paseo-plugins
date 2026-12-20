@@ -200,23 +200,48 @@ test("parseAntigravityUsageJson turns remaining fractions into used percentages 
         groups: [
           {
             name: "Gemini 2.5 Pro models",
-            buckets: [{ name: "Requests remaining", window: "5h", remaining_fraction: 0.25, reset_time: "2026-12-19T12:00:00Z" }],
+            buckets: [
+              { name: "Requests remaining", window: "5h", remaining_fraction: 0.25, reset_time: "2026-12-19T12:00:00Z" },
+              { name: "Weekly remaining", window: "weekly", remaining_fraction: 1, reset_time: null },
+              { name: "Credits", window: "monthly", remaining_fraction: 0.9, reset_time: null },
+            ],
           },
         ],
       },
     },
   });
-  const payload = parseAntigravityUsageJson(stdout);
-  assert.equal(payload.status, "ok");
-  if (payload.status !== "ok") return;
-  assert.deepEqual(payload.windows, [
+  const report = parseAntigravityUsageJson(stdout);
+  assert.equal(report.status, "available");
+  if (report.status !== "available") return;
+  assert.deepEqual(report.windows, [
     {
-      kind: "five-hour",
       id: "5h-gemini-2-5-pro-models-requests-remaining",
       label: "Gemini 2.5 Pro models: Requests",
-      usedPercent: 75,
+      shortLabel: "5h",
+      summary: true,
+      usedPct: 75,
       resetsAt: "2026-12-19T12:00:00.000Z",
-      model: "Gemini 2.5 Pro",
+      durationSeconds: 18_000,
+      tone: "warning",
+    },
+    {
+      id: "weekly-gemini-2-5-pro-models-weekly-remaining",
+      label: "Gemini 2.5 Pro models: Weekly",
+      shortLabel: "wk",
+      summary: true,
+      usedPct: 0,
+      resetsAt: null,
+      durationSeconds: 604_800,
+      tone: "ok",
+    },
+    {
+      id: "monthly-gemini-2-5-pro-models-credits",
+      label: "Gemini 2.5 Pro models: Credits",
+      shortLabel: undefined,
+      usedPct: 10,
+      resetsAt: null,
+      durationSeconds: undefined,
+      tone: "ok",
     },
   ]);
 });

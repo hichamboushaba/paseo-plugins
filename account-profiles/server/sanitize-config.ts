@@ -70,8 +70,11 @@ function isRemovedClaudeEnvKey(key: string): boolean {
   return CLAUDE_REMOVED_ENV_KEYS.includes(key) || CLAUDE_REMOVED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
-/** Copies a Claude settings.json without plugin, marketplace, login, or credential-bearing keys. */
-export function sanitizeClaudeSettings(rawJson: string): string {
+function sanitizeJsonSettings(
+  rawJson: string,
+  removedTopLevelKeys: readonly string[],
+  isRemovedEnvKey: (key: string) => boolean,
+): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -82,11 +85,9 @@ export function sanitizeClaudeSettings(rawJson: string): string {
 
   const sanitized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(parsed)) {
-    if (CLAUDE_REMOVED_TOP_LEVEL_KEYS.includes(key)) continue;
+    if (removedTopLevelKeys.includes(key)) continue;
     if (key === "env" && isPlainObject(value)) {
-      sanitized.env = Object.fromEntries(
-        Object.entries(value).filter(([envKey]) => !isRemovedClaudeEnvKey(envKey)),
-      );
+      sanitized.env = Object.fromEntries(Object.entries(value).filter(([envKey]) => !isRemovedEnvKey(envKey)));
       continue;
     }
     sanitized[key] = value;
@@ -94,26 +95,14 @@ export function sanitizeClaudeSettings(rawJson: string): string {
   return `${JSON.stringify(sanitized, null, 2)}\n`;
 }
 
+/** Copies a Claude settings.json without plugin, marketplace, login, or credential-bearing keys. */
+export function sanitizeClaudeSettings(rawJson: string): string {
+  return sanitizeJsonSettings(rawJson, CLAUDE_REMOVED_TOP_LEVEL_KEYS, isRemovedClaudeEnvKey);
+}
+
 /** Copies an Antigravity settings.json without account, token, or secret-looking entries. */
 export function sanitizeAntigravitySettings(rawJson: string): string {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch {
-    return "{}\n";
-  }
-  if (!isPlainObject(parsed)) return "{}\n";
-
-  const sanitized: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(parsed)) {
-    if (ANTIGRAVITY_REMOVED_TOP_LEVEL_KEYS.includes(key)) continue;
-    if (key === "env" && isPlainObject(value)) {
-      sanitized.env = Object.fromEntries(Object.entries(value).filter(([envKey]) => !isSecretName(envKey)));
-      continue;
-    }
-    sanitized[key] = value;
-  }
-  return `${JSON.stringify(sanitized, null, 2)}\n`;
+  return sanitizeJsonSettings(rawJson, ANTIGRAVITY_REMOVED_TOP_LEVEL_KEYS, isSecretName);
 }
 
 /** Splits a TOML key or table name on dots that sit outside quotes, and strips the quotes. */

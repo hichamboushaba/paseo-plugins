@@ -2,7 +2,7 @@ import { execFile, type ExecFileException } from "node:child_process";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
-import { hashAccountKey } from "@getpaseo/plugin/server/usage";
+import { hashAccountKey, unavailable, type UsageReport } from "@getpaseo/plugin/server/usage";
 import type { DuplicateAccountWarning, ProviderAuthStatus, ProviderStatusMap, ResolvedProfilePaths } from "../shared/types.js";
 import { MANAGED_PROVIDERS, type ManagedProviderId } from "../shared/providers.js";
 import {
@@ -13,14 +13,11 @@ import {
   parseCodexAuthMetadata,
   type ClaudeOAuthCredentials,
   type CodexAuthMetadata,
-  type UsagePayload,
 } from "./usage-parsers.js";
 
-export interface CommandOptions {
+interface CommandOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly timeoutMs: number;
-  readonly maxBuffer?: number;
-  readonly signal?: AbortSignal;
 }
 
 export interface CommandResult {
@@ -35,10 +32,6 @@ export interface ProbeDeps {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDir: string;
   readonly runCommand: RunCommand;
-}
-
-export interface ProbeOptions {
-  readonly signal?: AbortSignal;
 }
 
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
@@ -61,8 +54,7 @@ export const runCommand: RunCommand = (file, args, options) =>
       {
         env: options.env,
         timeout: options.timeoutMs,
-        maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
-        signal: options.signal,
+        maxBuffer: DEFAULT_MAX_BUFFER,
         encoding: "utf8",
         windowsHide: true,
       },
@@ -137,12 +129,8 @@ function authStatus(
   };
 }
 
-export function unavailableStatus(message: string): ProviderAuthStatus {
-  return authStatus("error", "", { message });
-}
-
 export function providerStatusUnavailable(message: string): ProviderStatusMap {
-  const status = unavailableStatus(message);
+  const status = authStatus("error", "", { message });
   return { claude: status, codex: status, antigravity: status };
 }
 
@@ -175,11 +163,8 @@ const NO_CLAUDE_ACCOUNT: ClaudeAccountFields = {
   organizationType: null,
 };
 
-// Reads only non-secret account fields from .claude.json; a missing file is normal.
-async function readClaudeAccount(paths: ResolvedProfilePaths, homeDir: string): Promise<ClaudeAccountFields> {
-  const file = isolatedClaudeDir(paths, homeDir)
-    ? path.join(paths.claudeDir, ".claude.json")
-    : path.join(homeDir, ".claude.json");
+// Reads only non-secret account fields from a .claude.json file; a missing file is normal.
+async function readClaudeAccountFile(file: string): Promise<ClaudeAccountFields> {
   let raw: string;
   try {
     raw = await fs.readFile(file, "utf8");
@@ -198,17 +183,10 @@ async function readClaudeAccount(paths: ResolvedProfilePaths, homeDir: string): 
 
 /** Reads only the non-secret email from an isolated profile's `.claude.json`. */
 export async function readClaudeEmail(claudeDir: string): Promise<string | null> {
-  let raw: string;
-  try {
-    raw = await fs.readFile(path.join(claudeDir, ".claude.json"), "utf8");
-  } catch {
-    return null;
-  }
-  const oauth = parseJsonRecord(raw)?.oauthAccount;
-  return isRecord(oauth) ? stringOrNull(oauth.emailAddress) : null;
+  return (await readClaudeAccountFile(path.join(claudeDir, ".claude.json"))).emailAddress;
 }
 
-export function claudeKeychainAccount(env: NodeJS.ProcessEnv = process.env): string {
+function claudeKeychainAccount(env: NodeJS.ProcessEnv = process.env): string {
   const user = env.USER || userInfo().username;
   return CLAUDE_KEYCHAIN_ACCOUNT_PATTERN.test(user) ? user : CLAUDE_KEYCHAIN_FALLBACK_ACCOUNT;
 }
@@ -218,7 +196,7 @@ export function claudeKeychainService(claudeDir: string): string {
   return `${CLAUDE_KEYCHAIN_SERVICE_PREFIX}-${hashAccountKey(claudeDir.normalize("NFC")).slice(0, 8)}`;
 }
 
-export async function readClaudeKeychainCredentials(
+async function readClaudeKeychainCredentials(
   service: string,
   account: string,
   deps: { readonly env: NodeJS.ProcessEnv; readonly runCommand: RunCommand; readonly nowMs: number },
@@ -280,11 +258,7 @@ function loginExpiresAtMs(value: unknown): number | null {
   return null;
 }
 
-export async function probeClaudeAuthStatus(
-  paths: ResolvedProfilePaths,
-  deps: ProbeDeps,
-  options: ProbeOptions = {},
-): Promise<ProviderAuthStatus> {
+export async function probeClaudeAuthStatus(paths: ResolvedProfilePaths, deps: ProbeDeps): Promise<ProviderAuthStatus> {
   const claudePath = await resolveExecutableOnPath("claude", pathEnvOf(deps.env));
   if (claudePath === null) return authStatus("not_installed", paths.claudeDir);
 
@@ -293,7 +267,6 @@ export async function probeClaudeAuthStatus(
     result = await deps.runCommand(claudePath, ["auth", "status", "--json"], {
       env: claudeEnv(paths, deps),
       timeoutMs: AUTH_TIMEOUT_MS,
-      signal: options.signal,
     });
   } catch {
     return authStatus("error", paths.claudeDir, { message: "Claude sign-in status could not be checked." });
@@ -309,7 +282,10 @@ export async function probeClaudeAuthStatus(
     return authStatus("error", paths.claudeDir, { message: "Claude sign-in status could not be read." });
   }
 
-  const account = await readClaudeAccount(paths, deps.homeDir);
+  const accountFile = isolatedClaudeDir(paths, deps.homeDir)
+    ? path.join(paths.claudeDir, ".claude.json")
+    : path.join(deps.homeDir, ".claude.json");
+  const account = await readClaudeAccountFile(accountFile);
   const fields = {
     email: stringOrNull(status.email) ?? account.emailAddress,
     accountId: account.accountUuid,
@@ -364,7 +340,6 @@ function antigravityEnv(paths: ResolvedProfilePaths, deps: ProbeDeps): NodeJS.Pr
 export async function probeAntigravityAuthStatus(
   paths: ResolvedProfilePaths,
   deps: ProbeDeps,
-  options: ProbeOptions = {},
 ): Promise<ProviderAuthStatus> {
   const agyPath = await resolveExecutableOnPath("agy", pathEnvOf(deps.env));
   if (agyPath === null) return authStatus("not_installed", paths.agyDataDir);
@@ -374,7 +349,6 @@ export async function probeAntigravityAuthStatus(
     result = await deps.runCommand(agyPath, ["login", "--status"], {
       env: antigravityEnv(paths, deps),
       timeoutMs: AUTH_TIMEOUT_MS,
-      signal: options.signal,
     });
   } catch {
     return authStatus("error", paths.agyDataDir, { message: "Antigravity sign-in status could not be checked." });
@@ -389,29 +363,23 @@ export async function probeAntigravityAuthStatus(
   return authStatus("error", paths.agyDataDir, { message: "Antigravity sign-in status check failed." });
 }
 
-export async function probeAntigravityUsage(
-  paths: ResolvedProfilePaths,
-  deps: ProbeDeps,
-  options: ProbeOptions = {},
-): Promise<UsagePayload> {
+export async function probeAntigravityUsage(paths: ResolvedProfilePaths, deps: ProbeDeps): Promise<UsageReport> {
   const agyPath = await resolveExecutableOnPath("agy", pathEnvOf(deps.env));
-  if (agyPath === null) return { status: "not_installed", accountEmail: null, planLabel: null };
+  if (agyPath === null) return unavailable({ kind: "no_quota", detail: "Antigravity is not installed on this computer." });
 
   let result: CommandResult;
   try {
     result = await deps.runCommand(agyPath, ["usage", "--json"], {
       env: antigravityEnv(paths, deps),
       timeoutMs: ANTIGRAVITY_USAGE_TIMEOUT_MS,
-      maxBuffer: DEFAULT_MAX_BUFFER,
-      signal: options.signal,
     });
   } catch {
-    return { status: "error", message: "Antigravity usage could not be read.", accountEmail: null, planLabel: null };
+    return { status: "error", error: "Antigravity usage could not be read." };
   }
   if (result.exitCode !== 0) {
     return ANTIGRAVITY_USAGE_SIGNED_OUT_PATTERN.test(`${result.stdout}\n${result.stderr}`)
-      ? { status: "unauthenticated", accountEmail: null, planLabel: null }
-      : { status: "error", message: "Antigravity usage command failed.", accountEmail: null, planLabel: null };
+      ? unavailable({ kind: "no_quota", detail: "Sign in to Antigravity to see usage." })
+      : { status: "error", error: "Antigravity usage command failed." };
   }
   return parseAntigravityUsageJson(result.stdout);
 }

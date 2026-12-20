@@ -1,10 +1,11 @@
 import { Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { createRuleRpc, updateRuleRpc } from "../shared/rpc.js";
 import type { ProfileDto, RoutingRuleDto, RoutingRuleKind } from "../shared/types.js";
 import { errorMessage, parsePriority, validateRulePattern } from "./helpers.js";
-import { Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
-import { useCreateRule, useUpdateRule } from "./state.js";
+import { Button, ColorDot, ErrorText, fieldStyle, Muted, type PluginTheme, sizes } from "./parts.js";
+import { useProfileMutation } from "./state.js";
 
 export interface RuleModalTarget {
   /** Null creates a rule. */
@@ -68,8 +69,8 @@ function RuleForm({
   theme: PluginTheme;
   onClose(): void;
 }) {
-  const createRule = useCreateRule();
-  const updateRule = useUpdateRule();
+  const createRule = useProfileMutation(createRuleRpc);
+  const updateRule = useProfileMutation(updateRuleRpc);
   const [kind, setKind] = useState<RoutingRuleKind>(rule?.kind ?? "path_prefix");
   const [pattern, setPattern] = useState(rule?.pattern ?? "");
   const [profileId, setProfileId] = useState(rule?.profileId ?? profiles[0]?.id ?? "");
@@ -98,16 +99,7 @@ function RuleForm({
   };
 
   const sz = sizes(theme);
-  const inputStyle = {
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-    borderRadius: 7,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    color: theme.colors.foreground,
-    fontSize: sz.base,
-  };
+  const inputStyle = fieldStyle(theme);
 
   return (
     <View style={{ gap: 16 }}>

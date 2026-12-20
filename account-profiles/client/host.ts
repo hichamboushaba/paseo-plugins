@@ -1,7 +1,7 @@
 import type { PluginClientContext, PluginWorkspaceLayout, PluginWorkspaceLayoutState } from "@getpaseo/plugin/client";
 import type { PluginState } from "../shared/types.js";
 
-export type SettingsId = "profiles" | "routing" | "display";
+type SettingsId = "profiles" | "routing" | "display";
 
 /** What a bound component receives from the host that created it. One host exists per `contribute` call. */
 export interface PluginHost {
@@ -106,7 +106,7 @@ export function pickActiveDraftWorkspaceId(draftWorkspaceIds: readonly string[],
 /** How soon after a tab switch a composer must appear to count as the one that switch opened. */
 const JUST_SWITCHED_MS = 2_000;
 
-export interface FocusTracker {
+interface FocusTracker {
   /** Starts watching workspaces that are not watched yet. */
   track(workspaceIds: readonly string[]): void;
   /** The workspace where the user switched tabs a moment ago, or null. Older switches say nothing about what is on screen. */

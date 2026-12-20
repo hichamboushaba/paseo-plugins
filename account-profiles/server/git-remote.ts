@@ -1,6 +1,6 @@
 import type { RunCommand } from "./auth-probes.js";
 
-export type GitRemoteResult =
+type GitRemoteResult =
   | { kind: "ok"; url: string }
   /** Not a git repository, or a repository with no `origin` remote. */
   | { kind: "none" }

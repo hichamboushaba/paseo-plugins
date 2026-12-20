@@ -1,4 +1,4 @@
-export interface TurnErrorLike {
+interface TurnErrorLike {
   readonly message: string;
   readonly code?: string;
 }

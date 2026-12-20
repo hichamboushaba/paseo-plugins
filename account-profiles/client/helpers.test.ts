@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ProfileDto, ProviderAuthStatus } from "../shared/types.js";
+import { REQUESTED_PROFILE_METADATA_KEY, requestedProfileIdOf } from "../shared/providers.js";
+import { profileRemoveBlockReason, type ProfileDto, type ProviderAuthStatus } from "../shared/types.js";
 import {
   authStatusTone,
   changedAccountFrom,
-  deleteBlockReason,
   describeProfilesByProject,
   errorMessage,
   foldersChanged,
@@ -20,7 +20,6 @@ import {
   normalizeOverride,
   parsePriority,
   profileColorHex,
-  requestedProfileIdOf,
   shouldShowComposerPill,
   slugifyProfileName,
   validateProfileId,
@@ -188,11 +187,11 @@ test("the default profile's pill stays hidden unless the setting or an error ask
 });
 
 test("deleting or resetting a profile is blocked while it is default, owns host logins, or has pinned chats", () => {
-  assert.match(deleteBlockReason(profile({ isDefault: true })) ?? "", /is the default profile/u);
-  assert.match(deleteBlockReason(profile({ usesHostDefaults: true })) ?? "", /existing CLI logins/u);
-  assert.match(deleteBlockReason(profile({ pinnedAgentCount: 1 })) ?? "", /used by 1 chat\./u);
-  assert.match(deleteBlockReason(profile({ pinnedAgentCount: 2 })) ?? "", /used by 2 chats\./u);
-  assert.equal(deleteBlockReason(profile()), null);
+  assert.match(profileRemoveBlockReason(profile({ isDefault: true }), 0) ?? "", /is the default profile/u);
+  assert.match(profileRemoveBlockReason(profile({ usesHostDefaults: true }), 0) ?? "", /existing CLI logins/u);
+  assert.match(profileRemoveBlockReason(profile(), 1) ?? "", /used by 1 chat\./u);
+  assert.match(profileRemoveBlockReason(profile(), 2) ?? "", /used by 2 chats\./u);
+  assert.equal(profileRemoveBlockReason(profile(), 0), null);
 });
 
 test("changing a folder setting is detected only when it changes the resolved folders", () => {
@@ -238,10 +237,11 @@ test("folder previews and summaries describe host-default and isolated paths cle
 });
 
 test("composer metadata names a profile only when it holds a non-empty string", () => {
-  assert.equal(requestedProfileIdOf("work"), "work");
-  assert.equal(requestedProfileIdOf(""), null);
-  assert.equal(requestedProfileIdOf(null), null);
-  assert.equal(requestedProfileIdOf(3), null);
+  assert.equal(requestedProfileIdOf({ [REQUESTED_PROFILE_METADATA_KEY]: "work" }), "work");
+  assert.equal(requestedProfileIdOf({ [REQUESTED_PROFILE_METADATA_KEY]: "" }), null);
+  assert.equal(requestedProfileIdOf({ [REQUESTED_PROFILE_METADATA_KEY]: null }), null);
+  assert.equal(requestedProfileIdOf({ [REQUESTED_PROFILE_METADATA_KEY]: 3 }), null);
+  assert.equal(requestedProfileIdOf({}), null);
 });
 
 test("a failed call reports its message, or the fallback when it has none", () => {

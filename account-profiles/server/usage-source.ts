@@ -1,5 +1,5 @@
-import type { PluginServerContext, UsageReport, UsageSourceRegistration, UsageWindow as PaseoUsageWindow } from "@getpaseo/plugin/server";
-import { hashAccountKey, toneFromUsedPct, unavailable, type UsageAccount } from "@getpaseo/plugin/server/usage";
+import type { PluginServerContext, UsageReport, UsageSourceRegistration } from "@getpaseo/plugin/server";
+import { hashAccountKey, unavailable, type UsageAccount } from "@getpaseo/plugin/server/usage";
 import { z } from "zod";
 import { profileIdSchema, type ManagedProviderId } from "../shared/providers.js";
 import type { ProviderAuthStatus, ResolvedProfilePaths } from "../shared/types.js";
@@ -9,13 +9,11 @@ import {
   parseRetryAfterMs,
   type ClaudeOAuthCredentials,
   type CodexAuthMetadata,
-  type UsagePayload,
-  type UsageWindow,
 } from "./usage-parsers.js";
 
-export const CLAUDE_USAGE_SOURCE_ID = "account-profiles-claude";
-export const CODEX_USAGE_SOURCE_ID = "account-profiles-codex";
-export const ANTIGRAVITY_USAGE_SOURCE_ID = "account-profiles-antigravity";
+const CLAUDE_USAGE_SOURCE_ID = "account-profiles-claude";
+const CODEX_USAGE_SOURCE_ID = "account-profiles-codex";
+const ANTIGRAVITY_USAGE_SOURCE_ID = "account-profiles-antigravity";
 
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const CLAUDE_OAUTH_BETA = "oauth-2025-04-20";
@@ -40,24 +38,26 @@ export interface UsageSourcesDeps {
   readCodexAuth(codexDir: string): Promise<CodexAuthMetadata | null>;
   /** Cached Antigravity auth status probe (60s TTL in plugin.ts). */
   probeAntigravityAuth(profileId: string, paths: ResolvedProfilePaths): Promise<ProviderAuthStatus>;
-  probeAntigravityUsage(paths: ResolvedProfilePaths): Promise<UsagePayload>;
+  probeAntigravityUsage(paths: ResolvedProfilePaths): Promise<UsageReport>;
   fetch: typeof fetch;
   now: () => number;
 }
 
 const usageInputSchema = z.object({ profileId: profileIdSchema });
 
-const WINDOW_DURATION_SECONDS: Record<UsageWindow["kind"], number | undefined> = {
-  "five-hour": 18_000,
-  weekly: 604_800,
-  custom: undefined,
-};
-
-const WINDOW_SHORT_LABEL: Record<UsageWindow["kind"], string | undefined> = {
-  "five-hour": "5h",
-  weekly: "wk",
-  custom: undefined,
-};
+async function resolveUsagePaths(
+  deps: UsageSourcesDeps,
+  input: unknown,
+  provider: ManagedProviderId,
+): Promise<{ paths: ResolvedProfilePaths } | { report: UsageReport }> {
+  const parsed = usageInputSchema.safeParse(input);
+  if (!parsed.success) return { report: { status: "error", error: "This account profile reference is not valid." } };
+  const paths = await deps.preparedIsolatedPaths(parsed.data.profileId, provider);
+  if (paths === null) {
+    return { report: unavailable({ kind: "no_quota", detail: "This account profile is not ready yet. Try again shortly." }) };
+  }
+  return { paths };
+}
 
 async function fetchWithTimeout(fetchFn: typeof fetch, url: string, headers: Record<string, string>): Promise<Response> {
   const controller = new AbortController();
@@ -69,10 +69,6 @@ async function fetchWithTimeout(fetchFn: typeof fetch, url: string, headers: Rec
   }
 }
 
-function accountLabel(profileName: string, email: string | null): string {
-  return email ? `${profileName} \u00b7 ${email}` : profileName;
-}
-
 function makeAccount(
   provider: ManagedProviderId,
   harness: string,
@@ -81,42 +77,11 @@ function makeAccount(
 ): UsageAccount {
   return {
     key: hashAccountKey(`${provider}:${profile.id}`),
-    label: accountLabel(profile.name, email),
+    label: email ? `${profile.name} \u00b7 ${email}` : profile.name,
     harness,
     provider,
     input: { profileId: profile.id },
   };
-}
-
-/** Maps the Antigravity usage result onto Paseo's usage report. */
-export function usageReportOf(payload: UsagePayload): UsageReport {
-  switch (payload.status) {
-    case "ok":
-      return {
-        status: "available",
-        windows: payload.windows.map((window): PaseoUsageWindow => {
-          const summary = window.kind === "five-hour" || window.kind === "weekly";
-          return {
-            id: window.id,
-            label: window.label,
-            shortLabel: WINDOW_SHORT_LABEL[window.kind],
-            ...(summary ? { summary: true } : {}),
-            usedPct: window.usedPercent,
-            resetsAt: window.resetsAt,
-            durationSeconds: WINDOW_DURATION_SECONDS[window.kind],
-            tone: toneFromUsedPct(window.usedPercent),
-          };
-        }),
-      };
-    case "not_installed":
-      return unavailable({ kind: "no_quota", detail: "Antigravity is not installed on this computer." });
-    case "unauthenticated":
-      return unavailable({ kind: "no_quota", detail: "Sign in to Antigravity to see usage." });
-    case "expired":
-      return unavailable({ kind: "no_quota", detail: "The Antigravity sign-in has expired." });
-    case "error":
-      return { status: "error", error: payload.message };
-  }
 }
 
 export function claudeUsageSource(deps: UsageSourcesDeps): UsageSourceRegistration {
@@ -142,13 +107,9 @@ export function claudeUsageSource(deps: UsageSourcesDeps): UsageSourceRegistrati
       return accounts;
     },
     async fetch(input): Promise<UsageReport> {
-      const parsed = usageInputSchema.safeParse(input);
-      if (!parsed.success) return { status: "error", error: "This account profile reference is not valid." };
-      const paths = await deps.preparedIsolatedPaths(parsed.data.profileId, "claude");
-      if (paths === null) {
-        return unavailable({ kind: "no_quota", detail: "This account profile is not ready yet. Try again shortly." });
-      }
-      const creds = await deps.readClaudeCredentials(paths);
+      const target = await resolveUsagePaths(deps, input, "claude");
+      if ("report" in target) return target.report;
+      const creds = await deps.readClaudeCredentials(target.paths);
       if (creds === null) {
         return unavailable({ kind: "no_quota", detail: "Sign in to Claude Code for this profile to see usage." });
       }
@@ -220,13 +181,9 @@ export function codexUsageSource(deps: UsageSourcesDeps): UsageSourceRegistratio
       return accounts;
     },
     async fetch(input): Promise<UsageReport> {
-      const parsed = usageInputSchema.safeParse(input);
-      if (!parsed.success) return { status: "error", error: "This account profile reference is not valid." };
-      const paths = await deps.preparedIsolatedPaths(parsed.data.profileId, "codex");
-      if (paths === null) {
-        return unavailable({ kind: "no_quota", detail: "This account profile is not ready yet. Try again shortly." });
-      }
-      const auth = await deps.readCodexAuth(paths.codexDir);
+      const target = await resolveUsagePaths(deps, input, "codex");
+      if ("report" in target) return target.report;
+      const auth = await deps.readCodexAuth(target.paths.codexDir);
       if (auth === null) return { status: "error", error: "Codex sign-in file could not be read." };
       if (auth.kind === "unauthenticated") {
         return unavailable({ kind: "no_quota", detail: "Sign in to Codex for this profile to see usage." });
@@ -308,13 +265,9 @@ export function antigravityUsageSource(deps: UsageSourcesDeps): UsageSourceRegis
       return accounts;
     },
     async fetch(input): Promise<UsageReport> {
-      const parsed = usageInputSchema.safeParse(input);
-      if (!parsed.success) return { status: "error", error: "This account profile reference is not valid." };
-      const paths = await deps.preparedIsolatedPaths(parsed.data.profileId, "antigravity");
-      if (paths === null) {
-        return unavailable({ kind: "no_quota", detail: "This account profile is not ready yet. Try again shortly." });
-      }
-      return usageReportOf(await deps.probeAntigravityUsage(paths));
+      const target = await resolveUsagePaths(deps, input, "antigravity");
+      if ("report" in target) return target.report;
+      return deps.probeAntigravityUsage(target.paths);
     },
   };
 }

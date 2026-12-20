@@ -10,17 +10,18 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
+import { updateSettingsRpc } from "../shared/rpc.js";
 import { errorMessage } from "./helpers.js";
 import type { HostProps } from "./host.js";
 import { Badge, CardRow, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
-import { useAccountProfilesState, useStateInvalidationSubscription, useUpdateSettings } from "./state.js";
+import { useAccountProfilesState, useProfileMutation, useStateInvalidationSubscription } from "./state.js";
 
 const REQUIRE_COMMAND = "paseo plugin require account-profiles";
 
 export function DisplaySettingsScreen({ theme, layout, pluginHost }: PluginSurfaceProps & HostProps) {
   const state = useAccountProfilesState();
   useStateInvalidationSubscription(pluginHost);
-  const updateSettings = useUpdateSettings();
+  const updateSettings = useProfileMutation(updateSettingsRpc);
   const toast = useToast();
 
   if (state.isPending) return <Loading />;

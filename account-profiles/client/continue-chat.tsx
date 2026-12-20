@@ -2,12 +2,13 @@ import { useAgent } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Switch, Text, View } from "react-native";
+import { continueInNewChatRpc, switchProfileRpc } from "../shared/rpc.js";
 import type { ProfileDto } from "../shared/types.js";
 import { errorMessage } from "./helpers.js";
 import { Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
-import { useContinueInNewChat, useSwitchProfile } from "./state.js";
+import { useProfileMutation } from "./state.js";
 
-export interface ContinuedChat {
+interface ContinuedChat {
   newAgentId: string;
   workspaceId: string;
   profile: ProfileDto;
@@ -36,8 +37,8 @@ export function ContinueInNewChat({
 }) {
   const provider = useAgent(agentId, (agent) => agent.provider);
   const status = useAgent(agentId, (agent) => agent.status);
-  const switchProfile = useSwitchProfile();
-  const continueInNewChat = useContinueInNewChat();
+  const switchProfile = useProfileMutation(switchProfileRpc);
+  const continueInNewChat = useProfileMutation(continueInNewChatRpc);
 
   const [switchTarget, setSwitchTarget] = useState<ProfileDto | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -100,39 +101,19 @@ export function ContinueInNewChat({
             <View style={{ gap: 6 }}>
               <Muted theme={theme}>{isBusy ? busyHint : "Keeps this chat and its history."}</Muted>
               {others.map((profile) => (
-                <Pressable
+                <ProfileActionRow
                   key={profile.id}
-                  accessibilityRole="button"
+                  profile={profile}
+                  icon="RefreshCw"
                   accessibilityLabel={`Switch this chat to ${profile.name}`}
-                  accessibilityState={{ disabled: isBusy }}
                   disabled={isBusy}
+                  theme={theme}
                   onPress={() => {
                     setSwitchError(null);
                     setContinueTarget(null);
                     setSwitchTarget(profile);
                   }}
-                  style={({ pressed }) => ({
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    borderWidth: 1,
-                    borderColor: theme.colors.border,
-                    backgroundColor: theme.colors.surface2,
-                    borderRadius: 7,
-                    paddingHorizontal: 12,
-                    paddingVertical: 8,
-                    opacity: isBusy ? 0.45 : pressed ? 0.75 : 1,
-                  })}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <ColorDot color={profile.color} theme={theme} size={9} />
-                    <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
-                      {profile.name}
-                    </Text>
-                  </View>
-                  <Icon name="RefreshCw" size={14} color={theme.colors.foregroundMuted} />
-                </Pressable>
+                />
               ))}
             </View>
           ) : (
@@ -203,37 +184,18 @@ export function ContinueInNewChat({
           <View style={{ gap: 6 }}>
             <Muted theme={theme}>{`This chat stays on ${currentProfile.name}.`}</Muted>
             {others.map((profile) => (
-              <Pressable
+              <ProfileActionRow
                 key={profile.id}
-                accessibilityRole="button"
+                profile={profile}
+                icon="ArrowRight"
                 accessibilityLabel={`Continue in a new chat on ${profile.name}`}
+                theme={theme}
                 onPress={() => {
                   setContinueError(null);
                   setSwitchTarget(null);
                   setContinueTarget(profile);
                 }}
-                style={({ pressed }) => ({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  borderWidth: 1,
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.surface2,
-                  borderRadius: 7,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  opacity: pressed ? 0.75 : 1,
-                })}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <ColorDot color={profile.color} theme={theme} size={9} />
-                  <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
-                    {profile.name}
-                  </Text>
-                </View>
-                <Icon name="ArrowRight" size={14} color={theme.colors.foregroundMuted} />
-              </Pressable>
+              />
             ))}
           </View>
         ) : (
@@ -268,5 +230,52 @@ export function ContinueInNewChat({
         )}
       </View>
     </View>
+  );
+}
+
+function ProfileActionRow({
+  profile,
+  icon,
+  accessibilityLabel,
+  disabled = false,
+  theme,
+  onPress,
+}: {
+  profile: ProfileDto;
+  icon: string;
+  accessibilityLabel: string;
+  disabled?: boolean;
+  theme: PluginTheme;
+  onPress(): void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface2,
+        borderRadius: 7,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
+      })}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <ColorDot color={profile.color} theme={theme} size={9} />
+        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}>
+          {profile.name}
+        </Text>
+      </View>
+      <Icon name={icon} size={14} color={theme.colors.foregroundMuted} />
+    </Pressable>
   );
 }

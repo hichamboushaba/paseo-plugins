@@ -18,6 +18,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   REQUESTED_PROFILE_METADATA_KEY,
   isManagedProvider,
+  requestedProfileIdOf,
   type ManagedProviderId,
 } from "../shared/providers.js";
 import {
@@ -64,7 +65,7 @@ import {
 } from "../shared/rpc.js";
 import { createGitRemoteLookup, type GitRemoteLookup } from "./git-remote.js";
 import { copyClaudeSession } from "./claude-session.js";
-import { buildTranscript, fillsTranscript, wrapHandoffPrompt, type TranscriptEntryLike } from "./transcript.js";
+import { readTranscript, wrapHandoffPrompt } from "./transcript.js";
 import {
   detectZeroSubActive,
   duplicateWarnings,
@@ -93,7 +94,6 @@ import {
   type ProfilePathInput,
 } from "./isolation.js";
 import { registerUsageSources } from "./usage-source.js";
-import { type UsagePayload } from "./usage-parsers.js";
 import { isUsageLimitError } from "./usage-limit.js";
 import {
   defaultProfileOf,
@@ -140,10 +140,8 @@ const DIAGNOSTICS_CACHE_MS = 5_000;
 const AUTH_CACHE_MS = 30_000;
 const AGY_USAGE_AUTH_CACHE_MS = 60_000;
 const PREPARE_RETRY_MS = 60_000;
-const HANDOFF_PAGE_SIZE = 200;
 const AGENT_LIST_PAGE_SIZE = 200;
 const NEW_PIN_MS = 60_000;
-const HANDOFF_MAX_PAGES = 10;
 const EMPTY_CONTEXT: AgentContext = { projectId: null, workspaceDir: null, projectRootPath: null, paths: [] };
 
 interface AgentContext {
@@ -154,7 +152,7 @@ interface AgentContext {
   readonly paths: readonly string[];
 }
 
-export function resolveDeps(overrides: Partial<AccountProfilesDeps> = {}): AccountProfilesDeps {
+function resolveDeps(overrides: Partial<AccountProfilesDeps> = {}): AccountProfilesDeps {
   const env = overrides.env ?? process.env;
   const homeDir = overrides.homeDir ?? os.homedir();
   const paseoHome = overrides.paseoHome ?? (env.PASEO_HOME && env.PASEO_HOME !== "" ? env.PASEO_HOME : path.join(homeDir, ".paseo"));
@@ -229,29 +227,10 @@ function previewOf(state: StoredState, resolution: ProfileResolution): ResolvePr
   };
 }
 
-/** The profile a composer asked for. Only a non-empty string is a request; anything else is Auto. */
-function requestedProfileIdOf(metadata: Readonly<Record<string, unknown>>): string | null {
-  const value = metadata[REQUESTED_PROFILE_METADATA_KEY];
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
 /** Expands a leading `~` to the home folder, so a folder typed as `~/Work` matches the same rules as its absolute path. */
 function expandHomeDir(value: string, homeDir: string): string {
   if (value === "~") return homeDir;
   return value.startsWith("~/") ? path.join(homeDir, value.slice(2)) : value;
-}
-
-/** A chat's recent messages. Reads back page by page, because one turn full of tool calls can take up a whole page. */
-async function readTranscript(timeline: ReturnType<PaseoApi["agents"]["ref"]>["timeline"]): Promise<string | null> {
-  let entries: TranscriptEntryLike[] = [];
-  let page = await timeline.refetch({ direction: "tail", limit: HANDOFF_PAGE_SIZE });
-  for (let pages = 1; ; pages++) {
-    // A rewind while paging makes Paseo answer with the newest page again instead of the older one asked for.
-    entries = page.reset ? [...page.entries] : [...page.entries, ...entries];
-    if (!page.hasOlder || page.startCursor === null) return buildTranscript(entries);
-    if (pages === HANDOFF_MAX_PAGES || fillsTranscript(entries)) return buildTranscript(entries, { hasOlder: true });
-    page = await timeline.refetch({ direction: "before", cursor: page.startCursor, limit: HANDOFF_PAGE_SIZE });
-  }
 }
 
 const RESTORE_REASONS = ["resume", "refresh", "import"] as const;
@@ -516,7 +495,6 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       profiles: snapshot.profiles.map((profile) => profileDtoOf(profile, pinnedAgentCount(snapshot, profile.id, closed))),
       projectAssignments: { ...snapshot.projectAssignments },
       routingRules: snapshot.routingRules,
-      hostReady: true,
       host,
       warnings,
       settings: snapshot.settings,
@@ -1097,12 +1075,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
         agentId: input.agentId,
         managed: true,
         pinned: true,
-        resolved: previewOf(state, {
-          profileId: pin.profileId,
-          source: pin.source,
-          ruleId: pin.ruleId,
-          matchedPattern: pin.matchedPattern,
-        }),
+        resolved: previewOf(state, pin),
         limitReached,
       };
     }
@@ -1257,15 +1230,14 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   });
 
   server.handle(openLoginTerminalRpc, async (input, context: PluginHandlerContext) => {
-    const { profile, argv, commandPreview } = await loginFor(input.profileId, input.providerId);
-    if (input.printOnly === true) return { terminalId: null, argv, commandPreview };
+    const { profile, argv } = await loginFor(input.profileId, input.providerId);
     const terminal = await context.paseo.workspaces.ref(input.workspaceId).terminals.create({
       name: `Sign in: ${profile.name} · ${PROVIDER_DISPLAY_NAMES[input.providerId]}`,
       command: argv[0],
       args: argv.slice(1),
       size: { rows: 30, cols: 100 },
     });
-    return { terminalId: terminal.id, argv, commandPreview };
+    return { terminalId: terminal.id };
   });
 
   registerUsageSources(server, {
@@ -1281,7 +1253,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     readClaudeEmail,
     readCodexAuth: (codexDir) => readCodexAuth(codexDir, deps.now()),
     probeAntigravityAuth: antigravityUsageAuth,
-    probeAntigravityUsage: (paths): Promise<UsagePayload> => probeAntigravityUsage(paths, probeDeps()),
+    probeAntigravityUsage: (paths) => probeAntigravityUsage(paths, probeDeps()),
     fetch: deps.fetch,
     now: deps.now,
   });

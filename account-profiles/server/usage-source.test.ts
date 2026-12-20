@@ -43,7 +43,10 @@ function baseDeps(profiles: IsolatedProfile[], overrides: Partial<UsageSourcesDe
     readClaudeEmail: async () => null,
     readCodexAuth: async () => ({ kind: "unauthenticated" }),
     probeAntigravityAuth: async () => makeAuth("unauthenticated"),
-    probeAntigravityUsage: async () => ({ status: "unauthenticated", accountEmail: null, planLabel: null }),
+    probeAntigravityUsage: async () => ({
+      status: "unavailable",
+      problem: { kind: "no_quota", detail: "Sign in to Antigravity to see usage." },
+    }),
     fetch: async () => {
       throw new Error("unexpected fetch");
     },
@@ -327,13 +330,11 @@ test("antigravityUsageSource filters global to authenticated profiles and serves
     baseDeps([work, idle], {
       probeAntigravityAuth: async (id) => (id === "work" ? makeAuth("authenticated", "agy@acme.test") : makeAuth("unauthenticated")),
       probeAntigravityUsage: async () => ({
-        status: "ok",
-        accountEmail: null,
-        planLabel: null,
+        status: "available",
         windows: [
-          { kind: "five-hour", id: "5h-g", label: "Gemini: 5h", usedPercent: 20, resetsAt: null, model: "Gemini" },
-          { kind: "weekly", id: "wk-g", label: "Gemini: wk", usedPercent: 60, resetsAt: null, model: "Gemini" },
-          { kind: "custom", id: "cu-g", label: "Gemini: custom", usedPercent: 10, resetsAt: null, model: "Gemini" },
+          { id: "5h-g", label: "Gemini: 5h", shortLabel: "5h", summary: true, usedPct: 20, resetsAt: null, durationSeconds: 18_000, tone: "ok" },
+          { id: "wk-g", label: "Gemini: wk", shortLabel: "wk", summary: true, usedPct: 60, resetsAt: null, durationSeconds: 604_800, tone: "ok" },
+          { id: "cu-g", label: "Gemini: custom", shortLabel: undefined, usedPct: 10, resetsAt: null, durationSeconds: undefined, tone: "ok" },
         ],
       }),
     }),

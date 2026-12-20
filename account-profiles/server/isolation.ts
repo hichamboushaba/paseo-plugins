@@ -20,7 +20,7 @@ export interface ProfilePathInput {
   readonly agyDirOverride: string | null;
 }
 
-export interface ProfileLayout {
+interface ProfileLayout {
   readonly paths: ResolvedProfilePaths;
   readonly normalizedOverrides: {
     readonly claudeDirOverride: string | null;
@@ -29,7 +29,7 @@ export interface ProfileLayout {
   };
 }
 
-export interface PreparedProfile extends ProfileLayout {
+interface PreparedProfile extends ProfileLayout {
   readonly shimPath: string;
   readonly wrapPath: string;
 }
@@ -86,7 +86,7 @@ export function needsIsolation(profile: ProfilePathInput, providerId: ManagedPro
   return !profile.usesHostDefaults || providerOverride(profile, providerId) !== null;
 }
 
-export function providerOverride(profile: ProfilePathInput, providerId: ManagedProviderId): string | null {
+function providerOverride(profile: ProfilePathInput, providerId: ManagedProviderId): string | null {
   switch (providerId) {
     case "claude":
       return profile.claudeDirOverride;
@@ -97,14 +97,18 @@ export function providerOverride(profile: ProfilePathInput, providerId: ManagedP
   }
 }
 
-/** Expands and resolves an override path, or returns null for a blank value. */
-function normalizeOverride(raw: string | null, homeDir: string): string | null {
+/** Expands and resolves an override path, returning null for blank values or paths pointing at the host's own folder. */
+function normalizeNonHostOverride(
+  raw: string | null,
+  hostDir: string,
+  homeDir: string,
+  platform: NodeJS.Platform,
+): string | null {
   if (raw === null || raw.trim() === "") return null;
-  return nfc(normalizePathWithAncestorRealpath(raw, homeDir, (target) => realpathSync(target)));
-}
-
-function sameFolder(a: string, b: string, platform: NodeJS.Platform): boolean {
-  return platform === "darwin" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const resolved = nfc(normalizePathWithAncestorRealpath(raw, homeDir, (target) => realpathSync(target)));
+  const resolvedHost = nfc(normalizePathWithAncestorRealpath(hostDir, homeDir, (target) => realpathSync(target)));
+  const same = platform === "darwin" ? resolved.toLowerCase() === resolvedHost.toLowerCase() : resolved === resolvedHost;
+  return same ? null : resolved;
 }
 
 export function resolveLayout(
@@ -117,17 +121,13 @@ export function resolveLayout(
     input.claudeDirOverride === null || input.claudeDirOverride.trim() === ""
       ? null
       : normalizeClaudeConfigDir(input.claudeDirOverride, homeDir, (target) => realpathSync(target), platform === "darwin");
-  const codexOverride = normalizeOverride(input.codexDirOverride, homeDir);
-  const agyOverride = normalizeOverride(input.agyDirOverride, homeDir);
-  const hostCodexDir = nfc(normalizePathWithAncestorRealpath(path.join(homeDir, ".codex"), homeDir, (target) => realpathSync(target)));
-  const hostAgyDir = nfc(
-    normalizePathWithAncestorRealpath(path.join(homeDir, ".gemini", "antigravity-cli"), homeDir, (target) =>
-      realpathSync(target),
-    ),
+  const codexDirOverride = normalizeNonHostOverride(input.codexDirOverride, path.join(homeDir, ".codex"), homeDir, platform);
+  const agyDirOverride = normalizeNonHostOverride(
+    input.agyDirOverride,
+    path.join(homeDir, ".gemini", "antigravity-cli"),
+    homeDir,
+    platform,
   );
-  // An override that points at the host's own folder is the same as no override.
-  const codexDirOverride = codexOverride !== null && sameFolder(codexOverride, hostCodexDir, platform) ? null : codexOverride;
-  const agyDirOverride = agyOverride !== null && sameFolder(agyOverride, hostAgyDir, platform) ? null : agyOverride;
 
   const base = path.join(dataDir, "profiles", input.profileId);
   const claudeDir = claudeOverride ?? (input.usesHostDefaults ? path.join(homeDir, ".claude") : path.join(base, "claude"));
@@ -203,7 +203,7 @@ export function shimBinDirOf(dataDir: string): string {
 }
 
 /** Writes the `agy` PATH shim and the `agy-wrap` launch wrap into the plugin's bin folder. */
-export async function ensureAgyScripts(dataDir: string): Promise<{ shimPath: string; wrapPath: string }> {
+async function ensureAgyScripts(dataDir: string): Promise<{ shimPath: string; wrapPath: string }> {
   const shimBinDir = shimBinDirOf(dataDir);
   await fs.mkdir(shimBinDir, { recursive: true, mode: 0o755 });
   const shimPath = path.join(shimBinDir, "agy");

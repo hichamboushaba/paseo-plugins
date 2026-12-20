@@ -1,17 +1,18 @@
 import { SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
+import { createRuleRpc, updateSettingsRpc } from "../shared/rpc.js";
 import { suggestRules, type RuleSuggestion } from "../shared/suggestions.js";
 import type { ProfileDto } from "../shared/types.js";
 import { errorMessage } from "./helpers.js";
 import { Button, CardRow, Muted, type PluginTheme, sizes } from "./parts.js";
-import { useAccountProfilesState, useCreateRule, useProjects, useUpdateSettings } from "./state.js";
+import { useAccountProfilesState, useProfileMutation, useProjects } from "./state.js";
 
 /** Folder rules the plugin suggests from the projects already sorted. Renders nothing when there are none. */
 export function SuggestedRules({ theme }: { theme: PluginTheme }) {
   const state = useAccountProfilesState();
   const projects = useProjects();
-  const createRule = useCreateRule();
-  const updateSettings = useUpdateSettings();
+  const createRule = useProfileMutation(createRuleRpc);
+  const updateSettings = useProfileMutation(updateSettingsRpc);
   const toast = useToast();
 
   const data = state.data;

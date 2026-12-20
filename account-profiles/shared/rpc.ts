@@ -202,13 +202,8 @@ export const openLoginTerminalRpc = defineRpc({
       profileId: profileIdSchema,
       providerId: managedProviderIdSchema,
       workspaceId: z.string().min(1),
-      printOnly: z.boolean().optional(),
     })
     .strict(),
-  output: z.object({
-    terminalId: z.string().nullable(),
-    argv: z.array(z.string()),
-    commandPreview: z.string(),
-  }),
+  output: z.object({ terminalId: z.string() }),
 });
 

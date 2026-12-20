@@ -5,7 +5,7 @@ export const profileColorSchema = z.enum(PROFILE_COLORS);
 export const profileNameSchema = z.string().trim().min(1).max(48);
 export const routingPatternSchema = z.string().trim().min(1).max(512);
 
-export const profileResolutionSourceSchema = z.enum([
+const profileResolutionSourceSchema = z.enum([
   "draft_choice",
   "parent_inherited",
   "project_assignment",
@@ -68,7 +68,7 @@ export const agentPinSchema = z.object({
 });
 export type AgentPin = z.infer<typeof agentPinSchema>;
 
-export const providerAuthStatusSchema = z.object({
+const providerAuthStatusSchema = z.object({
   status: z.enum(["authenticated", "unauthenticated", "expired", "not_installed", "error"]),
   email: z.string().nullable(),
   accountId: z.string().nullable(),
@@ -80,14 +80,14 @@ export const providerAuthStatusSchema = z.object({
 });
 export type ProviderAuthStatus = z.infer<typeof providerAuthStatusSchema>;
 
-export const providerStatusMapSchema = z.object({
+const providerStatusMapSchema = z.object({
   claude: providerAuthStatusSchema,
   codex: providerAuthStatusSchema,
   antigravity: providerAuthStatusSchema,
 });
 export type ProviderStatusMap = z.infer<typeof providerStatusMapSchema>;
 
-export const duplicateAccountWarningSchema = z.object({
+const duplicateAccountWarningSchema = z.object({
   providerId: managedProviderIdSchema,
   accountLabel: z.string(),
   profileIds: z.array(profileIdSchema),
@@ -95,7 +95,7 @@ export const duplicateAccountWarningSchema = z.object({
 export type DuplicateAccountWarning = z.infer<typeof duplicateAccountWarningSchema>;
 
 /** A profile's sign-in for one provider now shows a different account than the one it was last seen with. */
-export const accountChangeSchema = z.object({
+const accountChangeSchema = z.object({
   profileId: profileIdSchema,
   providerId: managedProviderIdSchema,
   from: z.string(),
@@ -110,7 +110,7 @@ export const authStatusResponseSchema = z.object({
 });
 export type AuthStatusResponse = z.infer<typeof authStatusResponseSchema>;
 
-export const hostDiagnosticsSchema = z.object({
+const hostDiagnosticsSchema = z.object({
   homeDir: z.string(),
   platform: z.string(),
   shimBinDir: z.string(),
@@ -131,7 +131,7 @@ export const pluginSettingsSchema = z.object({
 });
 export type PluginSettings = z.infer<typeof pluginSettingsSchema>;
 
-export const pluginWarningSchema = z.object({
+const pluginWarningSchema = z.object({
   code: z.enum(["conflict_env_var", "zerosub_active"]),
   message: z.string(),
 });
@@ -141,7 +141,6 @@ export const pluginStateSchema = z.object({
   profiles: z.array(profileDtoSchema),
   projectAssignments: z.record(z.string(), profileIdSchema),
   routingRules: z.array(routingRuleDtoSchema),
-  hostReady: z.boolean(),
   host: hostDiagnosticsSchema.nullable(),
   warnings: z.array(pluginWarningSchema),
   settings: pluginSettingsSchema,
@@ -169,4 +168,18 @@ export const agentProfileViewSchema = z.object({
   /** The chat's last turn failed because its account reached a usage limit. */
   limitReached: z.boolean(),
 });
-export type AgentProfileView = z.infer<typeof agentProfileViewSchema>;
+
+/** Why a profile cannot be deleted or have its data reset yet, or null when allowed. */
+export function profileRemoveBlockReason(
+  profile: Pick<ProfileDto, "name" | "isDefault" | "usesHostDefaults">,
+  openChatCount: number,
+): string | null {
+  if (profile.isDefault) return `"${profile.name}" is the default profile. Make another profile the default first.`;
+  if (profile.usesHostDefaults) {
+    return `"${profile.name}" uses your existing CLI logins. Give them to another profile first.`;
+  }
+  if (openChatCount === 0) return null;
+  return openChatCount === 1
+    ? `"${profile.name}" is used by 1 chat. Archive it first.`
+    : `"${profile.name}" is used by ${openChatCount} chats. Archive them first.`;
+}

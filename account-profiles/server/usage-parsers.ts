@@ -20,21 +20,7 @@ const RETRY_AFTER_DEFAULT_MS = 300_000;
 const RATE_LIMIT_MULTIPLIER = /^\d+x$/i;
 const SCOPED_WEEKLY_KIND = "weekly_scoped";
 
-export type JsonRecord = Record<string, unknown>;
-
-export interface UsageWindow {
-  kind: "five-hour" | "weekly" | "custom";
-  id: string;
-  label: string;
-  usedPercent: number;
-  resetsAt: string | null;
-  model: string | null;
-}
-
-export type UsagePayload =
-  | { status: "ok"; accountEmail: string | null; planLabel: string | null; windows: UsageWindow[] }
-  | { status: "not_installed" | "unauthenticated" | "expired"; accountEmail: string | null; planLabel: string | null }
-  | { status: "error"; message: string; accountEmail: string | null; planLabel: string | null };
+type JsonRecord = Record<string, unknown>;
 
 export function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -527,10 +513,6 @@ function slug(value: string): string {
     .replace(/^-+|-+$/gu, "");
 }
 
-function unavailable(message: string): UsagePayload {
-  return { status: "error", message, accountEmail: null, planLabel: null };
-}
-
 const antigravityUsageSchema = z.object({
   status: z.literal("SUCCESS"),
   command: z.object({
@@ -557,30 +539,35 @@ const antigravityUsageSchema = z.object({
   }),
 });
 
-/** Maps `agy usage --json`, matching BB's provider-acp parser. */
-export function parseAntigravityUsageJson(stdout: string): UsagePayload {
+/** Maps `agy usage --json` to Paseo's `UsageReport`. */
+export function parseAntigravityUsageJson(stdout: string): UsageReport {
   let json: unknown;
   try {
     json = JSON.parse(stdout);
   } catch {
-    return unavailable("Antigravity returned invalid usage information.");
+    return { status: "error", error: "Antigravity returned invalid usage information." };
   }
   const parsed = antigravityUsageSchema.safeParse(json);
-  if (!parsed.success) return unavailable("Antigravity returned invalid usage information.");
+  if (!parsed.success) return { status: "error", error: "Antigravity returned invalid usage information." };
 
   const windows = parsed.data.command.data.groups.flatMap((group) =>
-    group.buckets.map((bucket): UsageWindow => {
+    group.buckets.map((bucket): PaseoUsageWindow => {
       const resetMs = bucket.reset_time ? Date.parse(bucket.reset_time) : Number.NaN;
+      const usedPct = Math.round((1 - bucket.remaining_fraction) * 10_000) / 100;
+      const isFiveHour = bucket.window === "5h";
+      const isWeekly = bucket.window === "weekly";
       return {
-        kind: bucket.window === "5h" ? "five-hour" : bucket.window === "weekly" ? "weekly" : "custom",
         id: `${slug(bucket.window)}-${slug(group.name)}-${slug(bucket.name)}`,
         label: `${group.name}: ${bucket.name.replace(/\s+remaining$/iu, "")}`,
-        usedPercent: Math.round((1 - bucket.remaining_fraction) * 10_000) / 100,
+        shortLabel: isFiveHour ? "5h" : isWeekly ? "wk" : undefined,
+        ...(isFiveHour || isWeekly ? { summary: true } : {}),
+        usedPct,
         resetsAt: Number.isNaN(resetMs) || resetMs <= 0 ? null : new Date(resetMs).toISOString(),
-        model: group.name.replace(/\s+models$/iu, ""),
+        durationSeconds: isFiveHour ? 18_000 : isWeekly ? 604_800 : undefined,
+        tone: toneFromUsedPct(usedPct),
       };
     }),
   );
 
-  return { status: "ok", accountEmail: null, planLabel: null, windows };
+  return { status: "available", windows };
 }

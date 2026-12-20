@@ -237,7 +237,10 @@ test("an Antigravity usage check with a 'please sign in' message reports signed 
     f.paths,
     f.deps(commandReturning({ exitCode: 1, stdout: "", stderr: "Error: please sign in first" })),
   );
-  assert.deepEqual(usage, { status: "unauthenticated", accountEmail: null, planLabel: null });
+  assert.deepEqual(usage, {
+    status: "unavailable",
+    problem: { kind: "no_quota", detail: "Sign in to Antigravity to see usage." },
+  });
 });
 
 test("an Antigravity usage check that fails for any other reason reports a generic error", async (t) => {
@@ -246,6 +249,6 @@ test("an Antigravity usage check that fails for any other reason reports a gener
     f.paths,
     f.deps(commandReturning({ exitCode: 2, stdout: "", stderr: "network unreachable" })),
   );
-  assert.deepEqual(usage, { status: "error", message: "Antigravity usage command failed.", accountEmail: null, planLabel: null });
+  assert.deepEqual(usage, { status: "error", error: "Antigravity usage command failed." });
 });
 

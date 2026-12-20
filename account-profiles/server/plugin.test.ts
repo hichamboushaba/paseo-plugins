@@ -820,11 +820,9 @@ test("login commands run in the profile's folders, and a terminal opens in the c
   const h = await harness(t);
   const command = (await h.rpc("login.command", { profileId: "work", providerId: "codex" })) as { argv: string[]; commandPreview: string };
   assert.deepEqual(command.argv, ["env", `CODEX_HOME=${profileDir(h, "work", "codex")}`, "codex", "login"]);
-  const preview = await h.rpc("login.open-terminal", { profileId: "work", providerId: "codex", workspaceId: "ws-1", printOnly: true });
-  assert.deepEqual(preview, { terminalId: null, argv: command.argv, commandPreview: command.commandPreview });
   assert.equal(h.terminalCreates.length, 0);
   const opened = await h.rpc("login.open-terminal", { profileId: "work", providerId: "codex", workspaceId: "ws-1" });
-  assert.deepEqual(opened, { terminalId: "terminal-1", argv: command.argv, commandPreview: command.commandPreview });
+  assert.deepEqual(opened, { terminalId: "terminal-1" });
   assert.equal(h.terminalCreates[0]!.workspaceId, "ws-1");
   assert.equal(h.terminalCreates[0]!.command, "env");
 });

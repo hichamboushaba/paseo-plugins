@@ -2,6 +2,7 @@ import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Switch, Text, View } from "react-native";
 import { PROFILE_COLORS, type ProfileColor } from "../shared/providers.js";
+import { createProfileRpc, updateProfileRpc } from "../shared/rpc.js";
 import type { ProfileDto } from "../shared/types.js";
 import {
   errorMessage,
@@ -12,8 +13,8 @@ import {
   validateProfileId,
   validateProfileName,
 } from "./helpers.js";
-import { Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
-import { useCreateProfile, useUpdateProfile } from "./state.js";
+import { Button, ColorDot, ErrorText, fieldStyle, Muted, type PluginTheme, sizes } from "./parts.js";
+import { useProfileMutation } from "./state.js";
 
 export interface ProfileModalTarget {
   /** Null creates a profile. */
@@ -48,8 +49,8 @@ export function ProfileModal({
 }
 
 function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; theme: PluginTheme; onClose(): void }) {
-  const createProfile = useCreateProfile();
-  const updateProfile = useUpdateProfile();
+  const createProfile = useProfileMutation(createProfileRpc);
+  const updateProfile = useProfileMutation(updateProfileRpc);
   const [name, setName] = useState(profile?.name ?? "");
   const [idEdited, setIdEdited] = useState(false);
   const [typedId, setTypedId] = useState(profile?.id ?? "");
@@ -292,19 +293,6 @@ function SwitchRow({
       />
     </View>
   );
-}
-
-function fieldStyle(theme: PluginTheme) {
-  return {
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-    borderRadius: 7,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    color: theme.colors.foreground,
-    fontSize: sizes(theme).base,
-  };
 }
 
 function pinnedWarning(count: number): string {

@@ -1,12 +1,12 @@
 import { matchesPathPrefix, normalizePathForMatch } from "./resolver.js";
 import type { RoutingRuleDto } from "./types.js";
 
-export interface SuggestionProject {
+interface SuggestionProject {
   readonly projectId: string;
   readonly projectRootPath: string;
 }
 
-export interface SuggestionProfile {
+interface SuggestionProfile {
   readonly id: string;
   readonly name: string;
   readonly isDefault: boolean;

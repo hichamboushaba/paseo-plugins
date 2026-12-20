@@ -1,7 +1,7 @@
 import { type PluginComposer, useComposer, useNewWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
 import { Select } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { isManagedProvider, REQUESTED_PROFILE_METADATA_KEY } from "../shared/providers.js";
+import { isManagedProvider, REQUESTED_PROFILE_METADATA_KEY, requestedProfileIdOf } from "../shared/providers.js";
 import type { ResolvePreview } from "../shared/types.js";
 import {
   AUTO_VALUE,
@@ -9,7 +9,6 @@ import {
   describeProfilesByProject,
   formatShortResolutionReason,
   joinProfileNames,
-  requestedProfileIdOf,
 } from "./helpers.js";
 import { type HostProps, listActiveDraftWorkspaceIds, pickActiveDraftWorkspaceId, type PluginHost } from "./host.js";
 import {
@@ -148,7 +147,7 @@ function ProfileSelect({ composer, pluginHost, openedIn }: HostProps & { compose
       ? { label: `Auto · ${defaultProfile.name}`, description: "Default profile" }
       : { label: "Auto", description: "Checking…" });
 
-  const requested = requestedProfileIdOf(composer.agent.metadata[REQUESTED_PROFILE_METADATA_KEY]);
+  const requested = requestedProfileIdOf(composer.agent.metadata);
   const known = requested !== null && profiles.some((profile) => profile.id === requested);
   // Keep a deleted draft choice visible so the user understands why starting the chat will refuse.
   const deletedChoice = requested !== null && !known ? requested : null;

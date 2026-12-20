@@ -97,7 +97,7 @@ export function HeaderActions({ children }: { children: ReactNode }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 8, height: 30 }}>{children}</View>;
 }
 
-export function toneColor(theme: PluginTheme, tone: AuthTone): string {
+function toneColor(theme: PluginTheme, tone: AuthTone): string {
   switch (tone) {
     case "success":
       return theme.colors.statusSuccess;
@@ -217,6 +217,19 @@ export function Muted({ children, theme }: { children: string; theme: PluginThem
       {children}
     </Text>
   );
+}
+
+export function fieldStyle(theme: PluginTheme) {
+  return {
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+    borderRadius: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    color: theme.colors.foreground,
+    fontSize: sizes(theme).base,
+  };
 }
 
 export function ErrorText({ message, theme }: { message: string | null | undefined; theme: PluginTheme }) {

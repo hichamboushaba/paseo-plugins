@@ -1,14 +1,16 @@
-export const TRANSCRIPT_CHAR_LIMIT = 40_000;
+const TRANSCRIPT_CHAR_LIMIT = 40_000;
 export const TRANSCRIPT_OMISSION_MARKER = "[earlier messages omitted]";
+const HANDOFF_PAGE_SIZE = 200;
+const HANDOFF_MAX_PAGES = 10;
 
-export interface TranscriptItemLike {
+interface TranscriptItemLike {
   readonly type: string;
   readonly text?: string;
   /** A message another chat sent this one. Paseo stores it as a tool call. */
   readonly agentMessage?: { readonly text?: string };
 }
 
-export interface TranscriptEntryLike {
+interface TranscriptEntryLike {
   readonly item: TranscriptItemLike;
 }
 
@@ -27,7 +29,7 @@ function messagesOf(entries: readonly TranscriptEntryLike[]): string[] {
 }
 
 /** Whether these entries already hold enough message text to fill a transcript. */
-export function fillsTranscript(entries: readonly TranscriptEntryLike[]): boolean {
+function fillsTranscript(entries: readonly TranscriptEntryLike[]): boolean {
   return messagesOf(entries).join("\n\n").length >= TRANSCRIPT_CHAR_LIMIT;
 }
 
@@ -69,6 +71,32 @@ export function buildTranscript(
 
   kept.reverse();
   return `${prefix}${kept.join("\n\n")}`;
+}
+
+interface TranscriptTimelineLike<Cursor> {
+  refetch(query: {
+    direction: "tail" | "before";
+    cursor?: Cursor;
+    limit: number;
+  }): Promise<{
+    entries: readonly TranscriptEntryLike[];
+    hasOlder: boolean;
+    startCursor: Cursor | null;
+    reset: boolean;
+  }>;
+}
+
+/** A chat's recent messages. Reads back page by page, because one turn full of tool calls can take up a whole page. */
+export async function readTranscript<Cursor>(timeline: TranscriptTimelineLike<Cursor>): Promise<string | null> {
+  let entries: TranscriptEntryLike[] = [];
+  let page = await timeline.refetch({ direction: "tail", limit: HANDOFF_PAGE_SIZE });
+  for (let pages = 1; ; pages++) {
+    // A rewind while paging makes Paseo answer with the newest page again instead of the older one asked for.
+    entries = page.reset ? [...page.entries] : [...page.entries, ...entries];
+    if (!page.hasOlder || page.startCursor === null) return buildTranscript(entries);
+    if (pages === HANDOFF_MAX_PAGES || fillsTranscript(entries)) return buildTranscript(entries, { hasOlder: true });
+    page = await timeline.refetch({ direction: "before", cursor: page.startCursor, limit: HANDOFF_PAGE_SIZE });
+  }
 }
 
 export function wrapHandoffPrompt(sourceProfileName: string, transcript: string): string {

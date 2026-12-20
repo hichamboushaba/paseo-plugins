@@ -44,6 +44,12 @@ export const MANAGED_ENV_KEYS = [
 /** Agent metadata key a draft composer or continue-in-new-chat action sets to request a profile. */
 export const REQUESTED_PROFILE_METADATA_KEY = "account-profiles.requestedProfileId";
 
+/** The profile ID a composer metadata record names, or null for Auto and for anything that is not a string. */
+export function requestedProfileIdOf(metadata: Readonly<Record<string, unknown>>): string | null {
+  const value = metadata[REQUESTED_PROFILE_METADATA_KEY];
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
 /** Agent label Paseo sets on a subagent, naming its parent agent. */
 export const PARENT_AGENT_LABEL = "paseo.parent-agent-id";
 

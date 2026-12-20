@@ -13,13 +13,20 @@ import {
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { MANAGED_PROVIDERS, type ManagedProviderId, PROVIDER_DISPLAY_NAMES } from "../shared/providers.js";
-import { getLoginCommandRpc, openLoginTerminalRpc } from "../shared/rpc.js";
-import type { AccountChange, ProfileDto, ProviderAuthStatus, ProviderStatusMap } from "../shared/types.js";
+import {
+  acceptAccountRpc,
+  cleanupProfileRpc,
+  deleteProfileRpc,
+  getLoginCommandRpc,
+  openLoginTerminalRpc,
+  prepareProfileRpc,
+  updateProfileRpc,
+} from "../shared/rpc.js";
+import { profileRemoveBlockReason, type AccountChange, type ProfileDto, type ProviderAuthStatus, type ProviderStatusMap } from "../shared/types.js";
 import { SuggestedRules } from "./suggested-rules.js";
 import {
   authStatusTone,
   changedAccountFrom,
-  deleteBlockReason,
   errorMessage,
   formatAuthDetail,
   formatAuthStatus,
@@ -44,15 +51,11 @@ import {
 } from "./parts.js";
 import { type ProfileModalTarget, ProfileModal } from "./profile-modal.js";
 import {
-  useAcceptAccount,
   useAccountProfilesState,
   useAuthStatus,
-  useCleanupProfile,
-  useDeleteProfile,
+  useProfileMutation,
   useRefreshAuthStatus,
-  useRetryPrepare,
   useStateInvalidationSubscription,
-  useUpdateProfile,
 } from "./state.js";
 
 type ConfirmTarget = { kind: "delete" | "cleanup"; profile: ProfileDto };
@@ -62,10 +65,10 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
   useStateInvalidationSubscription(pluginHost);
   const auth = useAuthStatus();
   const refreshAuth = useRefreshAuthStatus();
-  const updateProfile = useUpdateProfile();
-  const deleteProfile = useDeleteProfile();
-  const cleanupProfile = useCleanupProfile();
-  const retryPrepare = useRetryPrepare();
+  const updateProfile = useProfileMutation(updateProfileRpc);
+  const deleteProfile = useProfileMutation(deleteProfileRpc);
+  const cleanupProfile = useProfileMutation(cleanupProfileRpc);
+  const retryPrepare = useProfileMutation(prepareProfileRpc);
   const toast = useToast();
   const [modal, setModal] = useState<ProfileModalTarget | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
@@ -167,14 +170,6 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
     <View style={{ gap: layout.compact ? 16 : 20 }}>
       <SuggestedRules theme={theme} />
       <WarningBanner lines={warningLines} theme={theme} />
-
-      {state.data?.hostReady === false ? (
-        <SettingsCard>
-          <CardRow>
-            <Muted theme={theme}>Setting up profiles…</Muted>
-          </CardRow>
-        </SettingsCard>
-      ) : null}
 
       {profiles.length > 0 ? (
         <SettingsSection title="Defaults">
@@ -290,7 +285,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
                   ? "Deletes this profile's sign-ins and all its chat history, including archived chats. Its name, color, and routing rules stay."
                   : "Also removes its routing rules and project assignments. Its archived chats will not reopen. Its folders and sign-ins stay on disk."}
               </Text>
-              <ErrorText message={deleteBlockReason(confirm.profile)} theme={theme} />
+              <ErrorText message={profileRemoveBlockReason(confirm.profile, confirm.profile.pinnedAgentCount)} theme={theme} />
               <ErrorText message={confirmError} theme={theme} />
               <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
                 <Button label="Cancel" theme={theme} onPress={() => setConfirm(null)} disabled={busy} />
@@ -307,7 +302,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
                   theme={theme}
                   variant="danger"
                   onPress={runConfirm}
-                  disabled={busy || deleteBlockReason(confirm.profile) !== null}
+                  disabled={busy || profileRemoveBlockReason(confirm.profile, confirm.profile.pinnedAgentCount) !== null}
                 />
               </View>
             </View>
@@ -345,7 +340,7 @@ function ProfileCard({
 }) {
   const [foldersOpen, setFoldersOpen] = useState(false);
   const sz = sizes(theme);
-  const blockReason = deleteBlockReason(profile);
+  const blockReason = profileRemoveBlockReason(profile, profile.pinnedAgentCount);
   const folders = formatFolderSummary(profile.resolvedPaths);
   const showId = profile.id !== slugifyProfileName(profile.name);
 
@@ -502,7 +497,7 @@ function ProviderRow({
   const paseo = usePaseo();
   const loginCommand = useRpc(getLoginCommandRpc);
   const openTerminal = useRpc(openLoginTerminalRpc);
-  const acceptAccount = useAcceptAccount();
+  const acceptAccount = useProfileMutation(acceptAccountRpc);
   const [busy, setBusy] = useState(false);
   const name = PROVIDER_DISPLAY_NAMES[providerId];
   const detail = status === undefined ? null : formatAuthDetail(status);
@@ -530,11 +525,7 @@ function ProviderRow({
         toast.show(`No workspace found. Copy the command and run it in a terminal.`);
         return;
       }
-      const launch = await openTerminal({ profileId: profile.id, providerId, workspaceId: workspace.id });
-      if (launch.terminalId === null) {
-        toast.show("Copy the command and run it in a terminal.");
-        return;
-      }
+      await openTerminal({ profileId: profile.id, providerId, workspaceId: workspace.id });
       toast.show(`Opened a sign-in terminal in ${workspace.name}.`);
       navigation?.openWorkspace({ workspaceId: workspace.id });
     } catch (cause) {

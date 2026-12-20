@@ -1,29 +1,13 @@
+import type { PluginRpcContract } from "@getpaseo/plugin";
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import {
-  acceptAccountRpc,
-  assignProjectRpc,
-  cleanupProfileRpc,
-  continueInNewChatRpc,
-  createProfileRpc,
-  createRuleRpc,
-  deleteProfileRpc,
-  deleteRuleRpc,
-  getAgentProfileRpc,
-  getAuthStatusRpc,
-  getStateRpc,
-  prepareProfileRpc,
-  resolvePreviewRpc,
-  switchProfileRpc,
-  updateProfileRpc,
-  updateRuleRpc,
-  updateSettingsRpc,
-} from "../shared/rpc.js";
+import type { ZodType } from "zod";
+import { getAgentProfileRpc, getAuthStatusRpc, getStateRpc, resolvePreviewRpc } from "../shared/rpc.js";
 import type { PluginHost } from "./host.js";
 
 /** Every query this plugin reads or writes starts with this key, so one invalidation refreshes them all. */
-export const ACCOUNT_PROFILES_QUERY_KEY = "account-profiles";
+const ACCOUNT_PROFILES_QUERY_KEY = "account-profiles";
 
 const STATE_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "state"] as const;
 const AUTH_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "auth"] as const;
@@ -139,62 +123,14 @@ export function useProjects() {
   });
 }
 
-function useInvalidatingMutation<Input, Output>(call: (input: Input) => Promise<Output>) {
+/** Runs a plugin RPC mutation and invalidates all Account Profiles queries once it settles. */
+export function useProfileMutation<InputSchema extends ZodType, OutputSchema extends ZodType>(
+  contract: PluginRpcContract<InputSchema, OutputSchema>,
+) {
+  const call = useRpc(contract);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: call,
     onSettled: () => queryClient.invalidateQueries({ queryKey: [ACCOUNT_PROFILES_QUERY_KEY] }),
   });
-}
-
-export function useCreateProfile() {
-  return useInvalidatingMutation(useRpc(createProfileRpc));
-}
-
-export function useUpdateProfile() {
-  return useInvalidatingMutation(useRpc(updateProfileRpc));
-}
-
-export function useDeleteProfile() {
-  return useInvalidatingMutation(useRpc(deleteProfileRpc));
-}
-
-export function useCleanupProfile() {
-  return useInvalidatingMutation(useRpc(cleanupProfileRpc));
-}
-
-export function useRetryPrepare() {
-  return useInvalidatingMutation(useRpc(prepareProfileRpc));
-}
-
-export function useUpdateSettings() {
-  return useInvalidatingMutation(useRpc(updateSettingsRpc));
-}
-
-export function useAssignProject() {
-  return useInvalidatingMutation(useRpc(assignProjectRpc));
-}
-
-export function useCreateRule() {
-  return useInvalidatingMutation(useRpc(createRuleRpc));
-}
-
-export function useUpdateRule() {
-  return useInvalidatingMutation(useRpc(updateRuleRpc));
-}
-
-export function useDeleteRule() {
-  return useInvalidatingMutation(useRpc(deleteRuleRpc));
-}
-
-export function useContinueInNewChat() {
-  return useInvalidatingMutation(useRpc(continueInNewChatRpc));
-}
-
-export function useSwitchProfile() {
-  return useInvalidatingMutation(useRpc(switchProfileRpc));
-}
-
-export function useAcceptAccount() {
-  return useInvalidatingMutation(useRpc(acceptAccountRpc));
 }

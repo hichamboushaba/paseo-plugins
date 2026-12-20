@@ -11,7 +11,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { resolvePreviewRpc } from "../shared/rpc.js";
+import { assignProjectRpc, deleteRuleRpc, resolvePreviewRpc } from "../shared/rpc.js";
 import type { ProfileDto, ResolvePreview, RoutingRuleDto } from "../shared/types.js";
 import { AUTO_VALUE, errorMessage, formatResolutionDetail, formatResolutionSource, formatRuleKind } from "./helpers.js";
 import type { HostProps } from "./host.js";
@@ -20,8 +20,7 @@ import { type RuleModalTarget, RuleModal } from "./rule-modal.js";
 import { SuggestedRules } from "./suggested-rules.js";
 import {
   useAccountProfilesState,
-  useAssignProject,
-  useDeleteRule,
+  useProfileMutation,
   useProjects,
   useStateInvalidationSubscription,
 } from "./state.js";
@@ -32,8 +31,8 @@ export function RoutingSettingsScreen({ theme, layout, pluginHost }: PluginSurfa
   const state = useAccountProfilesState();
   useStateInvalidationSubscription(pluginHost);
   const projects = useProjects();
-  const assignProject = useAssignProject();
-  const deleteRule = useDeleteRule();
+  const assignProject = useProfileMutation(assignProjectRpc);
+  const deleteRule = useProfileMutation(deleteRuleRpc);
   const resolvePreview = useRpc(resolvePreviewRpc);
   const toast = useToast();
   const [ruleModal, setRuleModal] = useState<RuleModalTarget | null>(null);

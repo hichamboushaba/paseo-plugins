@@ -111,7 +111,7 @@ export function formatProfileOptionDescription(profile: Pick<ProfileDto, "isDefa
   return profile.isDefault ? `${mode} · Default` : mode;
 }
 
-export interface ResolutionDetailInput {
+interface ResolutionDetailInput {
   source: ProfileResolutionSource;
   matchedPattern: string | null;
 }
@@ -221,28 +221,13 @@ export function shouldShowComposerPill(input: {
   return input.hasPreparationError || input.showDefaultPill || !input.isDefaultProfile;
 }
 
-/** Why a profile can't be deleted or reset yet, or null when allowed. */
-export function deleteBlockReason(
-  profile: Pick<ProfileDto, "name" | "isDefault" | "usesHostDefaults" | "pinnedAgentCount">,
-): string | null {
-  if (profile.isDefault) return `"${profile.name}" is the default profile. Make another profile the default first.`;
-  if (profile.usesHostDefaults) {
-    return `"${profile.name}" uses your existing CLI logins. Give them to another profile first.`;
-  }
-  const count = profile.pinnedAgentCount;
-  if (count === 0) return null;
-  return count === 1
-    ? `"${profile.name}" is used by 1 chat. Archive it first.`
-    : `"${profile.name}" is used by ${count} chats. Archive them first.`;
-}
-
 /** Trims a folder override and turns an empty one into null, which means the plugin-managed folder. */
 export function normalizeOverride(value: string): string | null {
   const trimmed = value.trim();
   return trimmed === "" ? null : trimmed;
 }
 
-export interface FolderSettings {
+interface FolderSettings {
   usesHostDefaults: boolean;
   claudeDirOverride: string | null;
   codexDirOverride: string | null;
@@ -284,11 +269,6 @@ export function formatFolderSummary(paths: ResolvedProfilePaths | null): { label
 
 export function formatRuleKind(kind: RoutingRuleKind): string {
   return kind === "path_prefix" ? "Folder" : "Git remote";
-}
-
-/** The profile ID a composer metadata value names, or null for Auto and for anything that is not a string. */
-export function requestedProfileIdOf(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
 }
 
 /** The message of a failed call, or the fallback when the failure carries none. */

@@ -78,7 +78,7 @@ interface CopyLog {
   skipped: string[];
 }
 
-export interface SessionCopyResult extends CopyLog {
+interface SessionCopyResult extends CopyLog {
   /** False when the source has no transcript for the session, so a resume elsewhere would start without history. */
   transcriptFound: boolean;
 }
