@@ -1,0 +1,6 @@
+{
+  "id": "account-profiles",
+  "name": "Account Profiles",
+  "description": "Routes Claude Code, Codex, and Antigravity agents to separate sign-in profiles, with per-project and per-folder rules.",
+  "requirements": { "paseo": ">=0.21.6" }
+}

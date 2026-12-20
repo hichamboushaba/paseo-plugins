@@ -1,0 +1,1290 @@
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import type { PluginHookContext, PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { hashAccountKey } from "@getpaseo/plugin/server/usage";
+import { createServerPlugin, type AccountProfilesDeps } from "./plugin.js";
+import type { RunCommand } from "./auth-probes.js";
+import type { GitRemoteLookup } from "./git-remote.js";
+
+type PaseoApi = PluginHookContext["paseo"];
+type AnyHandler = (input: unknown, context: unknown) => unknown;
+
+interface FakeAgentRecord {
+  id: string;
+  provider: string;
+  cwd: string;
+  workspaceId?: string;
+  labels: Record<string, string>;
+  metadata: Record<string, unknown>;
+  model: string | null;
+  currentModeId: string | null;
+  thinkingOptionId: string | null;
+  options?: Record<string, unknown>;
+  status?: "idle" | "running" | "error" | "initializing" | "closed";
+  activeTurn?: { turnId: string; startedAt: string | null } | null;
+  persistence?: { provider: string; sessionId: string } | null;
+  runtimeInfo?: { provider: string; sessionId: string | null };
+  backgroundWorkIds?: string[];
+  archivedAt?: string | null;
+  /** Leaves the chat out of the list, as Paseo does when its provider is off. */
+  unlisted?: boolean;
+  /** Timeline pages, newest first. */
+  timelinePages?: Array<Array<{ item: { type: string; text?: string } }>>;
+  /** Answers every request for an older page with the newest one, as Paseo does after a rewind. */
+  timelineResets?: boolean;
+  timelineThrows?: Error;
+}
+
+interface FakeWorkspaceRecord {
+  projectId: string;
+  projectRootPath: string;
+  workspaceDirectory?: string;
+}
+
+interface Scenario {
+  workspaces?: Record<string, FakeWorkspaceRecord>;
+  projects?: Array<{ projectId: string; projectRootPath: string }>;
+  agents?: Record<string, FakeAgentRecord>;
+  gitRemote?: { kind: "ok"; url: string } | { kind: "none" } | { kind: "error"; message: string };
+  gitRemoteFn?: GitRemoteLookup;
+  runCommand?: RunCommand;
+  fetch?: typeof fetch;
+  now?: () => number;
+  preWrite?: (stateFile: string) => void;
+  onReload?: (agentId: string) => Promise<void>;
+}
+
+const DEFAULT_WORKSPACES: Record<string, FakeWorkspaceRecord> = {
+  "ws-1": { projectId: "proj-app", projectRootPath: "/repos/app", workspaceDirectory: "/repos/app" },
+};
+
+const DEFAULT_PROJECTS = [
+  { projectId: "proj-app", projectRootPath: "/repos/app" },
+  { projectId: "proj-api", projectRootPath: "/repos/api" },
+];
+
+const AGENT_USAGE_JSON = JSON.stringify({
+  status: "SUCCESS",
+  command: {
+    name: "usage",
+    data: {
+      groups: [{ name: "Gemini models", buckets: [{ name: "Requests remaining", window: "5h", remaining_fraction: 0.5, reset_time: null }] }],
+    },
+  },
+});
+
+interface RegisteredUsageSource {
+  id: string;
+  label: string;
+  icon?: string;
+  provider?: string;
+  providers?: readonly string[];
+  refresh?: string;
+  cacheTtlMs?: number;
+  discover: (scope: unknown) => Promise<unknown[]>;
+  fetch: (input: unknown) => Promise<unknown>;
+}
+
+function createFakeServer() {
+  const hooks = new Map<string, AnyHandler>();
+  const rpcs = new Map<string, AnyHandler>();
+  const usageSources = new Map<string, RegisteredUsageSource>();
+  const server = {
+    addHook(name: string, handler: AnyHandler) {
+      hooks.set(name, handler);
+      return () => {
+        hooks.delete(name);
+      };
+    },
+    on: () => () => undefined,
+    before: () => () => undefined,
+    handle(contract: { name: string }, handler: AnyHandler) {
+      rpcs.set(contract.name, handler);
+    },
+    registerSettings: () => {
+      throw new Error("registerSettings is not used by Account Profiles");
+    },
+    registerProvider: () => undefined,
+    registerUsageSource(source: RegisteredUsageSource) {
+      usageSources.set(source.id, source);
+    },
+    registerWorktreeManager: () => () => undefined,
+    registerTunnelProvider: () => () => undefined,
+    notifications: {},
+  };
+  return {
+    server: server as unknown as PluginServerContext,
+    hooks,
+    rpcs,
+    usageSources,
+    usage: (id = "account-profiles-antigravity") => usageSources.get(id) ?? null,
+  };
+}
+
+function createFakePaseo(scenario: Scenario) {
+  const workspaces = scenario.workspaces ?? DEFAULT_WORKSPACES;
+  const projects = scenario.projects ?? DEFAULT_PROJECTS;
+  const agents = scenario.agents ?? {};
+  const agentCreates: Array<Record<string, unknown>> = [];
+  const terminalCreates: Array<Record<string, unknown>> = [];
+  const reloadCalls: string[] = [];
+  const timelineCalls: Array<{ agentId: string; options: unknown }> = [];
+  const api = {
+    workspaces: {
+      ref(id: string) {
+        return {
+          refresh: async () => (workspaces[id] === undefined ? null : { id, name: id, ...workspaces[id] }),
+          agents: {
+            create: async (options: Record<string, unknown>) => {
+              agentCreates.push({ workspaceId: id, ...options });
+              return { id: "agent-new" };
+            },
+          },
+          terminals: {
+            create: async (options: Record<string, unknown>) => {
+              terminalCreates.push({ workspaceId: id, ...options });
+              return { id: "terminal-1" };
+            },
+          },
+        };
+      },
+    },
+    projects: {
+      list: async () => ({
+        requestId: "list",
+        projects: projects.map((project) => ({ ...project, projectDisplayName: project.projectId, projectKind: "git" })),
+      }),
+    },
+    agents: {
+      list: async () => ({
+        entries: Object.values(agents)
+          .filter((agent) => agent.unlisted !== true && (agent.archivedAt ?? null) === null)
+          .map((agent) => ({ agent })),
+        pageInfo: { nextCursor: null },
+      }),
+      ref(id: string) {
+        return {
+          refresh: async () => {
+            const agent = agents[id];
+            if (agent === undefined) return null;
+            const work = agent.backgroundWorkIds;
+            return { agent: work === undefined ? agent : { ...agent, backgroundWork: { count: work.length } }, project: null };
+          },
+          reload: async () => {
+            reloadCalls.push(id);
+            if (scenario.onReload !== undefined) await scenario.onReload(id);
+            return agents[id] === undefined ? null : { agent: agents[id], project: null };
+          },
+          backgroundWork: {
+            list: async () => {
+              const work = agents[id]?.backgroundWorkIds;
+              if (work === undefined) throw new Error("Background work inventory is unavailable");
+              return work.map((workId) => ({ id: workId }));
+            },
+          },
+          timeline: {
+            refetch: async (options?: unknown) => {
+              timelineCalls.push({ agentId: id, options });
+              const agent = agents[id];
+              if (agent?.timelineThrows !== undefined) throw agent.timelineThrows;
+              const pages = agent?.timelinePages ?? [];
+              const index = (options as { cursor?: { seq: number } }).cursor?.seq ?? 0;
+              if (index > 0 && agent?.timelineResets === true) {
+                return { entries: pages[0] ?? [], hasOlder: false, startCursor: null, reset: true };
+              }
+              return {
+                entries: pages[index] ?? [],
+                hasOlder: index + 1 < pages.length,
+                startCursor: { epoch: "e", seq: index + 1 },
+                reset: false,
+              };
+            },
+          },
+        };
+      },
+    },
+  };
+  return { paseo: api as unknown as PaseoApi, agentCreates, terminalCreates, reloadCalls, timelineCalls };
+}
+
+async function harness(t: TestContext, scenario: Scenario = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ap-plugin-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, "home");
+  const dataDir = path.join(root, "data");
+  const binDir = path.join(root, "bin");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  // The usage source only needs `agy` to exist on PATH; its runs are answered by the fake runCommand.
+  writeFileSync(path.join(binDir, "agy"), "#!/bin/sh\nexit 0\n");
+  chmodSync(path.join(binDir, "agy"), 0o755);
+  const stateFile = path.join(dataDir, "state.json");
+  if (scenario.preWrite !== undefined) {
+    mkdirSync(dataDir, { recursive: true });
+    scenario.preWrite(stateFile);
+  }
+
+  const fake = createFakeServer();
+  const paseo = createFakePaseo(scenario);
+  const logs: string[] = [];
+  const git = scenario.gitRemote ?? { kind: "none" as const };
+  const defaultRunCommand: RunCommand = async (_file, args) => {
+    if (args[0] === "usage") return { exitCode: 0, stdout: AGENT_USAGE_JSON, stderr: "" };
+    throw new Error(`unexpected command ${args.join(" ")}`);
+  };
+  const deps: Partial<AccountProfilesDeps> = {
+    env: { PATH: binDir },
+    homeDir: home,
+    paseoHome: path.join(root, "paseo"),
+    dataDir,
+    platform: "linux",
+    runCommand: scenario.runCommand ?? defaultRunCommand,
+    gitRemote: scenario.gitRemoteFn ?? (async () => git),
+    fetch: scenario.fetch,
+    now: scenario.now ?? (() => 1_000),
+    prepareIntervalMs: 0,
+    log: (message) => logs.push(message),
+  };
+  const dispose = createServerPlugin(fake.server, deps);
+  t.after(() => dispose());
+
+  const shimBinDir = path.join(dataDir, "bin");
+  const ctx = { paseo: paseo.paseo };
+
+  return {
+    ...fake,
+    ...paseo,
+    home,
+    binDir,
+    dataDir,
+    stateFile,
+    shimBinDir,
+    logs,
+    readState: () => JSON.parse(readFileSync(stateFile, "utf8")) as Record<string, any>,
+    open: (overrides: Record<string, unknown> = {}): Promise<OpenOutcome> => {
+      const request = { ...baseRequest(), ...overrides } as unknown as PluginSessionOpenRequest;
+      const hook = fake.hooks.get("agent.open.before");
+      if (hook === undefined) throw new Error("agent.open.before is not registered");
+      return Promise.resolve(hook({ request }, { ...ctx, signal: new AbortController().signal }) as OpenOutcome);
+    },
+    rpc: (name: string, input: unknown) => {
+      const handler = fake.rpcs.get(name);
+      if (handler === undefined) throw new Error(`RPC ${name} is not registered`);
+      return Promise.resolve(handler(input, ctx));
+    },
+  };
+}
+
+type Harness = Awaited<ReturnType<typeof harness>>;
+
+/** What the open hook returns: the env and wrap Paseo should launch with, or undefined when the hook changed nothing. */
+type OpenOutcome = { env: Record<string, string>; wrap?: string[] } | undefined;
+
+function baseRequest(): Record<string, unknown> {
+  return {
+    agentId: "agent-1",
+    workspaceId: "ws-1",
+    provider: "codex",
+    cwd: "/repos/app",
+    title: null,
+    background: false,
+    labels: {},
+    metadata: {},
+    capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true },
+    tools: [],
+    mcpServers: {},
+    reason: "create",
+    purpose: "interactive",
+    env: {},
+  };
+}
+
+function profileDir(h: Harness, profileId: string, provider: "claude" | "codex" | "agy"): string {
+  const folder = provider === "claude" ? "claude" : provider === "codex" ? "codex" : "antigravity-home";
+  return path.join(h.dataDir, "profiles", profileId, folder);
+}
+
+async function assignWork(h: Harness, projectId = "proj-app", profileId: string | null = "work") {
+  await h.rpc("projects.assign", { projectId, profileId });
+}
+
+test("a new Codex agent in a project assigned to Work pins Work and runs in Work's folders", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  const result = await h.open({});
+  assert.equal(result?.env.CODEX_HOME, profileDir(h, "work", "codex"));
+  const pin = h.readState().agentPins["agent-1"];
+  assert.deepEqual(
+    { profileId: pin.profileId, source: pin.source },
+    { profileId: "work", source: "project_assignment" },
+  );
+});
+
+test("a resumed agent with no pin goes to the host-default profile and gets no isolated folders", async (t) => {
+  const h = await harness(t);
+  const result = await h.open({ agentId: "old-1", provider: "claude", reason: "resume", workspaceId: "ws-1" });
+  assert.equal(result?.env.CLAUDE_CONFIG_DIR, undefined);
+  assert.equal(result?.wrap, undefined);
+  const pin = h.readState().agentPins["old-1"];
+  assert.deepEqual({ profileId: pin.profileId, source: pin.source }, { profileId: "personal", source: "pre_install_default" });
+});
+
+test("an imported session gets the import default source", async (t) => {
+  const h = await harness(t);
+  await h.open({ agentId: "imp-1", provider: "claude", reason: "import" });
+  assert.equal(h.readState().agentPins["imp-1"].source, "import_default");
+});
+
+test("a draft choice beats the project assignment", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  await h.open({ agentId: "draft-1", metadata: { "account-profiles.requestedProfileId": "personal" } });
+  assert.deepEqual(
+    { profileId: h.readState().agentPins["draft-1"].profileId, source: h.readState().agentPins["draft-1"].source },
+    { profileId: "personal", source: "draft_choice" },
+  );
+});
+
+test("a draft choice naming a deleted profile fails the open and pins nothing", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  await assert.rejects(
+    h.open({ agentId: "draft-2", metadata: { "account-profiles.requestedProfileId": "ghost" } }),
+    /No account profile with id "ghost"/u,
+  );
+  assert.equal(h.readState().agentPins["draft-2"], undefined);
+});
+
+test("an empty draft choice is treated as Auto and follows the project assignment", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  await h.open({ agentId: "draft-3", metadata: { "account-profiles.requestedProfileId": "" } });
+  assert.equal(h.readState().agentPins["draft-3"].source, "project_assignment");
+});
+
+test("a subagent follows its pinned parent, and walks past unpinned parents to the nearest pin", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "mid-1": {
+        id: "mid-1",
+        provider: "codex",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: { "paseo.parent-agent-id": "grand-1" },
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+      },
+    },
+  });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.open({ agentId: "grand-1", metadata: { "account-profiles.requestedProfileId": "client" } });
+  await h.open({ agentId: "child-1", labels: { "paseo.parent-agent-id": "grand-1" } });
+  assert.deepEqual(
+    { profileId: h.readState().agentPins["child-1"].profileId, source: h.readState().agentPins["child-1"].source },
+    { profileId: "client", source: "parent_inherited" },
+  );
+  await h.open({ agentId: "child-2", labels: { "paseo.parent-agent-id": "mid-1" } });
+  assert.equal(h.readState().agentPins["child-2"].profileId, "client");
+  assert.equal(h.readState().agentPins["child-2"].source, "parent_inherited");
+  assert.equal(h.readState().agentPins["mid-1"], undefined, "a walk does not pin the intermediate agent");
+});
+
+test("a worktree agent is routed by the project root, so a rule on the main checkout applies to it", async (t) => {
+  const worktree = "/Users/ana/.paseo/worktrees/app/feat-1";
+  const h = await harness(t, {
+    workspaces: {
+      "ws-wt": { projectId: "proj-app", projectRootPath: "/repos/app", workspaceDirectory: worktree },
+    },
+  });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.rpc("rules.create", { kind: "path_prefix", pattern: "/repos/app", profileId: "client" });
+  await h.open({ agentId: "wt-1", workspaceId: "ws-wt", cwd: worktree });
+  const pin = h.readState().agentPins["wt-1"];
+  assert.deepEqual(
+    { profileId: pin.profileId, source: pin.source, matchedPattern: pin.matchedPattern },
+    { profileId: "client", source: "rule", matchedPattern: "/repos/app" },
+  );
+});
+
+test("a workspace-less helper resolves from its folder and is never pinned", async (t) => {
+  const h = await harness(t);
+  await assignWork(h, "proj-api");
+  const result = await h.open({ agentId: "helper-1", workspaceId: null, cwd: "/repos/api/tmp" });
+  assert.equal(result?.env.CODEX_HOME, profileDir(h, "work", "codex"));
+  assert.equal(h.readState().agentPins["helper-1"], undefined);
+});
+
+test("a git remote rule fails closed when git cannot be read, and matches once the remote is known", async (t) => {
+  const h = await harness(t, { gitRemote: { kind: "error", message: "git timed out" } });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.rpc("rules.create", { kind: "git_remote", pattern: "acme/", profileId: "client" });
+  await assert.rejects(h.open({ agentId: "git-1" }), /Git remote.*git timed out/su);
+  assert.equal(h.readState().agentPins["git-1"], undefined, "a refused open writes no pin");
+});
+
+test("a git remote rule matches an organization's repositories once origin is readable", async (t) => {
+  const h = await harness(t, { gitRemote: { kind: "ok", url: "git@github.com:acme/api.git" } });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.rpc("rules.create", { kind: "git_remote", pattern: "acme/", profileId: "client" });
+  await h.open({ agentId: "git-2" });
+  assert.deepEqual(
+    { profileId: h.readState().agentPins["git-2"].profileId, source: h.readState().agentPins["git-2"].source },
+    { profileId: "client", source: "rule" },
+  );
+});
+
+test("a profile whose folders cannot be prepared stops the launch and writes no pin", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  // A plain file where the Codex folder must be created makes preparation fail.
+  mkdirSync(path.join(h.dataDir, "profiles", "work"), { recursive: true });
+  writeFileSync(path.join(h.dataDir, "profiles", "work", "codex"), "not a folder");
+  await assert.rejects(h.open({ agentId: "blocked-1" }), /Could not set up "Work"/u);
+  assert.equal(h.readState().agentPins["blocked-1"], undefined);
+});
+
+test("the launch env drops every managed key and the shim folder from PATH, then sets only the active profile's keys", async (t) => {
+  const h = await harness(t);
+  const result = await h.open({
+    agentId: "scrub-1",
+    provider: "claude",
+    metadata: { "account-profiles.requestedProfileId": "personal" },
+    env: {
+      CLAUDE_CONFIG_DIR: "/x",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/s",
+      CODEX_HOME: "/y",
+      PASEO_PROFILE_SHIM_DIR: "/z",
+      PASEO_PROFILE_AGY_HOME: "/w",
+      KEEP: "1",
+      PATH: `${h.shimBinDir}:/usr/bin`,
+    },
+  });
+  assert.deepEqual(result?.env, { KEEP: "1", PATH: "/usr/bin" });
+});
+
+test("history opens get the same isolated folders as interactive opens", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  const interactive = await h.open({ agentId: "hist-1", purpose: "interactive" });
+  const history = await h.open({ agentId: "hist-1", purpose: "history" });
+  assert.equal(history?.env.CODEX_HOME, profileDir(h, "work", "codex"));
+  assert.deepEqual(history?.env, interactive?.env);
+});
+
+test("an isolated Antigravity launch always runs behind agy-wrap, with the shim first on PATH", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  const result = await h.open({ agentId: "agy-1", provider: "antigravity" });
+  assert.deepEqual(result?.wrap, [path.join(h.shimBinDir, "agy-wrap")]);
+  assert.equal(result?.env.PATH?.split(":")[0], h.shimBinDir);
+  assert.equal(result?.env.PASEO_PROFILE_AGY_HOME, path.join(h.dataDir, "profiles", "work", "antigravity-home"));
+  assert.equal(result?.env.PASEO_PROFILE_SHIM_DIR, h.shimBinDir);
+  assert.equal(existsSync(path.join(h.shimBinDir, "agy-wrap")), true);
+});
+
+test("an Antigravity launch that another plugin already wrapped differently is refused", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  await assert.rejects(h.open({ agentId: "agy-2", provider: "antigravity", wrap: ["/usr/bin/sandbox"] }), /another plugin also changes how Antigravity starts/u);
+});
+
+test("a damaged state.json fails closed: opens and reads throw, and the file is never overwritten", async (t) => {
+  const damaged = '{"version":1,"profiles":[';
+  const h = await harness(t, {
+    preWrite: (file) => writeFileSync(file, damaged),
+  });
+  await assert.rejects(h.open({ agentId: "any" }), /Could not read .*state\.json/su);
+  await assert.rejects(h.rpc("state.get", null), /Could not read .*state\.json/su);
+  assert.equal(readFileSync(h.stateFile, "utf8"), damaged);
+});
+
+test("archiving a chat keeps its pin, so it reopens on the same profile", async (t) => {
+  const h = await harness(t);
+  await assignWork(h);
+  await h.open({ agentId: "arch-1" });
+  await h.hooks.get("agent.archive.after")?.({}, {});
+  assert.equal(h.readState().agentPins["arch-1"].profileId, "work");
+});
+
+test("continue in a new chat opens a chat in the same workspace under the target profile, and leaves the original pinned", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "source-1": {
+        id: "source-1",
+        provider: "codex",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: "gpt-5",
+        currentModeId: "auto",
+        thinkingOptionId: "high",
+      },
+    },
+  });
+  await h.open({ agentId: "source-1" });
+  const created = await h.rpc("agent.continue-with-profile", { agentId: "source-1", profileId: "work" });
+  assert.deepEqual(created, { newAgentId: "agent-new", workspaceId: "ws-1", carriedContext: false });
+  assert.deepEqual(h.agentCreates[0], {
+    workspaceId: "ws-1",
+    config: { provider: "codex/gpt-5", modeId: "auto", thinkingOptionId: "high", options: undefined },
+    metadata: { "account-profiles.requestedProfileId": "work" },
+  });
+  assert.equal(h.timelineCalls.length, 0);
+  assert.equal(h.readState().agentPins["source-1"].profileId, "personal");
+});
+
+test("a profile can be deleted only once it is neither the default, the host-default owner, nor in use, and its folders can then be removed", async (t) => {
+  const h = await harness(t);
+  await assert.rejects(h.rpc("profiles.delete", { id: "personal" }), /default profile/u);
+  await h.rpc("profiles.create", { id: "scratch", name: "Scratch", color: "rose" });
+  assert.equal(existsSync(profileDir(h, "scratch", "claude")), true);
+  assert.deepEqual(await h.rpc("profiles.delete", { id: "scratch" }), { deleted: true });
+  const removed = (await h.rpc("profiles.cleanup", { id: "scratch" })) as { removed: boolean };
+  assert.equal(removed.removed, true);
+  assert.equal(existsSync(path.join(h.dataDir, "profiles", "scratch")), false);
+});
+
+test("cleaning up an existing profile wipes its folders, keeps its record and rules, and re-prepares on demand", async (t) => {
+  const h = await harness(t);
+  await h.rpc("profiles.create", { id: "scratch", name: "Scratch", color: "rose" });
+  await h.rpc("rules.create", { kind: "path_prefix", pattern: "/repos/scratch", profileId: "scratch" });
+  await h.rpc("projects.assign", { projectId: "proj-api", profileId: "scratch" });
+  assert.equal(existsSync(profileDir(h, "scratch", "claude")), true);
+
+  assert.deepEqual(await h.rpc("profiles.cleanup", { id: "scratch" }), {
+    removed: true,
+    path: path.join(h.dataDir, "profiles", "scratch"),
+  });
+  assert.equal(existsSync(path.join(h.dataDir, "profiles", "scratch")), false);
+  const state = h.readState();
+  const profile = state.profiles.find((candidate: { id: string }) => candidate.id === "scratch");
+  assert.equal(profile.name, "Scratch");
+  assert.deepEqual(
+    { preparedSignature: profile.preparedSignature, resolvedPaths: profile.resolvedPaths, preparedError: profile.preparedError },
+    { preparedSignature: null, resolvedPaths: null, preparedError: null },
+  );
+  assert.equal(state.routingRules.length, 1);
+  assert.equal(state.projectAssignments["proj-api"], "scratch");
+
+  await h.rpc("profiles.prepare", { id: "scratch" });
+  assert.equal(existsSync(profileDir(h, "scratch", "claude")), true);
+});
+
+test("cleaning up refuses the default profile, the existing-logins owner, and a profile that chats still use", async (t) => {
+  const h = await harness(t);
+  await assert.rejects(h.rpc("profiles.cleanup", { id: "personal" }), /default profile/u);
+  await h.rpc("profiles.create", { id: "shared", name: "Shared", color: "green", usesHostDefaults: true });
+  await h.rpc("profiles.update", { id: "shared", isDefault: false });
+  await assert.rejects(h.rpc("profiles.cleanup", { id: "shared" }), /existing CLI logins/u);
+  await h.rpc("profiles.create", { id: "busy", name: "Busy", color: "rose" });
+  await h.open({ agentId: "busy-1", metadata: { "account-profiles.requestedProfileId": "busy" } });
+  await assert.rejects(h.rpc("profiles.cleanup", { id: "busy" }), /used by 1 chat/u);
+});
+
+test("moving host-default ownership over RPC prepares the displaced profile in its own folders", async (t) => {
+  const h = await harness(t);
+  await h.rpc("profiles.update", { id: "work", usesHostDefaults: true });
+  const state = (await h.rpc("state.get", null)) as { state: { profiles: Array<{ id: string; usesHostDefaults: boolean; isPrepared: boolean; resolvedPaths: { claudeDir: string } | null }> } };
+  const personal = state.state.profiles.find((profile) => profile.id === "personal")!;
+  assert.equal(personal.usesHostDefaults, false);
+  assert.equal(personal.isPrepared, true);
+  assert.equal(personal.resolvedPaths?.claudeDir, profileDir(h, "personal", "claude"));
+});
+
+test("state.watch sends the current state, then a fresh one after each change, and stops once released", async (t) => {
+  const h = await harness(t);
+  const events: Array<{ state: { profiles: Array<{ id: string }> } }> = [];
+  const controller = new AbortController();
+  const handler = h.rpcs.get("state.watch")!;
+  const cleanup = handler(null, {
+    paseo: undefined,
+    signal: controller.signal,
+    push: async (event: unknown) => {
+      events.push(event as (typeof events)[number]);
+    },
+  }) as () => void;
+  await waitFor(() => events.length >= 1);
+  await h.rpc("profiles.create", { id: "scratch", name: "Scratch", color: "rose" });
+  await waitFor(() => events.length >= 2);
+  assert.ok(events.at(-1)!.state.profiles.some((profile) => profile.id === "scratch"));
+  cleanup();
+  controller.abort();
+});
+
+test("routing preview reports the profile a project would get, and refuses an unknown project", async (t) => {
+  const h = await harness(t);
+  await assignWork(h, "proj-api");
+  const preview = (await h.rpc("routing.resolve", { projectId: "proj-api" })) as { resolved: { profileId: string; source: string } };
+  assert.deepEqual({ profileId: preview.resolved.profileId, source: preview.resolved.source }, { profileId: "work", source: "project_assignment" });
+  await assert.rejects(h.rpc("routing.resolve", { projectId: "proj-missing" }), /No project with id/u);
+});
+
+test("agent profile view shows a pin, the profile an unpinned Codex agent would get, and nothing for other providers", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "plain-1": { id: "plain-1", provider: "codex", cwd: "/repos/app", workspaceId: "ws-1", labels: {}, metadata: {}, model: null, currentModeId: null, thinkingOptionId: null },
+      "other-1": { id: "other-1", provider: "opencode", cwd: "/repos/app", workspaceId: "ws-1", labels: {}, metadata: {}, model: null, currentModeId: null, thinkingOptionId: null },
+    },
+  });
+  await h.open({ agentId: "pinned-1", metadata: { "account-profiles.requestedProfileId": "personal" } });
+  const pinned = (await h.rpc("agent.get-profile", { agentId: "pinned-1" })) as { pinned: boolean; resolved: { profileId: string } };
+  assert.equal(pinned.pinned, true);
+  assert.equal(pinned.resolved.profileId, "personal");
+  const plain = (await h.rpc("agent.get-profile", { agentId: "plain-1" })) as { managed: boolean; pinned: boolean; resolved: { source: string } };
+  assert.deepEqual({ managed: plain.managed, pinned: plain.pinned, source: plain.resolved.source }, { managed: true, pinned: false, source: "default" });
+  const other = (await h.rpc("agent.get-profile", { agentId: "other-1" })) as { managed: boolean; resolved: unknown };
+  assert.deepEqual({ managed: other.managed, resolved: other.resolved }, { managed: false, resolved: null });
+});
+
+test("login commands run in the profile's folders, and a terminal opens in the chosen workspace only when asked", async (t) => {
+  const h = await harness(t);
+  const command = (await h.rpc("login.command", { profileId: "work", providerId: "codex" })) as { argv: string[]; commandPreview: string };
+  assert.deepEqual(command.argv, ["env", `CODEX_HOME=${profileDir(h, "work", "codex")}`, "codex", "login"]);
+  const preview = await h.rpc("login.open-terminal", { profileId: "work", providerId: "codex", workspaceId: "ws-1", printOnly: true });
+  assert.deepEqual(preview, { terminalId: null, argv: command.argv, commandPreview: command.commandPreview });
+  assert.equal(h.terminalCreates.length, 0);
+  const opened = await h.rpc("login.open-terminal", { profileId: "work", providerId: "codex", workspaceId: "ws-1" });
+  assert.deepEqual(opened, { terminalId: "terminal-1", argv: command.argv, commandPreview: command.commandPreview });
+  assert.equal(h.terminalCreates[0]!.workspaceId, "ws-1");
+  assert.equal(h.terminalCreates[0]!.command, "env");
+});
+
+test("all three usage sources are registered, exclude host-default and unprepared profiles, and cache Antigravity auth", async (t) => {
+  let agyAuthCalls = 0;
+  let currentTime = 1_000;
+  const h = await harness(t, {
+    now: () => currentTime,
+    runCommand: async (_file, args) => {
+      if (args[0] === "login") {
+        agyAuthCalls += 1;
+        return { exitCode: 0, stdout: "Signed in as agy-work@example.com\n", stderr: "" };
+      }
+      if (args[0] === "usage") return { exitCode: 0, stdout: AGENT_USAGE_JSON, stderr: "" };
+      throw new Error(`unexpected command ${args.join(" ")}`);
+    },
+    fetch: async () =>
+      new Response(JSON.stringify({ five_hour: { utilization: 40 } }), { status: 200 }),
+  });
+  assert.deepEqual([...h.usageSources.keys()].sort(), [
+    "account-profiles-antigravity",
+    "account-profiles-claude",
+    "account-profiles-codex",
+  ]);
+  for (const source of h.usageSources.values()) {
+    assert.equal("provider" in source, false);
+  }
+
+  const agy = h.usage("account-profiles-antigravity")!;
+  assert.equal(agy.refresh, "manual");
+  // Unprepared profile is not emitted yet.
+  assert.deepEqual(await agy.discover({ kind: "global" }), []);
+
+  await h.rpc("profiles.prepare", { id: "work" });
+  const accounts = (await agy.discover({ kind: "global" })) as Array<{ key: string; label: string }>;
+  assert.deepEqual(accounts.map((account) => ({ key: account.key, label: account.label })), [
+    { key: hashAccountKey("antigravity:work"), label: "Work · agy-work@example.com" },
+  ]);
+  assert.equal(agyAuthCalls, 1);
+
+  // Within 60s TTL, discovery reuses cached auth status.
+  currentTime += 30_000;
+  await agy.discover({ kind: "global" });
+  assert.equal(agyAuthCalls, 1);
+
+  // Refreshing auth.status invalidates the 60s cache.
+  await h.rpc("auth.status", { profileId: "work", refresh: true });
+  assert.equal(agyAuthCalls, 2);
+
+  // Session scope emits only the isolated Antigravity profile matching PASEO_ACCOUNT_PROFILE_ID.
+  assert.deepEqual(await agy.discover({ kind: "session", provider: "antigravity", env: {} }), []);
+  const sessionAccounts = (await agy.discover({
+    kind: "session",
+    provider: "antigravity",
+    env: { PASEO_ACCOUNT_PROFILE_ID: "work" },
+  })) as Array<{ key: string }>;
+  assert.deepEqual(sessionAccounts.map((account) => account.key), [hashAccountKey("antigravity:work")]);
+
+  const report = (await agy.fetch({ profileId: "work" })) as { status: string; windows: Array<{ usedPct: number; tone: string; summary?: boolean }> };
+  assert.equal(report.status, "available");
+  assert.equal(report.windows[0]!.usedPct, 50);
+  assert.equal(report.windows[0]!.tone, "ok");
+  assert.equal(report.windows[0]!.summary, true);
+  const missing = (await agy.fetch({ profileId: "ghost" })) as { status: string };
+  assert.equal(missing.status, "unavailable");
+
+  // Signed-in isolated Claude profile is discovered (host-default excluded).
+  writeFileSync(
+    path.join(profileDir(h, "work", "claude"), ".credentials.json"),
+    JSON.stringify({ claudeAiOauth: { accessToken: "tok-test", expiresAt: currentTime + 60_000 } }),
+  );
+  writeFileSync(
+    path.join(profileDir(h, "work", "claude"), ".claude.json"),
+    JSON.stringify({ oauthAccount: { emailAddress: "claude-work@example.com" } }),
+  );
+  const claude = h.usage("account-profiles-claude")!;
+  const claudeAccounts = (await claude.discover({ kind: "global" })) as Array<{ key: string; label: string }>;
+  assert.deepEqual(claudeAccounts.map((account) => ({ key: account.key, label: account.label })), [
+    { key: hashAccountKey("claude:work"), label: "Work · claude-work@example.com" },
+  ]);
+  const claudeReport = (await claude.fetch({ profileId: "work" })) as { status: string };
+  assert.equal(claudeReport.status, "available");
+});
+
+test("auth status reports every profile and each provider, and a missing CLI is not installed", async (t) => {
+  const h = await harness(t);
+  const response = (await h.rpc("auth.status", {})) as {
+    byProfile: Record<string, { claude: { status: string }; codex: { status: string }; antigravity: { status: string } }>;
+    duplicateWarnings: unknown[];
+  };
+  assert.deepEqual(Object.keys(response.byProfile).sort(), ["personal", "work"]);
+  // No `claude` or `codex` binary exists on this test PATH, so both report not installed.
+  assert.equal(response.byProfile.work!.claude.status, "not_installed");
+  assert.equal(response.byProfile.work!.codex.status, "not_installed");
+  // The fake runCommand rejects `agy login`, so Antigravity reports an error rather than a sign-in.
+  assert.equal(response.byProfile.work!.antigravity.status, "error");
+  assert.deepEqual(response.duplicateWarnings, []);
+});
+
+test("an invalid usage input is reported as an error, not thrown", async (t) => {
+  const h = await harness(t);
+  const source = h.usage()!;
+  const result = (await source.fetch({ profileId: "Not Valid!" })) as { status: string };
+  assert.equal(result.status, "error");
+});
+
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (condition()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error("condition was not met");
+}
+
+test("two opens for the same agent at once share the first pin instead of racing it", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let gitCalls = 0;
+  const h = await harness(t, {
+    gitRemoteFn: async () => {
+      gitCalls += 1;
+      if (gitCalls === 1) {
+        await gate;
+        return { kind: "ok", url: "git@github.com:acme/app.git" };
+      }
+      return { kind: "none" };
+    },
+  });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.rpc("rules.create", { kind: "git_remote", pattern: "github.com/acme/*", profileId: "client" });
+
+  const first = h.open({});
+  const second = h.open({});
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release();
+  const [firstOutcome, secondOutcome] = await Promise.all([first, second]);
+
+  assert.equal(h.readState().agentPins["agent-1"].profileId, "client");
+  assert.equal(firstOutcome?.env.CODEX_HOME, profileDir(h, "client", "codex"));
+  assert.equal(secondOutcome?.env.CODEX_HOME, profileDir(h, "client", "codex"));
+  assert.equal(gitCalls, 1);
+});
+
+test("a broken git remote blocks only the opens that a routing rule decides", async (t) => {
+  const h = await harness(t, { gitRemote: { kind: "error", message: "git timed out" } });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.rpc("rules.create", { kind: "git_remote", pattern: "github.com/acme/*", profileId: "client" });
+  await h.rpc("projects.assign", { projectId: "proj-app", profileId: "client" });
+
+  await h.open({ agentId: "old-1", reason: "resume" });
+  await h.open({ agentId: "draft-1", metadata: { "account-profiles.requestedProfileId": "client" } });
+  await h.open({ agentId: "grand-1", metadata: { "account-profiles.requestedProfileId": "client" } });
+  await h.open({ agentId: "child-1", labels: { "paseo.parent-agent-id": "grand-1" } });
+  await h.open({ agentId: "assigned-1" });
+  assert.equal(h.readState().agentPins["child-1"].source, "parent_inherited");
+  assert.equal(h.readState().agentPins["assigned-1"].source, "project_assignment");
+
+  await h.rpc("projects.assign", { projectId: "proj-app", profileId: null });
+  await assert.rejects(h.open({ agentId: "rule-1" }), /a routing rule needs its Git remote/u);
+});
+
+test("routing preview reads the git remote of a folder outside any project, expanding ~ first", async (t) => {
+  const seen: string[] = [];
+  const h = await harness(t, {
+    gitRemoteFn: async (directory) => {
+      seen.push(directory);
+      return { kind: "ok", url: "git@github.com:acme/tool.git" };
+    },
+  });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.rpc("rules.create", { kind: "git_remote", pattern: "github.com/acme/*", profileId: "client" });
+
+  const result = (await h.rpc("routing.resolve", { cwd: "~/scratch/tool" })) as { resolved: { profileId: string; source: string } };
+  assert.deepEqual({ profileId: result.resolved.profileId, source: result.resolved.source }, { profileId: "client", source: "rule" });
+  assert.deepEqual(seen, [path.join(h.home, "scratch", "tool")]);
+});
+
+test("routing preview supports workspaceId (worktree project root, assignment short-circuit, git remote) and empty {}", async (t) => {
+  const gitCalls: string[] = [];
+  const worktree = "/Users/ana/.paseo/worktrees/app/feat-2";
+  const h = await harness(t, {
+    workspaces: {
+      "ws-wt": { projectId: "proj-app", projectRootPath: "/repos/app", workspaceDirectory: worktree },
+      "ws-api": { projectId: "proj-api", projectRootPath: "/repos/api", workspaceDirectory: "/repos/api" },
+    },
+    gitRemoteFn: async (directory) => {
+      gitCalls.push(directory);
+      return directory === "/repos/api"
+        ? { kind: "ok", url: "git@github.com:acme/api.git" }
+        : { kind: "none" };
+    },
+  });
+
+  // Empty {} resolves cleanly to the default profile without calling git.
+  const empty = (await h.rpc("routing.resolve", {})) as { resolved: { profileId: string; source: string } };
+  assert.deepEqual({ profileId: empty.resolved.profileId, source: empty.resolved.source }, { profileId: "personal", source: "default" });
+  assert.equal(gitCalls.length, 0);
+
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "green" });
+  await h.rpc("rules.create", { kind: "path_prefix", pattern: "/repos/app", profileId: "client" });
+  await h.rpc("rules.create", { kind: "git_remote", pattern: "github.com/acme/*", profileId: "client" });
+
+  // Worktree workspace matches path_prefix rule on project root.
+  const wt = (await h.rpc("routing.resolve", { workspaceId: "ws-wt" })) as { resolved: { profileId: string; source: string; matchedPattern: string | null } };
+  assert.deepEqual(
+    { profileId: wt.resolved.profileId, source: wt.resolved.source, matchedPattern: wt.resolved.matchedPattern },
+    { profileId: "client", source: "rule", matchedPattern: "/repos/app" },
+  );
+
+  // Project assignment short-circuits git remote lookup.
+  await assignWork(h, "proj-app", "work");
+  gitCalls.length = 0;
+  const assigned = (await h.rpc("routing.resolve", { workspaceId: "ws-wt" })) as { resolved: { profileId: string; source: string } };
+  assert.deepEqual({ profileId: assigned.resolved.profileId, source: assigned.resolved.source }, { profileId: "work", source: "project_assignment" });
+  assert.deepEqual(gitCalls, []);
+
+  // Unassigned workspace evaluates git_remote rule on project root.
+  const api = (await h.rpc("routing.resolve", { workspaceId: "ws-api" })) as { resolved: { profileId: string; source: string } };
+  assert.deepEqual({ profileId: api.resolved.profileId, source: api.resolved.source }, { profileId: "client", source: "rule" });
+  assert.deepEqual(gitCalls, ["/repos/api"]);
+});
+
+test("agent.switch-profile refuses non-claude, running, activeTurn, and unprepared target", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "codex-1": {
+        id: "codex-1",
+        provider: "codex",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+      },
+      "running-1": {
+        id: "running-1",
+        provider: "claude",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "running",
+      },
+      "turn-1": {
+        id: "turn-1",
+        provider: "claude",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+        activeTurn: { turnId: "t-1", startedAt: null },
+      },
+    },
+  });
+
+  await h.open({ agentId: "codex-1", provider: "codex" });
+  await h.open({ agentId: "running-1", provider: "claude" });
+  await h.open({ agentId: "turn-1", provider: "claude" });
+
+  // Target "work" is not prepared yet.
+  await assert.rejects(
+    h.rpc("agent.switch-profile", { agentId: "running-1", profileId: "work" }),
+    /not set up yet/u,
+  );
+
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  await assert.rejects(
+    h.rpc("agent.switch-profile", { agentId: "codex-1", profileId: "work" }),
+    /Only Claude Code chats can switch/u,
+  );
+  await assert.rejects(
+    h.rpc("agent.switch-profile", { agentId: "running-1", profileId: "work" }),
+    /Wait for the current turn/u,
+  );
+  await assert.rejects(
+    h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" }),
+    /Wait for the current turn/u,
+  );
+  assert.deepEqual(h.reloadCalls, []);
+});
+
+test("agent.switch-profile refuses a switch that would stop background work, lose history, or land signed out", async (t) => {
+  const idle: FakeAgentRecord = {
+    id: "",
+    provider: "claude",
+    cwd: "/repos/app",
+    workspaceId: "ws-1",
+    labels: {},
+    metadata: {},
+    model: null,
+    currentModeId: null,
+    thinkingOptionId: null,
+    status: "idle",
+  };
+  const signedIn = { value: true };
+  const h = await harness(t, {
+    agents: {
+      busy: { ...idle, id: "busy", backgroundWorkIds: ["heartbeat:1", "shell-1"] },
+      "no-history": {
+        ...idle,
+        id: "no-history",
+        persistence: { provider: "claude", sessionId: "sess-gone" },
+        timelinePages: [[{ item: { type: "user_message", text: "Hi" } }]],
+      },
+    },
+    runCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ loggedIn: signedIn.value }), stderr: "" }),
+  });
+  const claude = path.join(h.binDir, "claude");
+  writeFileSync(claude, "#!/bin/sh\nexit 0\n");
+  chmodSync(claude, 0o755);
+  await h.open({ agentId: "busy", provider: "claude" });
+  await h.open({ agentId: "no-history", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+  const pins = h.readState().agentPins;
+
+  await assert.rejects(h.rpc("agent.switch-profile", { agentId: "busy", profileId: "work" }), /background work to finish/u);
+  await assert.rejects(h.rpc("agent.switch-profile", { agentId: "no-history", profileId: "work" }), /Could not find this chat's history/u);
+  signedIn.value = false;
+  await assert.rejects(h.rpc("agent.switch-profile", { agentId: "busy", profileId: "work" }), /signed out of Claude Code/u);
+
+  assert.deepEqual(h.readState().agentPins, pins);
+  assert.deepEqual(h.reloadCalls, []);
+});
+
+test("agent.switch-profile copies session, repins as switched, and reloads without deadlocking", async (t) => {
+  const sessionId = "claude-sess-1";
+  const reopen: { outcome: OpenOutcome } = { outcome: undefined };
+  let holder: Harness | undefined;
+  const h = await harness(t, {
+    agents: {
+      "claude-1": {
+        id: "claude-1",
+        provider: "claude",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: "claude-sonnet-4",
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+        activeTurn: null,
+        backgroundWorkIds: ["heartbeat:1", "daemon:change-request:1"],
+        persistence: { provider: "claude", sessionId },
+      },
+    },
+    onReload: async (agentId) => {
+      // Simulate Paseo re-running agent.open.before with reason: "refresh" during reload.
+      reopen.outcome = await holder!.open({ agentId, provider: "claude", reason: "refresh" });
+    },
+  });
+  holder = h;
+
+  await h.open({ agentId: "claude-1", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  const encoded = "-repos-app";
+  const srcTranscript = path.join(h.home, ".claude", "projects", encoded, `${sessionId}.jsonl`);
+  mkdirSync(path.dirname(srcTranscript), { recursive: true });
+  writeFileSync(srcTranscript, '{"type":"user","text":"hello"}\n');
+  writeFileSync(path.join(h.home, ".claude", ".credentials.json"), '{"secret":true}');
+
+  const result = await h.rpc("agent.switch-profile", { agentId: "claude-1", profileId: "work" });
+  assert.deepEqual(result, { agentId: "claude-1", profileId: "work", mode: "in_place" });
+
+  const workClaudeDir = path.join(h.dataDir, "profiles", "work", "claude");
+  const dstTranscript = path.join(workClaudeDir, "projects", encoded, `${sessionId}.jsonl`);
+  assert.equal(readFileSync(dstTranscript, "utf8"), '{"type":"user","text":"hello"}\n');
+  assert.equal(existsSync(path.join(workClaudeDir, ".credentials.json")), false);
+
+  const pin = h.readState().agentPins["claude-1"];
+  assert.equal(pin.profileId, "work");
+  assert.equal(pin.source, "switched");
+  assert.equal(reopen.outcome?.env.CLAUDE_CONFIG_DIR, workClaudeDir);
+  assert.deepEqual(h.reloadCalls, ["claude-1"]);
+});
+
+test("agent.switch-profile restores the previous pin and keeps copied files when reload throws", async (t) => {
+  const sessionId = "claude-sess-fail";
+  const h = await harness(t, {
+    agents: {
+      "claude-1": {
+        id: "claude-1",
+        provider: "claude",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+        persistence: { provider: "claude", sessionId },
+      },
+    },
+    onReload: async () => {
+      throw new Error("reload boom");
+    },
+  });
+
+  await h.open({ agentId: "claude-1", provider: "claude" });
+  const originalPin = h.readState().agentPins["claude-1"];
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  const srcTranscript = path.join(h.home, ".claude", "projects", "-repos-app", `${sessionId}.jsonl`);
+  mkdirSync(path.dirname(srcTranscript), { recursive: true });
+  writeFileSync(srcTranscript, '{"type":"user"}\n');
+
+  await assert.rejects(
+    h.rpc("agent.switch-profile", { agentId: "claude-1", profileId: "work" }),
+    /reload boom/u,
+  );
+  assert.deepEqual(h.readState().agentPins["claude-1"], originalPin);
+  const dstTranscript = path.join(h.dataDir, "profiles", "work", "claude", "projects", "-repos-app", `${sessionId}.jsonl`);
+  assert.equal(existsSync(dstTranscript), true);
+});
+
+test("agent.switch-profile repins and reloads without copying when agent has no session ID", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "claude-fresh": {
+        id: "claude-fresh",
+        provider: "claude",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+        persistence: null,
+      },
+    },
+  });
+
+  await h.open({ agentId: "claude-fresh", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  const result = await h.rpc("agent.switch-profile", { agentId: "claude-fresh", profileId: "work" });
+  assert.deepEqual(result, { agentId: "claude-fresh", profileId: "work", mode: "in_place" });
+  assert.equal(h.readState().agentPins["claude-fresh"].profileId, "work");
+  assert.equal(h.readState().agentPins["claude-fresh"].source, "switched");
+  assert.deepEqual(h.reloadCalls, ["claude-fresh"]);
+});
+
+test("agent.continue-with-profile carries transcript when requested and degrades when timeline fails", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "src-ok": {
+        id: "src-ok",
+        provider: "codex",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: "gpt-5",
+        currentModeId: "auto",
+        thinkingOptionId: null,
+        timelinePages: [
+          [
+            { item: { type: "tool_call", text: "skip me" } },
+            { item: { type: "assistant_message", text: "Found it" } },
+          ],
+          [{ item: { type: "user_message", text: "Fix the bug" } }],
+        ],
+      },
+      "src-fail": {
+        id: "src-fail",
+        provider: "antigravity",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        timelineThrows: new Error("timeline unavailable"),
+      },
+    },
+  });
+
+  await h.open({ agentId: "src-ok", provider: "codex" });
+  const carried = await h.rpc("agent.continue-with-profile", {
+    agentId: "src-ok",
+    profileId: "work",
+    carryContext: true,
+  });
+  assert.deepEqual(carried, { newAgentId: "agent-new", workspaceId: "ws-1", carriedContext: true });
+  const prompt = h.agentCreates[0]?.prompt as string;
+  assert.ok(prompt.includes('ran under the "Personal" account profile.'));
+  assert.ok(prompt.includes("User:\nFix the bug\n\nAssistant:\nFound it"));
+  assert.ok(!prompt.includes("skip me"));
+
+  await h.open({ agentId: "src-fail", provider: "antigravity" });
+  const degraded = await h.rpc("agent.continue-with-profile", {
+    agentId: "src-fail",
+    profileId: "work",
+    carryContext: true,
+  });
+  assert.deepEqual(degraded, { newAgentId: "agent-new", workspaceId: "ws-1", carriedContext: false });
+  assert.equal("prompt" in h.agentCreates[1]!, false);
+});
+
+test("agent.switch-profile moves a chat with a session ID but no messages", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      rewound: {
+        id: "rewound",
+        provider: "claude",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+        persistence: { provider: "claude", sessionId: "sess-new" },
+      },
+    },
+  });
+  await h.open({ agentId: "rewound", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  await h.rpc("agent.switch-profile", { agentId: "rewound", profileId: "work" });
+  assert.equal(h.readState().agentPins.rewound.profileId, "work");
+});
+
+test("agent.continue-with-profile does not repeat messages when the timeline resets while paging", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "src-reset": {
+        id: "src-reset",
+        provider: "codex",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        timelineResets: true,
+        timelinePages: [
+          [{ item: { type: "user_message", text: "latest" } }],
+          [{ item: { type: "user_message", text: "older" } }],
+        ],
+      },
+    },
+  });
+  await h.open({ agentId: "src-reset", provider: "codex" });
+  await h.rpc("agent.continue-with-profile", { agentId: "src-reset", profileId: "work", carryContext: true });
+  assert.equal((h.agentCreates[0]?.prompt as string).split("latest").length - 1, 1);
+});
+
+test("archived and deleted chats do not block deleting a profile, and never reopen on another account", async (t) => {
+  const clock = { now: 1_000 };
+  const chat = (id: string, overrides: Partial<FakeAgentRecord> = {}): FakeAgentRecord => ({
+    id,
+    provider: "claude",
+    cwd: "/repos/app",
+    workspaceId: "ws-1",
+    labels: {},
+    metadata: {},
+    model: null,
+    currentModeId: null,
+    thinkingOptionId: null,
+    ...overrides,
+  });
+  const agents: Record<string, FakeAgentRecord> = {
+    archived: chat("archived", { archivedAt: "2026-01-01T00:00:00.000Z" }),
+    open: chat("open", { unlisted: true }),
+  };
+  const h = await harness(t, { agents, now: () => clock.now });
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "rose" });
+  const metadata = { "account-profiles.requestedProfileId": "client" };
+  for (const agentId of ["archived", "deleted", "open"]) await h.open({ agentId, provider: "claude", metadata });
+
+  await assert.rejects(h.rpc("profiles.delete", { id: "client" }), /used by 3 chats/u, "a new chat may not be registered yet");
+  clock.now += 60_000;
+  await assert.rejects(h.rpc("profiles.delete", { id: "client" }), /used by 1 chat\. Archive it first/u);
+  await assert.rejects(h.rpc("profiles.cleanup", { id: "client" }), /used by 1 chat\. Archive it first/u);
+
+  agents.open!.archivedAt = "2026-01-02T00:00:00.000Z";
+  await h.rpc("profiles.delete", { id: "client" });
+  await assert.rejects(
+    h.open({ agentId: "archived", provider: "claude", reason: "resume" }),
+    /used the deleted profile "client"/u,
+  );
+  await assert.rejects(
+    h.rpc("profiles.create", { id: "client", name: "Client", color: "rose", usesHostDefaults: true }),
+    /Old chats still use the ID "client"/u,
+  );
+  await h.rpc("profiles.create", { id: "client", name: "Client", color: "rose" });
+  const reopened = await h.open({ agentId: "archived", provider: "claude", reason: "resume" });
+  assert.equal(reopened?.env.CLAUDE_CONFIG_DIR, profileDir(h, "client", "claude"));
+});
+
+test("a profile's chat count leaves out chats that Paseo no longer lists", async (t) => {
+  const clock = { now: 1_000 };
+  const h = await harness(t, { now: () => clock.now });
+  await assignWork(h);
+  await h.open({ agentId: "gone" });
+  const count = async () => {
+    const { state } = (await h.rpc("state.get", null)) as { state: { profiles: Array<{ id: string; pinnedAgentCount: number }> } };
+    return state.profiles.find((profile) => profile.id === "work")?.pinnedAgentCount;
+  };
+  assert.equal(await count(), 1);
+  clock.now += 60_000;
+  assert.equal(await count(), 0);
+});
+
+test("a chat that starts while its profile is being reset keeps its folders", async (t) => {
+  const h = await harness(t);
+  await h.rpc("profiles.create", { id: "scratch", name: "Scratch", color: "rose" });
+  const metadata = { "account-profiles.requestedProfileId": "scratch" };
+  const [, opened] = await Promise.all([
+    h.rpc("profiles.cleanup", { id: "scratch" }),
+    h.open({ agentId: "racing", provider: "claude", metadata }),
+  ]);
+  assert.equal(existsSync(opened?.env.CLAUDE_CONFIG_DIR ?? ""), true);
+  await assert.rejects(h.rpc("profiles.cleanup", { id: "scratch" }), /used by 1 chat/u);
+});

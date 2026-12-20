@@ -1,0 +1,156 @@
+import { z } from "zod";
+import { managedProviderIdSchema, PROFILE_COLORS, profileIdSchema } from "./providers.js";
+
+export const profileColorSchema = z.enum(PROFILE_COLORS);
+export const profileNameSchema = z.string().trim().min(1).max(48);
+export const routingPatternSchema = z.string().trim().min(1).max(512);
+
+export const profileResolutionSourceSchema = z.enum([
+  "draft_choice",
+  "parent_inherited",
+  "project_assignment",
+  "rule",
+  "default",
+  "pre_install_default",
+  "import_default",
+  "switched",
+]);
+export type ProfileResolutionSource = z.infer<typeof profileResolutionSourceSchema>;
+
+export const routingRuleKindSchema = z.enum(["path_prefix", "git_remote"]);
+export type RoutingRuleKind = z.infer<typeof routingRuleKindSchema>;
+
+export const resolvedProfilePathsSchema = z.object({
+  claudeDir: z.string(),
+  codexDir: z.string(),
+  agyHomeDir: z.string(),
+  agyGeminiDir: z.string(),
+  agyDataDir: z.string(),
+});
+export type ResolvedProfilePaths = z.infer<typeof resolvedProfilePathsSchema>;
+
+export const profileDtoSchema = z.object({
+  id: profileIdSchema,
+  name: z.string().min(1).max(48),
+  color: profileColorSchema,
+  usesHostDefaults: z.boolean(),
+  isDefault: z.boolean(),
+  claudeDirOverride: z.string().nullable(),
+  codexDirOverride: z.string().nullable(),
+  agyDirOverride: z.string().nullable(),
+  isPrepared: z.boolean(),
+  preparedError: z.string().nullable(),
+  pinnedAgentCount: z.number().int().nonnegative(),
+  resolvedPaths: resolvedProfilePathsSchema.nullable(),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+});
+export type ProfileDto = z.infer<typeof profileDtoSchema>;
+
+export const routingRuleDtoSchema = z.object({
+  id: z.string().min(1),
+  kind: routingRuleKindSchema,
+  pattern: z.string().min(1).max(512),
+  profileId: profileIdSchema,
+  priority: z.number().int(),
+  createdAt: z.number().int().nonnegative(),
+});
+export type RoutingRuleDto = z.infer<typeof routingRuleDtoSchema>;
+
+/** The profile an agent was pinned to, and why. Written once, when the agent first opens. */
+export const agentPinSchema = z.object({
+  agentId: z.string().min(1),
+  profileId: profileIdSchema,
+  source: profileResolutionSourceSchema,
+  ruleId: z.string().nullable(),
+  matchedPattern: z.string().nullable(),
+  pinnedAt: z.number().int().nonnegative(),
+});
+export type AgentPin = z.infer<typeof agentPinSchema>;
+
+export const providerAuthStatusSchema = z.object({
+  status: z.enum(["authenticated", "unauthenticated", "expired", "not_installed", "error"]),
+  email: z.string().nullable(),
+  accountId: z.string().nullable(),
+  planLabel: z.string().nullable(),
+  authMethod: z.string().nullable(),
+  configDir: z.string(),
+  message: z.string().nullable(),
+  checkedAt: z.number().int().nonnegative(),
+});
+export type ProviderAuthStatus = z.infer<typeof providerAuthStatusSchema>;
+
+export const providerStatusMapSchema = z.object({
+  claude: providerAuthStatusSchema,
+  codex: providerAuthStatusSchema,
+  antigravity: providerAuthStatusSchema,
+});
+export type ProviderStatusMap = z.infer<typeof providerStatusMapSchema>;
+
+export const duplicateAccountWarningSchema = z.object({
+  providerId: managedProviderIdSchema,
+  accountLabel: z.string(),
+  profileIds: z.array(profileIdSchema),
+});
+export type DuplicateAccountWarning = z.infer<typeof duplicateAccountWarningSchema>;
+
+export const authStatusResponseSchema = z.object({
+  byProfile: z.record(z.string(), providerStatusMapSchema),
+  duplicateWarnings: z.array(duplicateAccountWarningSchema),
+});
+export type AuthStatusResponse = z.infer<typeof authStatusResponseSchema>;
+
+export const hostDiagnosticsSchema = z.object({
+  homeDir: z.string(),
+  platform: z.string(),
+  shimBinDir: z.string(),
+  cliAvailability: z.object({
+    claude: z.boolean(),
+    codex: z.boolean(),
+    antigravity: z.boolean(),
+  }),
+  conflictEnvKeys: z.array(z.string()),
+  zerosubActive: z.boolean(),
+});
+export type HostDiagnostics = z.infer<typeof hostDiagnosticsSchema>;
+
+export const pluginSettingsSchema = z.object({
+  showDefaultPill: z.boolean().default(false),
+});
+export type PluginSettings = z.infer<typeof pluginSettingsSchema>;
+
+export const pluginWarningSchema = z.object({
+  code: z.enum(["conflict_env_var", "zerosub_active"]),
+  message: z.string(),
+});
+export type PluginWarning = z.infer<typeof pluginWarningSchema>;
+
+export const pluginStateSchema = z.object({
+  profiles: z.array(profileDtoSchema),
+  projectAssignments: z.record(z.string(), profileIdSchema),
+  routingRules: z.array(routingRuleDtoSchema),
+  hostReady: z.boolean(),
+  host: hostDiagnosticsSchema.nullable(),
+  warnings: z.array(pluginWarningSchema),
+  settings: pluginSettingsSchema,
+});
+export type PluginState = z.infer<typeof pluginStateSchema>;
+
+export const resolvePreviewSchema = z.object({
+  profileId: profileIdSchema,
+  profileName: z.string(),
+  profileColor: profileColorSchema,
+  isDefaultProfile: z.boolean(),
+  source: profileResolutionSourceSchema,
+  ruleId: z.string().nullable(),
+  matchedPattern: z.string().nullable(),
+});
+export type ResolvePreview = z.infer<typeof resolvePreviewSchema>;
+
+export const agentProfileViewSchema = z.object({
+  agentId: z.string(),
+  managed: z.boolean(),
+  pinned: z.boolean(),
+  resolved: resolvePreviewSchema.nullable(),
+});
+export type AgentProfileView = z.infer<typeof agentProfileViewSchema>;

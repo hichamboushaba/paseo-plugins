@@ -5,6 +5,7 @@ plugin with its own `paseo-plugin.json`, dependencies, and tests.
 
 | Plugin | What it does |
 | --- | --- |
+| [account-profiles](account-profiles) | Routes Claude Code, Codex, and Antigravity agents to separate sign-in profiles, with per-project and per-folder rules. |
 | [keep-awake](keep-awake) | Keeps the daemon host awake while agents and their subagents are working. |
 
 ## Installing a plugin from this checkout

@@ -1,0 +1,100 @@
+# paseo-account-profiles
+
+Account Profiles keeps Personal, Work, and custom accounts separated across Claude Code, Codex, and Antigravity in Paseo. Each profile maintains its own sign-ins, session history, and CLI settings, and every new chat is automatically routed by composer choice, parent chat, project assignment, folder or Git remote rules, or default profile.
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and [OVERVIEW.md](OVERVIEW.md) for the plugin registry summary.
+
+Requires Paseo `>=0.21.6`. macOS is the supported and tested platform.
+
+## Install
+
+From a checkout of this repository, install the plugin directory by path:
+
+```bash
+paseo plugin install /absolute/path/to/paseo-plugins/account-profiles
+paseo plugin ls account-profiles
+```
+
+`paseo plugin ls` should report `account-profiles` as `running`. After editing source files, reload without restarting the daemon:
+
+```bash
+paseo plugin reload account-profiles
+```
+
+Paseo plugins are trusted, unsandboxed code: server code runs on the daemon machine with access to its files, processes, and network, and client code runs inside the Paseo app.
+
+## First run
+
+On first run, Account Profiles seeds two profiles:
+
+- **Personal** — uses your existing CLI logins in `~/.claude`, `~/.codex`, and `~/.gemini/antigravity-cli`. Default profile, blue.
+- **Work** — isolated plugin-managed folders, amber.
+
+Use **Settings → Plugins → Account Profiles → Profiles** to reassign which profile owns **Existing CLI logins** (or pick **None — all isolated**), change the **Default profile**, rename/recolor profiles, or add more.
+
+## Routing order
+
+When a new Claude Code, Codex, or Antigravity agent opens for the first time, the first match wins:
+
+1. **Composer choice** — the profile picked in the composer before starting the chat.
+2. **Parent chat** — subagents inherit their parent chat's profile (up to 64 levels).
+3. **Project assignment** — explicit profile set under **Routing → Project assignments**.
+4. **Routing rules** — lowest priority number first (default `0`). Folder path rules match the agent's working directory, workspace directory, and project root (so Paseo worktrees match their project's path rule). Git remote rules match `origin`; if a Git remote rule exists and `git` fails, the launch fails closed.
+5. **Default profile** — the fallback profile marked **Default**.
+
+Chats started before installing Account Profiles (or imported chats) stay on the profile that uses your existing CLI logins, so their history remains readable. A chat keeps its profile when you archive and reopen it. Idle Claude Code chats can switch profiles in place from the composer pill or `/profile` screen; hidden Paseo helper agents are routed by their folder without persisting pins.
+
+## Isolation and config sanitization
+
+Isolated profiles live under `~/.paseo/account-profiles/profiles/<profile-id>/` (or `$PASEO_HOME/account-profiles/profiles/<profile-id>/`):
+
+- **Claude Code** — `CLAUDE_CONFIG_DIR` points to the profile's `claude` folder. Symlinks `CLAUDE.md` and `skills/` from `~/.claude` and seeds a one-time sanitized copy of `settings.json` (stripping credentials, login overrides, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, custom API base URLs, plugins, and marketplaces).
+- **Codex** — `CODEX_HOME` points to the profile's `codex` folder. Symlinks `AGENTS.md` and `skills/` from `~/.codex` and seeds a one-time sanitized `config.toml` configured for file-based credentials.
+- **Antigravity** — runs behind a fail-closed launch wrapper (`agy-wrap`) plus a `PATH` shim (`bin/agy`) passing `--gemini-dir`, `--app-data-dir antigravity-cli`, and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Symlinks `.gemini/config` and seeds a sanitized `settings.json`.
+
+Before every launch, managed environment variables (`CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, `CODEX_HOME`, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, and `PASEO_PROFILE_*`) are scrubbed before applying only what the chosen profile requires. If folder preparation fails or `state.json` is unreadable, launches fail closed.
+
+## Settings, composer, and Usage sidebar
+
+- **Profiles tab**: assign **Existing CLI logins** and **Default profile**, check sign-in status across all three providers, copy login commands or open a sign-in terminal, expand **Folders** per profile, edit/delete profiles, or **Reset data** to wipe an isolated profile's sign-ins and history while keeping the profile and its rules.
+- **Routing tab**: per-project assignments, folder and Git remote routing rules, and a **Test routing** checker.
+- **Display tab**: toggle the default-profile composer pill, see how the Usage sidebar works, check CLI diagnostics, and copy the optional strict mode command.
+- **Composer picker**: appears on new draft chats and the New workspace screen for managed providers. Shows what **Auto** will resolve to (for example `Auto · Work`) and why before you start the chat.
+- **Composer pill & `/profile`**: appears above active chats (hidden on the default profile unless enabled in Display) and opens a popover showing the active profile, resolution reason, and sign-in status. Idle **Claude Code** chats can **Switch this chat** in place (copies that single chat's saved history, including subagent transcripts and saved tool output, to the target profile without touching credentials or settings, then restarts the session). The target profile must be signed in to Claude Code, and the chat must have no turn or background work running. Every provider also offers **Continue in a new chat** with an optional **Carry over conversation** toggle (off by default).
+- **Usage sidebar**: Paseo's own Usage cards cover your existing CLI logins. Account Profiles adds Usage cards for every **signed-in isolated profile** across **Claude**, **Codex**, and **Antigravity**, labeled `<Profile> · <email>`. Signed-out profiles stay hidden. Claude and Codex refresh automatically (with `Retry-After` backoff on Claude rate limits); Antigravity refreshes on demand and also populates per-chat session usage for isolated Antigravity chats.
+
+## Optional strict mode
+
+To prevent isolated chats from opening if Account Profiles is disabled or crashes, mark the plugin required on the daemon:
+
+```bash
+paseo plugin require account-profiles
+```
+
+While required, a plugin crash stops the daemon until Account Profiles is running again.
+
+## Conflicts and warnings
+
+- **zerosub**: if `zerosub` is enabled in `~/.paseo/config.json`, a warning banner appears because both plugins modify provider login environments.
+- **Environment variables**: warns if `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, or `CODEX_HOME` are set on the daemon.
+- **Duplicate accounts**: warns when the same account email or ID is signed in across multiple profiles.
+
+## Development
+
+```bash
+cd account-profiles
+npm install
+npm run typecheck
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm test
+npm pack --dry-run --ignore-scripts
+```
+
+Cross-platform client audits (both must return zero matches):
+
+```bash
+rg -n "document\.|window\.|localStorage|navigator\.|<(div|span|p|a|button|input|textarea|select|option|form|label|img|svg|path|canvas|video|audio|ul|ol|li|h[1-6]|table|thead|tbody|tr|td|th|section|article|header|footer|main|nav|aside|pre|code|strong|em|br|hr)[ />]|</[a-z]+>|className=|onClick=" client/ index.client.tsx
+rg -n "\bclass\s+[A-Za-z]" client/ shared/ index.client.tsx
+```
+
+After edits, typecheck, run `paseo plugin reload account-profiles`, and verify `paseo plugin logs account-profiles`.
