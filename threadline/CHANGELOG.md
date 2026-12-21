@@ -1,0 +1,31 @@
+# Changelog
+
+Versions match the npm package and the `threadline/v<version>` tags.
+
+## 0.1.0 - 2026-12-21
+
+### Added
+
+- First release. Threadline is a project-grouped sidebar view for Paseo. It merges the same
+  repository across connected hosts, with a heading per host.
+- Nested subagent trees under their parent, even across projects and hosts. A right-edge capsule
+  shows rolled-up status (`needs input`, `failed`, `running`, `waiting`). Folding is automatic by
+  default; the capsule toggles manual folds, which are saved to the shared layout.
+- Pinned threads, custom project groups with colors and icons, and sorting by updated, created, or
+  title.
+- Drag-and-drop reordering on desktop, and move actions in menus on touch devices.
+- Search across titles, workspace names, branches, project names, hosts, and groups, plus attention
+  filter chips (`Needs you`, `Running`, `Unread`).
+- Keyboard shortcuts for the next thread needing attention, next and previous thread, and sidebar
+  search. They can be customized in **Settings → Shortcuts**.
+- Smart branch names on each row, hiding default and matching branches.
+- Pull request number, state, checks, review decision, and merge conflicts on active PRs, plus
+  optional live diff stats.
+- A hidden projects section, collapsed empty workspaces per project and host, and a
+  **Jump to current** pill.
+- Bulk archive from the header, group menu, or project menu, with safety holds for running, waiting,
+  pinned, open, and unpushed work.
+- Renaming projects, workspaces, and threads, and removing a project or a host's copy of a project,
+  without deleting files or worktree folders on disk.
+- Density and display options, shared between the **Display** popover and **Settings → Threadline**.
+- The Threadline plugin icon.

@@ -1,0 +1,386 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { getArchiveDecision, getMenuItems, hasOpenAgentTab } from "./menu-items.js";
+import {
+  makeHost,
+  makeInput,
+  makeLayout,
+  makeProject,
+  makeThread,
+  makeWorkspace,
+} from "./model/fixtures.js";
+import { buildRows } from "./model/rows.js";
+import type { Row } from "./model/types.js";
+
+function findRow<K extends Row["kind"]>(
+  rows: readonly Row[],
+  kind: K,
+  predicate?: (row: Extract<Row, { kind: K }>) => boolean,
+): Extract<Row, { kind: K }> {
+  const match = rows.find(
+    (row): row is Extract<Row, { kind: K }> =>
+      row.kind === kind && (predicate ? predicate(row as Extract<Row, { kind: K }>) : true),
+  );
+  assert.ok(match, `Expected to find row of kind "${kind}"`);
+  return match;
+}
+
+describe("getMenuItems", () => {
+  const p1 = makeProject("p1", "h1", { name: "Alpha" });
+  const p2 = makeProject("p2", "h2", { name: "Alpha" });
+  const w1 = makeWorkspace("w1", p1.key, "h1", { branch: "feat/pinned" });
+  const w2 = makeWorkspace("w2", p1.key, "h1");
+  const wEmpty = makeWorkspace("wEmpty", p1.key, "h1", { directory: "" });
+  const tPinned = makeThread("tPinned", w1.key, "h1", { createdAt: 500, lastActivityAt: 500 });
+  const tSub = makeThread("tSub", w1.key, "h1", { parentKey: tPinned.key, status: "running", createdAt: 400 });
+  const tGroup1 = makeThread("tGroup1", w2.key, "h1", { createdAt: 300 });
+  const tGroup2 = makeThread("tGroup2", w2.key, "h1", { createdAt: 200 });
+  const hiddenSubs = Array.from({ length: 6 }, (_, i) =>
+    makeThread(`sub${i}`, w1.key, "h1", { parentKey: tPinned.key, status: "running", createdAt: 100 - i }),
+  );
+  const wSolo = makeWorkspace("wSolo", p2.key, "h2");
+  const tSolo = makeThread("tSolo", wSolo.key, "h2", { createdAt: 600 });
+
+  const layout = makeLayout({
+    groups: [
+      { id: "g1", name: "Work", projects: [p1.key, p2.key] },
+      { id: "g2", name: "Side", projects: [] },
+    ],
+    pins: [tPinned.key],
+  });
+
+  const rows = buildRows(
+    makeInput({
+      hosts: [makeHost("h1"), makeHost("h2")],
+      projects: [p1, p2],
+      projectKeys: { [p1.key]: "shared:alpha", [p2.key]: "shared:alpha" },
+      workspaces: [w1, w2, wEmpty, wSolo],
+      threads: [tPinned, tSub, tGroup1, tGroup2, tSolo, ...hiddenSubs],
+      layout,
+      expandedEmptyScopes: new Set([p1.key]),
+    }),
+  );
+
+  const groups = [
+    { id: "g1", name: "Work" },
+    { id: "g2", name: "Side" },
+  ];
+
+  it("returns items for unpinned top-level thread", () => {
+    const row = findRow(rows, "thread", (r) => r.thread.id === "tSolo");
+    const withDrag = getMenuItems(row, { canDrag: true });
+    assert.deepEqual(
+      withDrag.map((i) => i.label),
+      ["Rename", "Pin", "New thread in this workspace", "Copy path", "Archive"],
+    );
+    const withoutDrag = getMenuItems(row, { canDrag: false });
+    assert.deepEqual(
+      withoutDrag.map((i) => i.label),
+      ["Rename", "Pin", "New thread in this workspace", "Copy path", "Archive"],
+    );
+  });
+
+  it("returns items for pinned top-level thread with and without canDrag", () => {
+    const row = findRow(rows, "thread", (r) => r.thread.id === "tPinned");
+    const withDrag = getMenuItems(row, { canDrag: true });
+    assert.deepEqual(
+      withDrag.map((i) => i.label),
+      ["Rename", "Unpin", "New thread in this workspace", "Copy branch", "Copy path", "Archive"],
+    );
+
+    const withoutDrag = getMenuItems(row, {
+      canDrag: false,
+      canMoveUp: false,
+      canMoveDown: true,
+    });
+    assert.deepEqual(
+      withoutDrag.map((i) => i.label),
+      [
+        "Rename",
+        "Unpin",
+        "New thread in this workspace",
+        "Copy branch",
+        "Copy path",
+        "Archive",
+        "Move up",
+        "Move down",
+      ],
+    );
+    assert.equal(withoutDrag.find((i) => i.id === "move_up")?.disabled, true);
+    assert.equal(withoutDrag.find((i) => i.id === "move_down")?.disabled, undefined);
+  });
+
+  it("returns items for subagent", () => {
+    const row = findRow(rows, "thread", (r) => r.thread.id === "tSub");
+    assert.deepEqual(
+      getMenuItems(row, { canDrag: false }).map((i) => i.label),
+      ["Rename", "Archive"],
+    );
+  });
+
+  it("returns items for workspace group and empty workspace", () => {
+    const groupWs = findRow(rows, "workspace", (r) => r.workspace.id === "w2");
+    const emptyWs = findRow(rows, "workspace", (r) => r.workspace.id === "wEmpty");
+    assert.deepEqual(
+      getMenuItems(groupWs, { canDrag: true }).map((i) => i.label),
+      ["Rename workspace", "New thread", "Copy path", "Archive workspace"],
+    );
+    assert.deepEqual(
+      getMenuItems(emptyWs, { canDrag: false }).map((i) => i.label),
+      ["Rename workspace", "New thread", "Archive workspace"],
+    );
+  });
+
+  it("returns items for project including Move to group choices and move actions", () => {
+    const row = findRow(rows, "project");
+    const withDrag = getMenuItems(row, { canDrag: true, groups });
+    assert.deepEqual(
+      withDrag.map((i) => i.label),
+      [
+        "New thread",
+        "Move to group",
+        "Rename project",
+        "Hide from sidebar",
+        "Bulk archive…",
+        "Remove project…",
+      ],
+    );
+    assert.equal(withDrag.find((i) => i.id === "remove_project")?.danger, true);
+    assert.equal(withDrag.find((i) => i.id === "remove_project")?.dividerBefore, true);
+    const moveToGroup = withDrag.find((i) => i.id === "move_to_group");
+    assert.deepEqual(
+      moveToGroup?.children?.map((c) => ({ label: c.label, disabled: c.disabled ?? false })),
+      [
+        { label: "Work", disabled: true },
+        { label: "Side", disabled: false },
+        { label: "New group", disabled: false },
+        { label: "No group", disabled: false },
+      ],
+    );
+
+    const withoutDrag = getMenuItems(row, {
+      canDrag: false,
+      groups,
+      canMoveUp: true,
+      canMoveDown: false,
+    });
+    assert.deepEqual(
+      withoutDrag.map((i) => i.label),
+      [
+        "New thread",
+        "Move to group",
+        "Rename project",
+        "Hide from sidebar",
+        "Bulk archive…",
+        "Move up",
+        "Move down",
+        "Remove project…",
+      ],
+    );
+    assert.equal(withoutDrag.find((i) => i.id === "move_up")?.disabled, undefined);
+    assert.equal(withoutDrag.find((i) => i.id === "move_down")?.disabled, true);
+
+    const searching = getMenuItems(row, { canDrag: false, isSearching: true, groups });
+    assert.deepEqual(
+      searching.map((i) => i.label),
+      [
+        "New thread",
+        "Move to group",
+        "Rename project",
+        "Hide from sidebar",
+        "Bulk archive…",
+        "Remove project…",
+      ],
+    );
+  });
+
+  it("returns items for host heading", () => {
+    const row = findRow(rows, "host", (r) => r.hostId === "h1");
+    const items = getMenuItems(row, { canDrag: false });
+    assert.deepEqual(
+      items.map((i) => i.label),
+      ["New thread on this host", "Remove from this host…"],
+    );
+    assert.equal(items[1].danger, true);
+    assert.equal(items[1].dividerBefore, true);
+  });
+
+  it("returns items for project group with and without canDrag", () => {
+    const row = findRow(rows, "group", (r) => r.groupId === "g1");
+    assert.deepEqual(
+      getMenuItems(row, { canDrag: true }).map((i) => i.label),
+      ["Rename", "Edit group", "Bulk archive…", "Delete"],
+    );
+    assert.deepEqual(
+      getMenuItems(row, { canDrag: false }).map((i) => i.label),
+      ["Rename", "Edit group", "Bulk archive…", "Delete", "Move up", "Move down"],
+    );
+    assert.deepEqual(
+      getMenuItems(row, { canDrag: false, isSearching: true }).map((i) => i.label),
+      ["Rename", "Edit group", "Bulk archive…", "Delete"],
+    );
+  });
+
+  it("assigns a non-empty icon to every menu item and submenu item", () => {
+    for (const row of rows) {
+      const items = getMenuItems(row, { canDrag: false, groups });
+      for (const item of items) {
+        assert.ok(item.icon.length > 0, `Missing icon for ${item.id}`);
+        for (const child of item.children ?? []) {
+          assert.ok(child.icon.length > 0, `Missing icon for child ${child.id}`);
+        }
+      }
+    }
+  });
+
+  it("returns empty list for pinned heading, fold, hidden_section, and hidden_project", () => {
+    const pinned = findRow(rows, "pinned");
+    const fold = findRow(rows, "fold");
+    const emptyFold = findRow(rows, "empty_fold");
+    const hiddenSection = {
+      kind: "hidden_section" as const,
+      key: "hidden" as const,
+      depth: 0 as const,
+      entry: null,
+      group: null,
+      collapsed: true,
+      count: 1,
+    };
+    const hiddenProject = {
+      kind: "hidden_project" as const,
+      key: "hidden:p1",
+      depth: 1 as const,
+      entry: null,
+      group: null,
+      name: "Hidden",
+      iconRef: { kind: "project" as const, key: "h1:p1", hostId: "h1", id: "p1" },
+      hiddenKeys: ["h1:p1"],
+    };
+    assert.deepEqual(getMenuItems(pinned, { canDrag: false }), []);
+    assert.deepEqual(getMenuItems(fold, { canDrag: false }), []);
+    assert.deepEqual(getMenuItems(emptyFold, { canDrag: false }), []);
+    assert.deepEqual(getMenuItems(hiddenSection, { canDrag: false }), []);
+    assert.deepEqual(getMenuItems(hiddenProject, { canDrag: false }), []);
+  });
+});
+
+describe("hasOpenAgentTab", () => {
+  it("matches only paseo.open-agent-tab.* labels equal to 'true'", () => {
+    assert.equal(hasOpenAgentTab({}), false);
+    assert.equal(hasOpenAgentTab({ "paseo.open-agent-tab.desktop": "false" }), false);
+    assert.equal(hasOpenAgentTab({ "custom.open-agent-tab.desktop": "true" }), false);
+    assert.equal(hasOpenAgentTab({ "paseo.open-agent-tab.desktop": "true" }), true);
+    assert.equal(
+      hasOpenAgentTab({
+        "paseo.open-agent-tab.desktop": "false",
+        "paseo.open-agent-tab.mobile": "true",
+      }),
+      true,
+    );
+  });
+});
+
+describe("getArchiveDecision", () => {
+  const worktree = makeWorkspace("wt1", "h1:p1", "h1", { kind: "worktree" });
+  const otherWorktree = makeWorkspace("wt2", "h1:p1", "h1", { kind: "worktree" });
+
+  it("returns worktree_last for the only thread in a worktree", () => {
+    const thread = makeThread("t1", worktree.key, "h1");
+    assert.deepEqual(getArchiveDecision(thread, [thread], worktree), {
+      kind: "worktree_last",
+      running: false,
+      sameWorkspaceSubagents: 0,
+    });
+  });
+
+  it("does not ask worktree question when another thread is in the worktree", () => {
+    const t1 = makeThread("t1", worktree.key, "h1");
+    const t2 = makeThread("t2", worktree.key, "h1");
+    assert.deepEqual(getArchiveDecision(t1, [t1, t2], worktree), { kind: "immediate" });
+
+    const runningT1 = makeThread("t1", worktree.key, "h1", { status: "running" });
+    assert.deepEqual(getArchiveDecision(runningT1, [runningT1, t2], worktree), {
+      kind: "confirm",
+      running: true,
+      sameWorkspaceSubagents: 0,
+    });
+  });
+
+  it("asks worktree_last when subagents at two levels are all archived with the parent", () => {
+    const parent = makeThread("p", worktree.key, "h1");
+    const child = makeThread("c", worktree.key, "h1", { parentKey: parent.key });
+    const grandchild = makeThread("gc", worktree.key, "h1", { parentKey: child.key });
+    assert.deepEqual(getArchiveDecision(parent, [parent, child, grandchild], worktree), {
+      kind: "worktree_last",
+      running: false,
+      sameWorkspaceSubagents: 2,
+    });
+  });
+
+  it("does not ask worktree_last when a subagent in the worktree is open in a tab", () => {
+    const parent = makeThread("p", worktree.key, "h1");
+    const openChild = makeThread("c", worktree.key, "h1", {
+      parentKey: parent.key,
+      labels: { "paseo.open-agent-tab.desktop": "true" },
+    });
+    const underOpenChild = makeThread("gc", worktree.key, "h1", {
+      parentKey: openChild.key,
+    });
+    assert.deepEqual(getArchiveDecision(parent, [parent, openChild, underOpenChild], worktree), {
+      kind: "immediate",
+    });
+
+    const runningParent = makeThread("p", worktree.key, "h1", { status: "running" });
+    assert.deepEqual(
+      getArchiveDecision(runningParent, [runningParent, openChild, underOpenChild], worktree),
+      { kind: "confirm", running: true, sameWorkspaceSubagents: 0 },
+    );
+  });
+
+  it("treats open-agent-tab label with value 'false' as still archived with parent", () => {
+    const parent = makeThread("p", worktree.key, "h1");
+    const child = makeThread("c", worktree.key, "h1", {
+      parentKey: parent.key,
+      labels: { "paseo.open-agent-tab.desktop": "false" },
+    });
+    assert.deepEqual(getArchiveDecision(parent, [parent, child], worktree), {
+      kind: "worktree_last",
+      running: false,
+      sameWorkspaceSubagents: 1,
+    });
+  });
+
+  it("stops recursion at a cross-workspace child so its descendants in the original worktree remain", () => {
+    const parent = makeThread("p", worktree.key, "h1");
+    const crossChild = makeThread("c", otherWorktree.key, "h1", { parentKey: parent.key });
+    const grandchildBackInWt = makeThread("gc", worktree.key, "h1", {
+      parentKey: crossChild.key,
+    });
+    assert.deepEqual(
+      getArchiveDecision(parent, [parent, crossChild, grandchildBackInWt], worktree),
+      { kind: "immediate" },
+    );
+  });
+
+  it("never asks worktree_last for local_checkout, checkout, or directory workspaces", () => {
+    for (const kind of ["local_checkout", "checkout", "directory"] as const) {
+      const ws = makeWorkspace(`ws-${kind}`, "h1:p1", "h1", { kind });
+      const idle = makeThread("t1", ws.key, "h1");
+      assert.deepEqual(getArchiveDecision(idle, [idle], ws), { kind: "immediate" });
+
+      const running = makeThread("t1", ws.key, "h1", { status: "running" });
+      assert.deepEqual(getArchiveDecision(running, [running], ws), {
+        kind: "confirm",
+        running: true,
+        sameWorkspaceSubagents: 0,
+      });
+
+      const sub = makeThread("s1", ws.key, "h1", { parentKey: idle.key });
+      assert.deepEqual(getArchiveDecision(idle, [idle, sub], ws), {
+        kind: "confirm",
+        running: false,
+        sameWorkspaceSubagents: 1,
+      });
+    }
+  });
+});
