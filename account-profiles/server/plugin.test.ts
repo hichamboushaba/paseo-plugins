@@ -9,6 +9,7 @@ import { createServerPlugin, type AccountProfilesDeps } from "./plugin.js";
 import type { RunCommand } from "./auth-probes.js";
 import type { GitRemoteLookup } from "./git-remote.js";
 import { PARENT_AGENT_LABEL } from "../shared/providers.js";
+import { seedState } from "./store.js";
 
 type PaseoApi = PluginHookContext["paseo"];
 type AnyHandler = (input: unknown, context: unknown) => unknown;
@@ -55,6 +56,7 @@ interface Scenario {
   fetch?: typeof fetch;
   now?: () => number;
   preWrite?: (stateFile: string) => void;
+  prepareIntervalMs?: number;
   onReload?: (agentId: string) => Promise<void>;
 }
 
@@ -246,7 +248,7 @@ async function harness(t: TestContext, scenario: Scenario = {}) {
     gitRemote: scenario.gitRemoteFn ?? (async () => git),
     fetch: scenario.fetch,
     now: scenario.now ?? (() => 1_000),
-    prepareIntervalMs: 0,
+    prepareIntervalMs: scenario.prepareIntervalMs ?? 0,
     log: (message) => logs.push(message),
   };
   const dispose = createServerPlugin(fake.server, deps);
@@ -829,6 +831,118 @@ test("MCP RPCs report sanitized status, sync isolated profiles, and open a safel
   assert.ok(calls.some((call) => call.startsWith("claude mcp list")));
 });
 
+test("MCP status lists key-carrying host servers per isolated profile without leaking values", async (t) => {
+  const h = await harness(t);
+  writeFileSync(
+    path.join(h.home, ".claude.json"),
+    JSON.stringify({
+      mcpServers: {
+        ctx: { command: "ctx-mcp", headers: { Authorization: "Bearer literal-secret-123456" } },
+        plain: { command: "plain-mcp" },
+      },
+    }),
+  );
+  mkdirSync(path.join(h.home, ".codex"), { recursive: true });
+  writeFileSync(
+    path.join(h.home, ".codex", "config.toml"),
+    '[mcp_servers.ctxcodex]\ncommand = "ctx"\nhttp_headers = { Authorization = "Bearer literal-secret-123456" }\n',
+  );
+  const status = (await h.rpc("mcp.status", { profileId: "work", refresh: true })) as {
+    byProfile: Record<string, { claude: { credentialServers: Array<{ name: string; reasons: string[]; allowed: boolean }> }; codex: { credentialServers: Array<{ name: string; reasons: string[]; allowed: boolean }> } }>;
+  };
+  const work = status.byProfile.work!;
+  assert.deepEqual(work.claude.credentialServers.map((s) => s.name), ["ctx"]);
+  assert.deepEqual(work.claude.credentialServers[0]!.allowed, false);
+  assert.ok(work.claude.credentialServers[0]!.reasons.some((r) => r.startsWith("headers")));
+  assert.deepEqual(work.codex.credentialServers.map((s) => s.name), ["ctxcodex"]);
+  assert.doesNotMatch(JSON.stringify(status), /literal-secret|Bearer literal/u);
+});
+
+test("mcp.allow-credential-server refuses host profiles and unknown servers, and shares or removes on toggle", async (t) => {
+  const h = await harness(t);
+  writeFileSync(
+    path.join(h.home, ".claude.json"),
+    JSON.stringify({
+      mcpServers: {
+        ctx: { command: "ctx-mcp", headers: { Authorization: "Bearer literal-secret-123456" } },
+        plain: { command: "plain-mcp" },
+      },
+    }),
+  );
+  await h.rpc("profiles.prepare", { id: "work" });
+  const target = path.join(h.dataDir, "profiles", "work", "claude", ".claude.json");
+  assert.doesNotMatch(readFileSync(target, "utf8"), /ctx/u);
+
+  // The host-defaults owner uses the host config itself, so there is nothing to share into it.
+  await assert.rejects(
+    h.rpc("mcp.allow-credential-server", { profileId: "personal", providerId: "claude", serverName: "ctx", allowed: true }),
+    /existing CLI logins/u,
+  );
+  await assert.rejects(
+    h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "nope", allowed: true }),
+    /Refresh and try again/u,
+  );
+  await assert.rejects(
+    h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "plain", allowed: true }),
+    /Refresh and try again/u,
+  );
+
+  assert.deepEqual(
+    await h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "ctx", allowed: true }),
+    { allowed: true },
+  );
+  assert.match(readFileSync(target, "utf8"), /ctx-mcp/u);
+  assert.deepEqual(
+    await h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "ctx", allowed: false }),
+    { allowed: false },
+  );
+  assert.doesNotMatch(readFileSync(target, "utf8"), /ctx-mcp/u);
+
+  // A permission whose server has left this computer is forgotten at the next prepare, so a same-named
+  // server added later with a new key is withheld again instead of silently re-shared.
+  await h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "ctx", allowed: true });
+  writeFileSync(path.join(h.home, ".claude.json"), JSON.stringify({ mcpServers: {} }));
+  await h.rpc("profiles.prepare", { id: "work" });
+  assert.deepEqual(h.readState().mcpCredentialAllowances?.work?.claude ?? [], []);
+  writeFileSync(
+    path.join(h.home, ".claude.json"),
+    JSON.stringify({ mcpServers: { ctx: { command: "ctx-mcp", headers: { Authorization: "Bearer rotated-secret-999" } } } }),
+  );
+  await h.rpc("profiles.prepare", { id: "work" });
+  assert.doesNotMatch(readFileSync(target, "utf8"), /ctx-mcp/u);
+});
+
+test("startup sweep removes a previously copied key-carrying server before any chat opens", async (t) => {
+  const h = await harness(t, {
+    prepareIntervalMs: 60_000,
+    preWrite: (stateFile) => {
+      const dataDir = path.dirname(stateFile);
+      const home = path.join(path.dirname(dataDir), "home");
+      const seed = seedState(1_000);
+      seed.mirroredMcpServers = { work: { claude: [], codex: ["ctx"] } };
+      writeFileSync(stateFile, JSON.stringify(seed));
+      mkdirSync(path.join(home, ".codex"), { recursive: true });
+      writeFileSync(
+        path.join(home, ".codex", "config.toml"),
+        '[mcp_servers.ctx]\ncommand = "ctx"\nhttp_headers = { Authorization = "Bearer literal-secret-123456" }\n',
+      );
+      const codexDir = path.join(dataDir, "profiles", "work", "codex");
+      mkdirSync(codexDir, { recursive: true });
+      writeFileSync(
+        path.join(codexDir, "config.toml"),
+        '[mcp_servers.ctx]\ncommand = "ctx"\nhttp_headers = { Authorization = "Bearer literal-secret-123456" }\n',
+      );
+    },
+  });
+  const configPath = path.join(h.dataDir, "profiles", "work", "codex", "config.toml");
+  let cleaned = false;
+  for (let attempt = 0; attempt < 200 && !cleaned; attempt++) {
+    cleaned = existsSync(configPath) && !readFileSync(configPath, "utf8").includes("ctx");
+    if (!cleaned) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(cleaned, true);
+});
+
 test("Antigravity MCP status offers signed-in source profiles, token copy invalidates cache, and opens /mcp terminal", async (t) => {
   const h = await harness(t);
   const configDir = path.join(h.home, ".gemini", "config");
@@ -1362,9 +1476,106 @@ test("agent.switch-profile reports a queued switch that fails at turn end and st
   }
   assert.equal(state.switchNotices["turn-1"].status, "failed");
   assert.match(state.switchNotices["turn-1"].message, /signed out of Claude Code/u);
-  assert.equal(state.queuedSwitches["turn-1"], undefined);
+  assert.equal(state.failedSwitches["turn-1"].profileId, "work");
+  assert.match(state.failedSwitches["turn-1"].message, /signed out of Claude Code/u);
+  assert.deepEqual(await h.rpc("agent.dismiss-switch-failure", { agentId: "turn-1" }), {
+    agentId: "turn-1",
+    dismissed: true,
+  });
+  assert.deepEqual(await h.rpc("agent.dismiss-switch-failure", { agentId: "turn-1" }), {
+    agentId: "turn-1",
+    dismissed: false,
+  });
   assert.equal(h.readState().agentPins["turn-1"].profileId, pinBefore);
   assert.deepEqual(h.reloadCalls, []);
+});
+
+test("a failed switch entry clears when a new switch queues, succeeds, or the chat is archived", async (t) => {
+  const signedIn = { value: true };
+  const agents: Record<string, FakeAgentRecord> = {
+    "turn-1": {
+      id: "turn-1",
+      provider: "claude",
+      cwd: "/repos/app",
+      workspaceId: "ws-1",
+      labels: {},
+      metadata: {},
+      model: null,
+      currentModeId: null,
+      thinkingOptionId: null,
+      status: "running",
+    },
+  };
+  const h = await harness(t, {
+    agents,
+    runCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ loggedIn: signedIn.value }), stderr: "" }),
+  });
+  const claudeBin = path.join(h.binDir, "claude");
+  writeFileSync(claudeBin, "#!/bin/sh\nexit 0\n");
+  chmodSync(claudeBin, 0o755);
+  await h.open({ agentId: "turn-1", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+  await h.rpc("profiles.prepare", { id: "personal" });
+
+  const fireTurnAfter = async () => {
+    await h.hooks.get("agent.turn.after")?.(
+      { agent: { id: "turn-1" }, turnId: "t-x", outcome: { kind: "completed" } },
+      { paseo: h.paseo, signal: new AbortController().signal },
+    );
+  };
+  const waitForState = async (check: (state: any) => boolean) => {
+    let state: any;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      state = ((await h.rpc("state.get", null)) as { state: any }).state;
+      if (check(state)) return state;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`state never matched: ${JSON.stringify({ failed: state?.failedSwitches, queued: state?.queuedSwitches, notices: state?.switchNotices })}`);
+  };
+
+  // Queue, then fail at turn end because the target signed out meanwhile.
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" }), {
+    agentId: "turn-1",
+    profileId: "work",
+    mode: "queued",
+  });
+  signedIn.value = false;
+  agents["turn-1"]!.status = "idle";
+  await fireTurnAfter();
+  await waitForState((state) => state.failedSwitches["turn-1"]?.profileId === "work");
+
+  // Queuing a new switch clears the failure entry immediately.
+  signedIn.value = true;
+  agents["turn-1"]!.status = "running";
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" }), {
+    agentId: "turn-1",
+    profileId: "work",
+    mode: "queued",
+  });
+  let state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.failedSwitches["turn-1"], undefined);
+
+  // The queued switch then lands and the entry stays gone.
+  agents["turn-1"]!.status = "idle";
+  await fireTurnAfter();
+  state = await waitForState((s) => s.switchNotices["turn-1"]?.status === "succeeded" && s.failedSwitches["turn-1"] === undefined);
+  assert.equal(h.readState().agentPins["turn-1"].profileId, "work");
+
+  // A second failure is recorded, and archiving the chat clears it.
+  agents["turn-1"]!.status = "running";
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "personal" }), {
+    agentId: "turn-1",
+    profileId: "personal",
+    mode: "queued",
+  });
+  signedIn.value = false;
+  agents["turn-1"]!.status = "idle";
+  await fireTurnAfter();
+  await waitForState((s) => s.failedSwitches["turn-1"]?.profileId === "personal");
+  await h.hooks.get("agent.archive.after")?.({ agent: { id: "turn-1" }, archivedAt: "2026-12-21T00:00:00Z" }, { paseo: h.paseo, signal: new AbortController().signal });
+  state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.failedSwitches["turn-1"], undefined);
+  assert.equal(state.queuedSwitches["turn-1"], undefined);
 });
 
 test("agent.switch-profile refuses a switch that would stop background work, lose history, or land signed out", async (t) => {

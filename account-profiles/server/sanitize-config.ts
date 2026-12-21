@@ -97,7 +97,11 @@ function sanitizeJsonSettings(
 
 /** Copies a Claude settings.json without plugin, marketplace, login, or credential-bearing keys. */
 export function sanitizeClaudeSettings(rawJson: string): string {
-  return sanitizeJsonSettings(rawJson, CLAUDE_REMOVED_TOP_LEVEL_KEYS, isRemovedClaudeEnvKey);
+  return sanitizeJsonSettings(
+    rawJson,
+    CLAUDE_REMOVED_TOP_LEVEL_KEYS,
+    (key) => isRemovedClaudeEnvKey(key) || isSecretName(key),
+  );
 }
 
 /** Copies an Antigravity settings.json without account, token, or secret-looking entries. */
@@ -258,6 +262,200 @@ function inlineTableIsDropped(tablePath: readonly string[], keyPath: readonly st
   return inlineTableKeys(value).some((key) => removed.includes(key) || isSecretName(key));
 }
 
+const CREDENTIAL_NAME_PATTERN = /KEY|TOKEN|SECRET|AUTH|PASS|PWD|CREDENTIAL|COOKIE/iu;
+
+function isCredentialName(name: string): boolean {
+  return CREDENTIAL_NAME_PATTERN.test(name) && !name.endsWith("_env_var");
+}
+
+const KEY_VALUE_PREFIXES = [
+  "sk-", "sk_", "rk_", "pk_live", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-",
+  "xoxb-", "xoxp-", "xoxa-", "xoxs-", "xoxr-", "AIza", "ya29.", "AKIA", "ASIA", "lin_api_",
+  "ctx7sk", "npm_", "hf_", "eyJ",
+];
+
+/** True when a value is nothing but `${VAR}` references (optionally after an auth scheme), so it stores no key itself. */
+function isReferenceOnlyValue(value: string): boolean {
+  const stripped = value.trim().replace(/^(?:Bearer|Basic|Token)\s+/iu, "");
+  return stripped !== "" && stripped.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/gu, "") === "";
+}
+
+/** True for `${NAME:-default}` with a non-empty default: the default itself is stored credential material. */
+function hasReferenceDefault(value: string): boolean {
+  return /\$\{[^}]*:-.+\}/u.test(value);
+}
+
+function looksLikeKeyValue(value: string): boolean {
+  if (KEY_VALUE_PREFIXES.some((prefix) => value.startsWith(prefix))) return true;
+  return (
+    value.length >= 24 &&
+    /^[A-Za-z0-9._~+=-]+$/u.test(value) &&
+    /[A-Za-z]/u.test(value) &&
+    /[0-9]/u.test(value)
+  );
+}
+
+/** True for `scheme://user:password@host` anywhere in a string, as in a Postgres connection string. */
+function valueHasAddressCredentials(value: string): boolean {
+  return /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s:@/]+:[^/\s:@/]+@/u.test(value);
+}
+
+function urlHasCredential(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.username !== "" || url.password !== "") return true;
+    for (const [name, paramValue] of url.searchParams) {
+      if (isCredentialName(name) || looksLikeKeyValue(paramValue)) return true;
+    }
+    return url.pathname.split("/").some((segment) => {
+      try {
+        return looksLikeKeyValue(decodeURIComponent(segment));
+      } catch {
+        return looksLikeKeyValue(segment);
+      }
+    });
+  } catch {
+    return /[/?&][A-Za-z0-9_-]*(?:key|token|secret|auth|password|credential)[A-Za-z0-9_-]*=/iu.test(value);
+  }
+}
+
+const KEY_FLAG_PATTERN = /^--?[A-Za-z0-9_-]*(?:api[-_]?key|token|secret|auth|password|credential)[A-Za-z0-9_-]*(?:[=:]|$)/iu;
+
+function argLooksCredential(arg: string): boolean {
+  if (KEY_FLAG_PATTERN.test(arg)) return true;
+  if (/authorization\s*:/iu.test(arg) || valueHasAddressCredentials(arg)) return true;
+  const eq = arg.indexOf("=");
+  return looksLikeKeyValue(eq >= 0 ? arg.slice(eq + 1) : arg) || looksLikeKeyValue(arg);
+}
+
+/**
+ * Field labels explaining why a Claude MCP server definition must not be copied between profiles: it carries a
+ * key, password, or token in its own settings. Labels name fields only, never values. Empty means safe to share.
+ */
+export function claudeMcpCredentialReasons(definition: unknown): string[] {
+  if (!isPlainObject(definition)) return ["definition"];
+  const reasons = new Set<string>();
+  const handled = new Set(["headers", "headersHelper", "env", "url", "args"]);
+  if (isPlainObject(definition.headers)) {
+    for (const [name, value] of Object.entries(definition.headers)) {
+      if (typeof value !== "string" || !isReferenceOnlyValue(value)) reasons.add(`headers (${name})`);
+    }
+  }
+  if (typeof definition.headersHelper === "string" && definition.headersHelper.trim() !== "") {
+    reasons.add("headersHelper");
+  }
+  if (isPlainObject(definition.env)) {
+    for (const [name, value] of Object.entries(definition.env)) {
+      if (typeof value !== "string") {
+        if (isCredentialName(name)) reasons.add(`env (${name})`);
+      } else if (
+        looksLikeKeyValue(value) ||
+        hasReferenceDefault(value) ||
+        valueHasAddressCredentials(value) ||
+        (isCredentialName(name) && !isReferenceOnlyValue(value))
+      ) {
+        reasons.add(`env (${name})`);
+      }
+    }
+  }
+  if (typeof definition.url === "string" && urlHasCredential(definition.url)) reasons.add("url");
+  if (Array.isArray(definition.args)) {
+    for (const arg of definition.args) {
+      if (typeof arg === "string" && argLooksCredential(arg)) reasons.add("args");
+    }
+  }
+  const walk = (node: unknown, path: string): void => {
+    if (Array.isArray(node)) {
+      for (const value of node) walk(value, path);
+      return;
+    }
+    if (!isPlainObject(node)) return;
+    for (const [key, value] of Object.entries(node)) {
+      if (path === "" && handled.has(key)) continue;
+      const label = path === "" ? key : `${path}.${key}`;
+      if (typeof value === "string") {
+        if (
+          (isCredentialName(key) && !isReferenceOnlyValue(value)) ||
+          looksLikeKeyValue(value) ||
+          hasReferenceDefault(value) ||
+          valueHasAddressCredentials(value)
+        ) {
+          reasons.add(label);
+        }
+      } else {
+        walk(value, label);
+      }
+    }
+  };
+  walk(definition, "");
+  return [...reasons];
+}
+
+function tomlStringValues(rhs: string): string[] {
+  const values: string[] = [];
+  for (const match of rhs.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/gu)) {
+    values.push(match[1] ?? match[2] ?? "");
+  }
+  return values;
+}
+
+/**
+ * Field labels explaining why a Codex MCP server's TOML statements must not be copied between profiles.
+ * Reuses the sanitizer's dropped-key rules, plus the same value checks as Claude. Labels never include values.
+ */
+export function codexMcpCredentialReasons(statements: readonly string[]): string[] {
+  const reasons = new Set<string>();
+  let tablePath: string[] = [];
+  for (const statement of tomlStatements([...statements])) {
+    const first = statement[0] ?? "";
+    if (/^\s*\[/u.test(first)) {
+      tablePath = tableNameOf(first);
+      continue;
+    }
+    const match = KEY_LINE_PATTERN.exec(first);
+    if (match === null) continue;
+    const keyPath = splitKeyPath(match[1] ?? "");
+    const full = [...tablePath, ...keyPath];
+    if (full[0] !== "mcp_servers") continue;
+    const rel = full.slice(2);
+    const label = rel[0] === "env" && rel[1] ? `env (${rel[1]})` : rel.join(".") || "key";
+    if (isCodexKeyDropped(tablePath, keyPath)) {
+      reasons.add(label);
+      continue;
+    }
+    const joined = statement.join("\n");
+    const rhs = joined.slice(joined.indexOf("=") + 1);
+    if (inlineTableIsDropped(tablePath, keyPath, rhs.trim())) {
+      reasons.add(label);
+      continue;
+    }
+    // env_http_headers only names variables, so its values are never credentials themselves.
+    if (rel[0] === "env_http_headers") continue;
+    const lastKey = rel.at(-1) ?? "";
+    const values = tomlStringValues(rhs);
+    if (lastKey === "url") {
+      if (values.some((value) => urlHasCredential(value))) reasons.add("url");
+    } else if (lastKey === "args") {
+      if (values.some((value) => argLooksCredential(value))) reasons.add("args");
+    } else if (rel[0] === "env") {
+      for (const value of values) {
+        if (
+          looksLikeKeyValue(value) ||
+          valueHasAddressCredentials(value) ||
+          (isCredentialName(rel[1] ?? "") && !isReferenceOnlyValue(value))
+        ) {
+          reasons.add(label);
+        }
+      }
+    } else {
+      for (const value of values) {
+        if (looksLikeKeyValue(value) || valueHasAddressCredentials(value)) reasons.add(label);
+      }
+    }
+  }
+  return [...reasons];
+}
+
 interface CodexMcpEntry {
   readonly dotted: string[];
   readonly headed: string[];
@@ -299,11 +497,19 @@ export function extractCodexMcpServers(rawToml: string): Map<string, string[]> {
   return new Map([...extractCodexMcpEntries(rawToml)].map(([name, entry]) => [name, [...entry.dotted, ...entry.headed]]));
 }
 
-/** Reconciles host MCP definitions while preserving all non-MCP profile content. */
-export function reconcileCodexConfig(profileToml: string, hostToml: string, previouslyMirrored: readonly string[], shareMcpServers: boolean, shareCodexMcpSignIns: boolean): { config: string; mirroredKeys: string[] } {
-  const hostServers = shareMcpServers ? extractCodexMcpEntries(hostToml) : new Map<string, CodexMcpEntry>();
+/** Reconciles host MCP definitions while preserving all non-MCP profile content. Servers carrying a key are
+ * withheld unless named in `allowedServers`; previously mirrored names are always dropped first, so turning
+ * sharing off (or revoking a server) removes copies instead of leaving them behind. */
+export function reconcileCodexConfig(profileToml: string, hostToml: string, previouslyMirrored: readonly string[], shareMcpServers: boolean, shareCodexMcpSignIns: boolean, allowedServers: readonly string[] = []): { config: string; mirroredKeys: string[] } {
+  const hostAll = shareMcpServers ? extractCodexMcpEntries(hostToml) : new Map<string, CodexMcpEntry>();
+  const hostServers = new Map(
+    [...hostAll].filter(
+      ([name, entry]) =>
+        allowedServers.includes(name) || codexMcpCredentialReasons([...entry.dotted, ...entry.headed]).length === 0,
+    ),
+  );
   const profileServers = extractCodexMcpEntries(profileToml);
-  const retained = new Map([...profileServers].filter(([name]) => !shareMcpServers || !previouslyMirrored.includes(name)));
+  const retained = new Map([...profileServers].filter(([name]) => !previouslyMirrored.includes(name)));
   const merged = new Map([...retained, ...hostServers]);
   const kept: string[] = [];
   let tablePath: string[] = [];
@@ -328,7 +534,7 @@ export function reconcileCodexConfig(profileToml: string, hostToml: string, prev
   const headed = [...merged.values()].flatMap((entry) => entry.headed).join("\n").replace(/^\n+/u, "").replace(/\s+$/u, "");
   return {
     config: `${[...required, dotted, body, headed].filter(Boolean).join("\n")}\n`,
-    mirroredKeys: shareMcpServers ? [...hostServers.keys()] : [...previouslyMirrored],
+    mirroredKeys: shareMcpServers ? [...hostServers.keys()] : [],
   };
 }
 
@@ -345,16 +551,21 @@ export function sanitizeCodexConfig(rawToml: string): string {
     const first = statement[0] ?? "";
     if (/^\s*\[/u.test(first)) {
       tablePath = tableNameOf(first);
-      if (tablePath[2] === "http_headers" && ["model_providers", "mcp_servers"].includes(tablePath[0] ?? "")) continue;
+      // The seed carries no MCP servers at all: only the sharing step adds them, so a withheld server cannot
+      // survive here as a stripped, broken copy.
+      if (tablePath[0] === "mcp_servers") continue;
+      if (tablePath[2] === "http_headers" && tablePath[0] === "model_providers") continue;
       kept.push(...statement);
       continue;
     }
+    if (tablePath[0] === "mcp_servers") continue;
     const keyMatch = KEY_LINE_PATTERN.exec(first);
     if (keyMatch === null) {
       kept.push(...statement);
       continue;
     }
     const keyPath = splitKeyPath(keyMatch[1] ?? "");
+    if (tablePath.length === 0 && keyPath[0] === "mcp_servers") continue;
     const value = statement.join("\n").slice(statement.join("\n").indexOf("=") + 1);
     if (isCodexKeyDropped(tablePath, keyPath) || inlineTableIsDropped(tablePath, keyPath, value.trim())) continue;
     kept.push(...statement);

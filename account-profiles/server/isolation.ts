@@ -5,6 +5,7 @@ import type { ManagedProviderId } from "../shared/providers.js";
 import type { ResolvedProfilePaths } from "../shared/types.js";
 import { buildAgyShimScript, buildAgyWrapScript } from "./agy-shim.js";
 import {
+  claudeMcpCredentialReasons,
   normalizeClaudeConfigDir,
   normalizePathWithAncestorRealpath,
   sanitizeAntigravitySettings,
@@ -250,16 +251,31 @@ async function writeAtomic(filePath: string, content: string): Promise<void> {
   catch (error) { await fs.rm(staging, { force: true }); throw error; }
 }
 
-async function mirrorClaudeMcp(profileDir: string, hostDir: string, previous: readonly string[]): Promise<string[] | null> {
+async function mirrorClaudeMcp(
+  profileDir: string,
+  hostDir: string,
+  previous: readonly string[],
+  share: boolean,
+  allowedServers: readonly string[],
+): Promise<string[] | null> {
   let host: Record<string, unknown> = {};
-  let hostRaw: string | null;
-  try { hostRaw = await readOptional(path.join(hostDir, ".claude.json")); } catch { return null; }
-  if (hostRaw !== null) {
-    try {
-      const parsed: unknown = JSON.parse(hostRaw);
-      if (!isPlainObject(parsed)) return null;
-      if (isPlainObject(parsed.mcpServers)) host = parsed.mcpServers;
-    } catch { return null; }
+  if (share) {
+    let hostRaw: string | null;
+    try { hostRaw = await readOptional(path.join(hostDir, ".claude.json")); } catch { return null; }
+    if (hostRaw !== null) {
+      try {
+        const parsed: unknown = JSON.parse(hostRaw);
+        if (!isPlainObject(parsed)) return null;
+        if (isPlainObject(parsed.mcpServers)) {
+          // Servers carrying a key are withheld unless this profile is explicitly allowed to share them.
+          host = Object.fromEntries(
+            Object.entries(parsed.mcpServers).filter(
+              ([name, definition]) => allowedServers.includes(name) || claudeMcpCredentialReasons(definition).length === 0,
+            ),
+          );
+        }
+      } catch { return null; }
+    }
   }
   const target = path.join(profileDir, ".claude.json");
   if (Object.keys(host).length === 0 && (await lstatOrNull(target)) === null && previous.length === 0) return [];
@@ -308,7 +324,12 @@ async function prepareIsolatedAntigravity(
 export async function ensureProfilePrepared(
   input: ProfilePathInput,
   deps: { homeDir: string; dataDir: string; platform: NodeJS.Platform },
-  options: { shareMcpServers?: boolean; shareCodexMcpSignIns?: boolean; previousMirrored?: { claude?: readonly string[]; codex?: readonly string[] } } = {},
+  options: {
+    shareMcpServers?: boolean;
+    shareCodexMcpSignIns?: boolean;
+    previousMirrored?: { claude?: readonly string[]; codex?: readonly string[] };
+    allowedMcpServers?: { claude?: readonly string[]; codex?: readonly string[] };
+  } = {},
 ): Promise<PreparedProfile & { mirroredClaudeKeys: string[]; mirroredCodexKeys: string[] }> {
   const { paths, normalizedOverrides } = resolveLayout(input, deps.homeDir, deps.dataDir, deps.platform);
   const { shimPath, wrapPath } = await ensureAgyScripts(deps.dataDir);
@@ -318,14 +339,30 @@ export async function ensureProfilePrepared(
   let mirroredCodexKeys = [...(options.previousMirrored?.codex ?? [])];
   if (needsIsolation(effective, "claude")) {
     await prepareIsolatedClaude(paths.claudeDir, deps.homeDir);
-    if (options.shareMcpServers ?? true) mirroredClaudeKeys = (await mirrorClaudeMcp(paths.claudeDir, deps.homeDir, options.previousMirrored?.claude ?? [])) ?? mirroredClaudeKeys;
+    // Always reconciled, even with sharing off, so previously copied servers are removed instead of left behind.
+    mirroredClaudeKeys =
+      (await mirrorClaudeMcp(
+        paths.claudeDir,
+        deps.homeDir,
+        options.previousMirrored?.claude ?? [],
+        options.shareMcpServers ?? true,
+        options.allowedMcpServers?.claude ?? [],
+      )) ??
+      mirroredClaudeKeys;
   }
   if (needsIsolation(effective, "codex")) {
     await prepareIsolatedCodex(paths.codexDir, deps.homeDir);
     const configPath = path.join(paths.codexDir, "config.toml");
     const raw = (await readOptional(configPath)) ?? "";
     const host = (await readOptional(path.join(deps.homeDir, ".codex", "config.toml"))) ?? "";
-    const result = reconcileCodexConfig(raw, host, options.previousMirrored?.codex ?? [], options.shareMcpServers ?? true, options.shareCodexMcpSignIns ?? false);
+    const result = reconcileCodexConfig(
+      raw,
+      host,
+      options.previousMirrored?.codex ?? [],
+      options.shareMcpServers ?? true,
+      options.shareCodexMcpSignIns ?? false,
+      options.allowedMcpServers?.codex ?? [],
+    );
     if (raw !== result.config) await writeAtomic(configPath, result.config);
     mirroredCodexKeys = result.mirroredKeys;
   }

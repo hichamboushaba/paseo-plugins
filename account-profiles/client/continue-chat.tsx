@@ -124,7 +124,7 @@ export function ContinueInNewChat({
             <Muted theme={theme}>
               {queuedTarget === null
                 ? "The profile you chose no longer exists, so this switch cannot happen. Cancel it to pick another profile."
-                : `Applies by itself when this turn ends. Messages sent before it lands still run on ${currentProfile.name}. If anything goes wrong, this chat stays on ${currentProfile.name} and we will tell you.`}
+                : `Applies by itself when this turn ends. Messages sent before then still run on ${currentProfile.name}. If the switch fails, this chat stays on ${currentProfile.name} and a notice appears here.`}
             </Muted>
             <ErrorText message={switchError} theme={theme} />
             <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
@@ -140,7 +140,7 @@ export function ContinueInNewChat({
           </View>
         ) : switchTarget === null ? (
           <View style={{ gap: 6 }}>
-            <Muted theme={theme}>{isBusy ? "Switching applies when this turn finishes." : "Keeps this chat and its history."}</Muted>
+            <Muted theme={theme}>{isBusy ? "Switching applies when this turn finishes." : "Copies this chat and its full history."}</Muted>
             {others.map((profile) => (
               <ProfileActionRow
                 key={profile.id}
@@ -159,7 +159,9 @@ export function ContinueInNewChat({
         ) : (
           <View style={{ gap: 10 }}>
             <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, lineHeight: 19 }}>
-              {`${providerDisplay} restarts on ${switchTarget.name} with this chat's history.${isBusy ? ` This turn finishes on ${currentProfile.name} first — then the switch applies by itself.` : ""} Running subagents will stop.`}
+              {isBusy
+                ? `This turn finishes on ${currentProfile.name} first. Then this chat's full history is copied to ${switchTarget.name} and ${providerDisplay} continues on ${switchTarget.name}'s account. A copy stays on ${currentProfile.name}. Running subagents will stop.`
+                : `Copies this chat's full history to ${switchTarget.name}, then ${providerDisplay} continues on ${switchTarget.name}'s account. A copy stays on ${currentProfile.name}. Running subagents will stop.`}
             </Text>
             <ErrorText message={switchError} theme={theme} />
             <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>

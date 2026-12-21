@@ -221,6 +221,85 @@ export function shouldShowComposerPill(input: {
   return input.hasPreparationError || input.showDefaultPill || !input.isDefaultProfile;
 }
 
+export interface HostLoginsChangeDescription {
+  title: string;
+  lines: string[];
+  confirmLabel: string;
+  /** True when any line warns that chats may not continue, so the confirm button should look destructive. */
+  destructive: boolean;
+}
+
+type HostLoginsProfile = Pick<
+  ProfileDto,
+  "id" | "name" | "pinnedAgentCount" | "claudeDirOverride" | "codexDirOverride" | "agyDirOverride"
+>;
+
+function openChatCount(count: number): string {
+  return count === 1 ? "1 open chat" : `${count} open chats`;
+}
+
+/**
+ * Explains what giving the existing CLI logins to another profile (or to none of them) does to open chats.
+ * The current owner's chats follow the folders when it has no custom folders; a target's own chats stay in its
+ * isolated folders and may not continue. Returns null when ownership would not change.
+ */
+export function describeHostLoginsChange(
+  owner: HostLoginsProfile | null,
+  target: HostLoginsProfile | null,
+): HostLoginsChangeDescription | null {
+  if (owner?.id === target?.id) return null;
+  let destructive = false;
+  if (target === null) {
+    const lines = [
+      `No profile will use ~/.claude, ~/.codex, or ~/.gemini/antigravity-cli. ${owner?.name ?? "The current owner"} moves to its own folders and may need to sign in again.`,
+    ];
+    if (owner !== null && owner.pinnedAgentCount > 0) {
+      lines.push(`${owner.name}'s ${openChatCount(owner.pinnedAgentCount)} keep their history in those folders, so they may not continue.`);
+      destructive = true;
+    }
+    return { title: "Stop using existing CLI logins?", lines, confirmLabel: "Make all profiles isolated", destructive };
+  }
+  const targetHasCustomFolders =
+    target.claudeDirOverride !== null || target.codexDirOverride !== null || target.agyDirOverride !== null;
+  const lines = [
+    (targetHasCustomFolders
+      ? `${target.name} will use its custom folders where set, and your existing CLI logins for the rest.`
+      : `${target.name} will use ~/.claude, ~/.codex, and ~/.gemini/antigravity-cli.`) +
+      (owner === null ? "" : ` ${owner.name} moves to its own folders and may need to sign in again.`),
+  ];
+  if (owner !== null && owner.pinnedAgentCount > 0) {
+    const ownerHasCustomFolders =
+      owner.claudeDirOverride !== null || owner.codexDirOverride !== null || owner.agyDirOverride !== null;
+    if (ownerHasCustomFolders) {
+      lines.push(
+        `${owner.name} keeps its ${openChatCount(owner.pinnedAgentCount)}, but chats for providers without a custom folder may not continue.`,
+      );
+      destructive = true;
+    } else if (targetHasCustomFolders) {
+      lines.push(
+        `${owner.name}'s ${openChatCount(owner.pinnedAgentCount)} move to ${target.name}. Chats for providers with a custom folder on ${target.name} may not continue, because their history is not there.`,
+      );
+      destructive = true;
+    } else {
+      lines.push(
+        `${owner.name}'s ${openChatCount(owner.pinnedAgentCount)} move to ${target.name}. They keep their history and sign-ins.`,
+      );
+    }
+  }
+  if (target.pinnedAgentCount > 0) {
+    lines.push(
+      `${target.name}'s ${openChatCount(target.pinnedAgentCount)} keep their history in ${target.name}'s own folders, so they may not continue after this change.`,
+    );
+    destructive = true;
+  }
+  return {
+    title: `Give existing CLI logins to ${target.name}?`,
+    lines,
+    confirmLabel: `Give logins to ${target.name}`,
+    destructive,
+  };
+}
+
 /** Trims a folder override and turns an empty one into null, which means the plugin-managed folder. */
 export function normalizeOverride(value: string): string | null {
   const trimmed = value.trim();

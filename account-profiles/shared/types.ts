@@ -112,7 +112,9 @@ export type AuthStatusResponse = z.infer<typeof authStatusResponseSchema>;
 
 export const mcpServerStatusSchema = z.object({ name: z.string(), transport: z.enum(["stdio", "http", "sse", "unknown"]), status: z.enum(["connected", "signed_in", "header_auth", "needs_auth", "local", "unknown", "error"]), enabled: z.boolean(), canLogin: z.boolean(), message: z.string().nullable(), copyFromProfileIds: z.array(profileIdSchema).default([]) });
 export type McpServerStatus = z.infer<typeof mcpServerStatusSchema>;
-export const providerMcpStatusSchema = z.object({ status: z.enum(["ok", "not_installed", "error"]), servers: z.array(mcpServerStatusSchema), message: z.string().nullable(), checkedAt: z.number().int().nonnegative() });
+export const mcpCredentialServerSchema = z.object({ name: z.string(), reasons: z.array(z.string()), allowed: z.boolean() });
+export type McpCredentialServer = z.infer<typeof mcpCredentialServerSchema>;
+export const providerMcpStatusSchema = z.object({ status: z.enum(["ok", "not_installed", "error"]), servers: z.array(mcpServerStatusSchema), message: z.string().nullable(), checkedAt: z.number().int().nonnegative(), credentialServers: z.array(mcpCredentialServerSchema).default([]) });
 export type ProviderMcpStatus = z.infer<typeof providerMcpStatusSchema>;
 export const mcpStatusResponseSchema = z.object({ byProfile: z.record(z.string(), z.object({ claude: providerMcpStatusSchema, codex: providerMcpStatusSchema, antigravity: providerMcpStatusSchema })) });
 export type McpStatusResponse = z.infer<typeof mcpStatusResponseSchema>;
@@ -162,6 +164,14 @@ export const switchNoticeSchema = z.object({
 });
 export type SwitchNotice = z.infer<typeof switchNoticeSchema>;
 
+/** A queued switch that could not be applied, kept visible in the chat until dismissed. Kept in memory only. */
+export const failedSwitchSchema = z.object({
+  profileId: profileIdSchema,
+  message: z.string(),
+  failedAt: z.number().int().nonnegative(),
+});
+export type FailedSwitch = z.infer<typeof failedSwitchSchema>;
+
 export const pluginStateSchema = z.object({
   profiles: z.array(profileDtoSchema),
   projectAssignments: z.record(z.string(), profileIdSchema),
@@ -174,6 +184,7 @@ export const pluginStateSchema = z.object({
   /** Switches waiting for the chat's current turn to finish, by agent id. */
   queuedSwitches: z.record(z.string(), queuedSwitchSchema).default({}),
   switchNotices: z.record(z.string(), switchNoticeSchema).default({}),
+  failedSwitches: z.record(z.string(), failedSwitchSchema).default({}),
 });
 export type PluginState = z.infer<typeof pluginStateSchema>;
 

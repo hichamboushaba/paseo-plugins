@@ -93,7 +93,8 @@ Decided in the source thread, in order:
   symlink). Only that single chat's saved session is copied to the target
   profile — Claude transcript including subagent transcripts and saved tool
   output, the Codex rollout file, or the Antigravity conversation database —
-  never credentials or settings, then the session reloads under the new
+  never credentials or settings (the copy on the old profile is never removed
+  by switching), then the session reloads under the new
   account with rollback to the old profile if the restart fails. The target
   must be signed in to the chat's provider, and switching is refused while
   non-Paseo background work is running. **While a turn is running, the switch
@@ -187,14 +188,23 @@ and cross-vendor review. Do not "simplify" them away.
 - **No automatic anything across accounts.** No auto-switch on usage limits,
   no carry-over by default, no guessing a profile when the picker cannot tell
   (see Known limits).
+- **MCP keys are withheld by default.** A server with a key, password, or
+  token stored in its settings is not copied to an isolated profile without
+  that profile's explicit per-server permission, and turning sharing off
+  removes previously copied servers on the next prepare. Detection is
+  best-effort heuristics, not a guarantee for unusual setups.
 
 ## UI surfaces
 
 - **Settings → Plugins → Account Profiles**, by tab: **Profiles** (existing
-  CLI logins and default profile pickers, per-provider sign-in status with
-  sign-in/copy-command actions, expandable folders, create/edit/delete/reset),
-  **Routing** (project assignments, folder and Git remote rules, a test-routing
-  checker), **Display** (show-the-default-profile toggles, usage explanation,
+  CLI logins and default profile pickers — changing the logins owner asks
+  first and shows how many open chats move or may lose their history —
+  per-provider sign-in status with sign-in/copy-command actions, expandable
+  folders, create/edit/delete/reset), **MCPs** (sharing switches, Sync now,
+  per-profile/per-provider server sign-in status, withheld key-carrying
+  servers with per-profile share permission), **Routing** (project
+  assignments, folder and Git remote rules, a test-routing checker),
+  **Display** (show-the-default-profile toggles, usage explanation,
   diagnostics, optional strict-mode command). Suggested folder rules appear at
   the top of Profiles and Routing: a folder named after a profile, or whose
   projects already share one profile, gets a suggestion with **Add rule** /
@@ -217,17 +227,16 @@ and cross-vendor review. Do not "simplify" them away.
   hierarchy consistent across tabs, and keep copy short — verbose messages
   were repeatedly sent back for tightening.
 
-The working tree at the time this spec was written also adds an **MCPs**
-settings tab plus host MCP-server sharing for isolated profiles
-(uncommitted): a **Sharing** section (share host definitions on launch, on by
-default; share Codex MCP sign-ins via the OS store, off by default, with a
-**Sync now** action) and a **Servers & sign-ins** section listing, per profile
-and provider, each MCP server with its status (actionable servers show copy /
-sign-in actions; ready ones collapse behind "N ready / local"; Antigravity
-adds **Copy from \<profile\>** when another profile is signed in). Frame 07 on
-the Doop canvas designs this tab, labelled in-progress. Until that work lands,
-treat the tab list above (Profiles, Routing, Display) as the shipped set and
-keep the MCP work consistent with it.
+The **MCPs** tab (part of 0.1.0) has a **Sharing** section (share host
+definitions on launch, on by default; share Codex MCP sign-ins via the OS
+store, off by default, with a **Sync now** action) and a **Servers &
+sign-ins** section listing, per profile and provider, each MCP server with
+its status (actionable servers show copy / sign-in actions; ready ones
+collapse behind "N ready / local"; Antigravity adds **Copy from \<profile\>**
+when another profile is signed in). Servers with a key or password stored in
+their settings are withheld unless shared with that specific profile, and
+turning sharing off removes copied servers (profile-added ones stay). Frame
+07 on the Doop canvas designs this tab.
 
 ## Non-goals and settled scope decisions
 
@@ -274,8 +283,14 @@ tokens.
 - Paseo does not tell plugins everything about running background subagents,
   so in-place switching warns/refuses conservatively around running
   background work instead of detecting every case.
-- Queued switches and the usage-limit notice are kept in memory; a Paseo
-  restart clears both (a restart also ends the running turn they wait on).
+- Queued switches, failed-switch notices, and the usage-limit notice are kept
+  in memory; a Paseo restart clears them (a restart also ends the running
+  turn they wait on).
+- Antigravity uses one shared MCP config for every profile, including any
+  keys stored in it; only MCP sign-ins stay separate. MCP servers that read a
+  key from an environment variable are copied to every profile and therefore
+  authenticate as the same account everywhere — sharing discloses this
+  instead of blocking the common safe pattern.
 - Account-change warnings fire when sign-in status is checked (opening a
   Profiles or status screen, or Refresh status), not in the background.
 - The usage-limit notice is kept in memory; a Paseo restart clears it.
@@ -309,6 +324,8 @@ file) and keep the canvas frames matching the shipped copy and layout.
   `server/transcript.ts` — single-chat session copy for in-place switching
   (per provider) and carry-over text.
 - `client/switch-notice.tsx` — toasts when a queued switch lands or fails.
+- `client/switch-failure-notice.tsx` — persistent in-chat notice for a failed
+  queued switch, until dismissed.
 - `server/usage-limit.ts`, `server/git-remote.ts` — limit detection and
   Git-remote rule matching.
 - `client/` — settings tabs, composer picker and pill, status screen,

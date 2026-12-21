@@ -5,6 +5,7 @@ import { PROFILE_COLORS, type ProfileColor } from "../shared/providers.js";
 import { createProfileRpc, updateProfileRpc } from "../shared/rpc.js";
 import type { ProfileDto } from "../shared/types.js";
 import {
+  describeHostLoginsChange,
   errorMessage,
   foldersChanged,
   normalizeOverride,
@@ -14,7 +15,7 @@ import {
   validateProfileName,
 } from "./helpers.js";
 import { Button, ColorDot, ErrorText, fieldStyle, Muted, type PluginTheme, sizes } from "./parts.js";
-import { useProfileMutation } from "./state.js";
+import { useAccountProfilesState, useProfileMutation } from "./state.js";
 
 export interface ProfileModalTarget {
   /** Null creates a profile. */
@@ -49,6 +50,7 @@ export function ProfileModal({
 }
 
 function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; theme: PluginTheme; onClose(): void }) {
+  const accountState = useAccountProfilesState();
   const createProfile = useProfileMutation(createProfileRpc);
   const updateProfile = useProfileMutation(updateProfileRpc);
   const [name, setName] = useState(profile?.name ?? "");
@@ -77,6 +79,26 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
     agyDirOverride: normalizeOverride(agyDir),
   };
   const pathsChanging = profile !== null && foldersChanged(profile, folders);
+  const currentOwner = (accountState.data?.profiles ?? []).find((candidate) => candidate.usesHostDefaults) ?? null;
+  const hostLoginsChanging = usesHostDefaults !== (profile?.usesHostDefaults ?? false);
+  const hostChange = hostLoginsChanging
+    ? describeHostLoginsChange(
+        currentOwner,
+        usesHostDefaults
+          ? (profile ?? {
+              id,
+              name: name.trim() || "this profile",
+              pinnedAgentCount: 0,
+              claudeDirOverride: normalizeOverride(claudeDir),
+              codexDirOverride: normalizeOverride(codexDir),
+              agyDirOverride: normalizeOverride(agyDir),
+            })
+          : null,
+      )
+    : null;
+  const folderWarning =
+    pathsChanging && profile !== null && profile.pinnedAgentCount > 0 ? pinnedWarning(profile.pinnedAgentCount) : null;
+  const warningText = [hostChange?.lines.join("\n"), folderWarning].filter(Boolean).join("\n") || null;
   const busy = createProfile.isPending || updateProfile.isPending;
   const canSave = !busy && nameError === null && idError === null;
 
@@ -232,7 +254,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
         ) : null}
       </View>
 
-      {pathsChanging && profile !== null && profile.pinnedAgentCount > 0 ? (
+      {warningText !== null ? (
         <View
           style={{
             borderWidth: 1,
@@ -242,7 +264,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
           }}
         >
           <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, lineHeight: 19 }}>
-            {pinnedWarning(profile.pinnedAgentCount)}
+            {warningText}
           </Text>
         </View>
       ) : null}

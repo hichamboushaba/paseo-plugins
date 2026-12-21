@@ -49,6 +49,8 @@ const storedStateSchema = z.object({
   /** The account label each profile's sign-in was last seen with, per provider. Partial, so a missing provider is fine. */
   knownAccounts: z.record(z.string(), z.partialRecord(managedProviderIdSchema, z.string())).default({}),
   mirroredMcpServers: z.record(z.string(), z.object({ claude: z.array(z.string()).default([]), codex: z.array(z.string()).default([]) })).default({}),
+  /** Servers carrying a key that this profile is explicitly allowed to receive, per provider. */
+  mcpCredentialAllowances: z.record(z.string(), z.object({ claude: z.array(z.string()).default([]), codex: z.array(z.string()).default([]) })).default({}),
 });
 
 export type StoredState = z.infer<typeof storedStateSchema>;
@@ -185,6 +187,7 @@ export function seedState(now: number): StoredState {
     settings: { showDefaultPill: false, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: [] },
     knownAccounts: {},
     mirroredMcpServers: {},
+    mcpCredentialAllowances: {},
   };
 }
 
@@ -259,7 +262,7 @@ async function writeStateAtomically(filePath: string, state: StoredState): Promi
 function transferHostDefaults(state: StoredState, newHolderId: string, now: number): string | null {
   const previous = state.profiles.find((profile) => profile.usesHostDefaults && profile.id !== newHolderId);
   if (previous === undefined) return null;
-  delete state.mirroredMcpServers[previous.id];
+  // The mirrored list intentionally survives: the next prepare uses it to remove copies from the old folder set.
   previous.usesHostDefaults = false;
   previous.preparedSignature = null;
   previous.preparedError = null;
@@ -448,7 +451,7 @@ export const profileDraftOps = {
       profile.preparedError = null;
       // The folders now point at a different sign-in, so the account seen before no longer applies.
       delete draft.knownAccounts[id];
-      delete draft.mirroredMcpServers[id];
+      // Mirrored MCP tracking survives so the next prepare can still remove copies it made.
     }
     return { profile, displacedProfileId };
   },
@@ -461,6 +464,7 @@ export const profileDraftOps = {
     draft.profiles = draft.profiles.filter((candidate) => candidate.id !== id);
     delete draft.knownAccounts[id];
     delete draft.mirroredMcpServers[id];
+    delete draft.mcpCredentialAllowances[id];
     draft.routingRules = draft.routingRules.filter((rule) => rule.profileId !== id);
     for (const [projectId, profileId] of Object.entries(draft.projectAssignments)) {
       if (profileId === id) delete draft.projectAssignments[projectId];
@@ -512,13 +516,33 @@ export const profileDraftOps = {
     profile.preparedError = null;
     profile.resolvedPaths = null;
     delete draft.knownAccounts[id];
-    delete draft.mirroredMcpServers[id];
+    // Mirrored MCP tracking survives a reset so the next prepare can still remove copies it made.
   },
 
   setKnownAccounts(draft: StoredState, updates: readonly KnownAccountUpdate[]): void {
     for (const update of updates) {
       draft.knownAccounts[update.profileId] = { ...draft.knownAccounts[update.profileId], [update.providerId]: update.label };
     }
+  },
+
+  /** Allows or revokes one key-carrying MCP server for one profile. Returns whether it is allowed afterwards. */
+  setMcpCredentialAllowance(
+    draft: StoredState,
+    profileId: string,
+    provider: "claude" | "codex",
+    serverName: string,
+    allowed: boolean,
+  ): boolean {
+    requireProfile(draft, profileId);
+    const entry = draft.mcpCredentialAllowances[profileId] ?? { claude: [], codex: [] };
+    const names = entry[provider];
+    const next = allowed
+      ? names.includes(serverName)
+        ? names
+        : [...names, serverName]
+      : names.filter((name) => name !== serverName);
+    draft.mcpCredentialAllowances[profileId] = { ...entry, [provider]: next };
+    return next.includes(serverName);
   },
 
   setPin(draft: StoredState, pin: AgentPin): void {
