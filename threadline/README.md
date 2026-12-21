@@ -8,6 +8,8 @@ See the [changelog](https://github.com/hichamboushaba/paseo-plugins/blob/main/th
 
 Requires Paseo `>=0.21.2`.
 
+![Threadline sidebar in Paseo](assets/sidebar-overview.png)
+
 ## Install
 
 Install the published package from npm:
@@ -54,6 +56,8 @@ After installing, enable it in **Settings → Sidebar → Sidebar view**.
 All visual details (sorting, density, filters, icons, activity time, heading
 counts, indent guides, branches, pull request details, and diff stats) can be
 configured from either the sidebar's **Display** button or **Settings → Threadline**.
+
+![Threadline display options, light theme, and mobile view](assets/display-and-themes.png)
 
 ## Features
 

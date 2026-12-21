@@ -3,5 +3,6 @@
   "name": "Threadline",
   "description": "Project-grouped thread sidebar with nested subagents, pins, sorting, and pull request status.",
   "icon": "assets/icon.png",
+  "media": ["assets/sidebar-overview.png", "assets/display-and-themes.png"],
   "requirements": { "paseo": ">=0.21.2" }
 }

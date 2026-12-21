@@ -26,6 +26,8 @@
     "server/",
     "shared/",
     "assets/icon.png",
+    "assets/sidebar-overview.png",
+    "assets/display-and-themes.png",
     "!**/*.test.ts",
     "!client/model/fixtures.ts",
     "LICENSE",
