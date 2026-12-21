@@ -10,6 +10,7 @@ import {
   sanitizeAntigravitySettings,
   sanitizeClaudeSettings,
   sanitizeCodexConfig,
+  reconcileCodexConfig,
 } from "./sanitize-config.js";
 
 export interface ProfilePathInput {
@@ -233,6 +234,54 @@ async function prepareIsolatedCodex(codexDir: string, homeDir: string): Promise<
   }
 }
 
+async function acquireDirectoryLock(filePath: string): Promise<(() => Promise<void>) | null> {
+  const lock = `${filePath}.lock`;
+  try { await fs.mkdir(lock); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    try { if (Date.now() - (await fs.stat(lock)).mtimeMs > 30_000) { await fs.rm(lock, { recursive: true, force: true }); await fs.mkdir(lock); } else return null; }
+    catch { return null; }
+  }
+  return async () => { await fs.rm(lock, { recursive: true, force: true }); };
+}
+
+async function writeAtomic(filePath: string, content: string): Promise<void> {
+  const staging = `${filePath}.${randomUUID()}.tmp`;
+  try { await fs.writeFile(staging, content, { mode: 0o600 }); await fs.rename(staging, filePath); }
+  catch (error) { await fs.rm(staging, { force: true }); throw error; }
+}
+
+async function mirrorClaudeMcp(profileDir: string, hostDir: string, previous: readonly string[]): Promise<string[] | null> {
+  let host: Record<string, unknown> = {};
+  let hostRaw: string | null;
+  try { hostRaw = await readOptional(path.join(hostDir, ".claude.json")); } catch { return null; }
+  if (hostRaw !== null) {
+    try {
+      const parsed: unknown = JSON.parse(hostRaw);
+      if (!isPlainObject(parsed)) return null;
+      if (isPlainObject(parsed.mcpServers)) host = parsed.mcpServers;
+    } catch { return null; }
+  }
+  const target = path.join(profileDir, ".claude.json");
+  if (Object.keys(host).length === 0 && (await lstatOrNull(target)) === null && previous.length === 0) return [];
+  await fs.mkdir(profileDir, { recursive: true, mode: 0o700 });
+  const release = await acquireDirectoryLock(target);
+  if (release === null) return null;
+  try {
+    const raw = await readOptional(target);
+    let current: Record<string, unknown> = {};
+    if (raw !== null) { try { const parsed: unknown = JSON.parse(raw); if (!isPlainObject(parsed)) return null; current = parsed; } catch { return null; } }
+    const oldServers = isPlainObject(current.mcpServers) ? current.mcpServers : {};
+    const next = Object.fromEntries(Object.entries(oldServers).filter(([name]) => !previous.includes(name)));
+    Object.assign(next, host);
+    const updated = { ...current, mcpServers: next };
+    const output = `${JSON.stringify(updated, null, 2)}\n`;
+    if (raw !== output) await writeAtomic(target, output);
+    return Object.keys(host);
+  } finally { await release(); }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
+
 async function prepareIsolatedAntigravity(
   paths: ResolvedProfilePaths,
   homeDir: string,
@@ -259,17 +308,31 @@ async function prepareIsolatedAntigravity(
 export async function ensureProfilePrepared(
   input: ProfilePathInput,
   deps: { homeDir: string; dataDir: string; platform: NodeJS.Platform },
-): Promise<PreparedProfile> {
+  options: { shareMcpServers?: boolean; shareCodexMcpSignIns?: boolean; previousMirrored?: { claude?: readonly string[]; codex?: readonly string[] } } = {},
+): Promise<PreparedProfile & { mirroredClaudeKeys: string[]; mirroredCodexKeys: string[] }> {
   const { paths, normalizedOverrides } = resolveLayout(input, deps.homeDir, deps.dataDir, deps.platform);
   const { shimPath, wrapPath } = await ensureAgyScripts(deps.dataDir);
   // Decided by the same rule the launch uses, on the normalized overrides, so a path that differs only in Unicode form is not mistaken for an isolated one.
   const effective: ProfilePathInput = { ...input, ...normalizedOverrides };
-  if (needsIsolation(effective, "claude")) await prepareIsolatedClaude(paths.claudeDir, deps.homeDir);
-  if (needsIsolation(effective, "codex")) await prepareIsolatedCodex(paths.codexDir, deps.homeDir);
+  let mirroredClaudeKeys = [...(options.previousMirrored?.claude ?? [])];
+  let mirroredCodexKeys = [...(options.previousMirrored?.codex ?? [])];
+  if (needsIsolation(effective, "claude")) {
+    await prepareIsolatedClaude(paths.claudeDir, deps.homeDir);
+    if (options.shareMcpServers ?? true) mirroredClaudeKeys = (await mirrorClaudeMcp(paths.claudeDir, deps.homeDir, options.previousMirrored?.claude ?? [])) ?? mirroredClaudeKeys;
+  }
+  if (needsIsolation(effective, "codex")) {
+    await prepareIsolatedCodex(paths.codexDir, deps.homeDir);
+    const configPath = path.join(paths.codexDir, "config.toml");
+    const raw = (await readOptional(configPath)) ?? "";
+    const host = (await readOptional(path.join(deps.homeDir, ".codex", "config.toml"))) ?? "";
+    const result = reconcileCodexConfig(raw, host, options.previousMirrored?.codex ?? [], options.shareMcpServers ?? true, options.shareCodexMcpSignIns ?? false);
+    if (raw !== result.config) await writeAtomic(configPath, result.config);
+    mirroredCodexKeys = result.mirroredKeys;
+  }
   if (needsIsolation(effective, "antigravity")) {
     await prepareIsolatedAntigravity(paths, deps.homeDir, normalizedOverrides.agyDirOverride);
   }
-  return { paths, normalizedOverrides, shimPath, wrapPath };
+  return { paths, normalizedOverrides, shimPath, wrapPath, mirroredClaudeKeys, mirroredCodexKeys };
 }
 
 /** Removes a profile's folder under `<dataDir>/profiles`. Refuses any ID that would resolve outside that folder. */
@@ -316,4 +379,15 @@ export function loginArgv(
           ]
         : ["agy", "acp", "--login"];
   }
+}
+
+export function mcpLoginArgv(profile: ProfilePathInput, paths: ResolvedProfilePaths, providerId: "claude" | "codex" | "antigravity", serverName: string): string[] {
+  if (serverName.length < 1 || serverName.length > 200 || serverName.startsWith("-") || /[\u0000-\u001f\u007f]/u.test(serverName)) throw new Error("Invalid MCP server name.");
+  if (providerId === "antigravity") return needsIsolation(profile, providerId) ? ["env", `HOME=${paths.agyHomeDir}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy", "--no-server"] : ["agy", "--no-server"];
+  const isolated = needsIsolation(profile, providerId);
+  const cli = providerId === "claude" ? "claude" : "codex";
+  const envName = providerId === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+  const dir = providerId === "claude" ? paths.claudeDir : paths.codexDir;
+  const args = [cli, "mcp", "login", serverName];
+  return isolated ? ["env", `${envName}=${dir}`, ...args] : args;
 }

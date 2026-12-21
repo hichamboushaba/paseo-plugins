@@ -4,6 +4,7 @@ import { managedProviderIdSchema, profileIdSchema } from "./providers.js";
 import {
   agentProfileViewSchema,
   authStatusResponseSchema,
+  mcpStatusResponseSchema,
   pluginSettingsSchema,
   pluginStateSchema,
   profileColorSchema,
@@ -34,6 +35,14 @@ export const getAuthStatusRpc = defineRpc({
   input: z.object({ profileId: profileIdSchema.optional(), refresh: z.boolean().optional() }).strict(),
   output: authStatusResponseSchema,
 });
+
+export const getMcpStatusRpc = defineRpc({ name: "mcp.status", input: z.object({ profileId: profileIdSchema.optional(), refresh: z.boolean().optional() }).strict(), output: mcpStatusResponseSchema });
+export const syncMcpRpc = defineRpc({ name: "mcp.sync", input: z.null(), output: z.object({ syncedProfiles: z.array(z.string()) }) });
+const validServerName = (name: string) => !name.startsWith("-") && !/[\u0000-\u001f\u007f]/u.test(name);
+const mcpLoginInput = z.object({ profileId: profileIdSchema, providerId: z.enum(["claude", "codex", "antigravity"]), serverName: z.string().min(1).max(200).refine(validServerName, "Invalid MCP server name") }).strict();
+export const getMcpLoginCommandRpc = defineRpc({ name: "mcp.login-command", input: mcpLoginInput, output: z.object({ argv: z.array(z.string()), commandPreview: z.string() }) });
+export const openMcpLoginTerminalRpc = defineRpc({ name: "mcp.open-login-terminal", input: mcpLoginInput.extend({ workspaceId: z.string().min(1) }).strict(), output: z.object({ terminalId: z.string() }) });
+export const copyAntigravityMcpTokenRpc = defineRpc({ name: "mcp.copy-antigravity-token", input: z.object({ sourceProfileId: profileIdSchema, targetProfileId: profileIdSchema, serverName: z.string().min(1).max(200).refine(validServerName, "Invalid MCP server name") }).strict(), output: z.object({ copied: z.literal(true) }) });
 
 export const acceptAccountRpc = defineRpc({
   name: "profiles.accept-account",
@@ -99,6 +108,8 @@ export const updateSettingsRpc = defineRpc({
   input: z
     .object({
       showDefaultPill: z.boolean().optional(),
+      shareMcpServers: z.boolean().optional(),
+      shareCodexMcpSignIns: z.boolean().optional(),
       /** Added to the dismissed ones, so two quick dismissals both stick. */
       dismissSuggestion: z.string().optional(),
     })
@@ -185,7 +196,17 @@ export const switchProfileRpc = defineRpc({
   output: z.object({
     agentId: z.string(),
     profileId: profileIdSchema,
-    mode: z.literal("in_place"),
+    /** `queued` when the chat's turn was running and the switch applies when it ends. */
+    mode: z.enum(["in_place", "queued"]),
+  }),
+});
+
+export const cancelQueuedSwitchRpc = defineRpc({
+  name: "agent.cancel-queued-switch",
+  input: z.object({ agentId: z.string().min(1) }).strict(),
+  output: z.object({
+    agentId: z.string(),
+    canceled: z.boolean(),
   }),
 });
 

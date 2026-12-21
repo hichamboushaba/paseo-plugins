@@ -2,8 +2,9 @@ import { useAgent } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Switch, Text, View } from "react-native";
-import { continueInNewChatRpc, switchProfileRpc } from "../shared/rpc.js";
-import type { ProfileDto } from "../shared/types.js";
+import { isManagedProvider, PROVIDER_DISPLAY_NAMES } from "../shared/providers.js";
+import { cancelQueuedSwitchRpc, continueInNewChatRpc, switchProfileRpc } from "../shared/rpc.js";
+import type { ProfileDto, QueuedSwitch } from "../shared/types.js";
 import { errorMessage } from "./helpers.js";
 import { Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
 import { useProfileMutation } from "./state.js";
@@ -17,27 +18,32 @@ interface ContinuedChat {
 }
 
 /**
- * Lets Claude chats switch profiles in place (when idle) and lets any managed chat continue in a new chat
- * under another profile with optional conversation carry-over.
+ * Lets a chat switch profiles in place (queued until the current turn ends when busy) and continue in a new
+ * chat under another profile with optional conversation carry-over.
  */
 export function ContinueInNewChat({
   agentId,
   currentProfile,
   profiles,
   theme,
+  queuedSwitch,
   onStarted,
   onSwitched,
+  onQueued,
 }: {
   agentId: string;
   currentProfile: Pick<ProfileDto, "id" | "name">;
   profiles: readonly ProfileDto[];
   theme: PluginTheme;
+  queuedSwitch?: QueuedSwitch | null;
   onStarted(chat: ContinuedChat): void;
   onSwitched?(profile: ProfileDto): void;
+  onQueued?(profile: ProfileDto): void;
 }) {
   const provider = useAgent(agentId, (agent) => agent.provider);
   const status = useAgent(agentId, (agent) => agent.status);
   const switchProfile = useProfileMutation(switchProfileRpc);
+  const cancelQueued = useProfileMutation(cancelQueuedSwitchRpc);
   const continueInNewChat = useProfileMutation(continueInNewChatRpc);
 
   const [switchTarget, setSwitchTarget] = useState<ProfileDto | null>(null);
@@ -46,22 +52,36 @@ export function ContinueInNewChat({
   const [continueError, setContinueError] = useState<string | null>(null);
   const [carryContext, setCarryContext] = useState(false);
 
-  const isClaude = provider === "claude";
-  const isBusy = status === "running";
-  const busyHint = "Available when the current turn finishes.";
+  const providerDisplay = isManagedProvider(provider) ? PROVIDER_DISPLAY_NAMES[provider] : "This provider";
+  const isBusy = status === "running" || status === "initializing";
   const sz = sizes(theme);
   const others = profiles.filter((profile) => profile.id !== currentProfile.id);
+  const queuedTarget =
+    queuedSwitch == null ? null : (profiles.find((profile) => profile.id === queuedSwitch.profileId) ?? null);
 
   const performSwitch = async () => {
-    if (switchTarget === null || isBusy) return;
+    if (switchTarget === null || switchProfile.isPending) return;
     setSwitchError(null);
     try {
-      await switchProfile.mutateAsync({ agentId, profileId: switchTarget.id });
-      const switchedTo = switchTarget;
+      const result = await switchProfile.mutateAsync({ agentId, profileId: switchTarget.id });
+      const target = switchTarget;
       setSwitchTarget(null);
-      onSwitched?.(switchedTo);
+      if (result.mode === "queued") {
+        onQueued?.(target);
+      } else {
+        onSwitched?.(target);
+      }
     } catch (cause) {
       setSwitchError(errorMessage(cause, "Could not switch this chat."));
+    }
+  };
+
+  const cancelQueuedSwitch = async () => {
+    setSwitchError(null);
+    try {
+      await cancelQueued.mutateAsync({ agentId });
+    } catch (cause) {
+      setSwitchError(errorMessage(cause, "Could not cancel the queued switch."));
     }
   };
 
@@ -92,68 +112,94 @@ export function ContinueInNewChat({
 
   return (
     <View style={{ gap: 14 }}>
-      {isClaude ? (
-        <View style={{ gap: 8 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
-            Switch this chat
-          </Text>
-          {switchTarget === null ? (
-            <View style={{ gap: 6 }}>
-              <Muted theme={theme}>{isBusy ? busyHint : "Keeps this chat and its history."}</Muted>
-              {others.map((profile) => (
-                <ProfileActionRow
-                  key={profile.id}
-                  profile={profile}
-                  icon="RefreshCw"
-                  accessibilityLabel={`Switch this chat to ${profile.name}`}
-                  disabled={isBusy}
-                  theme={theme}
-                  onPress={() => {
-                    setSwitchError(null);
-                    setContinueTarget(null);
-                    setSwitchTarget(profile);
-                  }}
-                />
-              ))}
+      <View style={{ gap: 8 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+          Switch this chat
+        </Text>
+        {queuedSwitch != null ? (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+              {queuedTarget === null ? "Switch queued" : `Switch to ${queuedTarget.name} is queued`}
+            </Text>
+            <Muted theme={theme}>
+              {queuedTarget === null
+                ? "The profile you chose no longer exists, so this switch cannot happen. Cancel it to pick another profile."
+                : `Applies by itself when this turn ends. Messages sent before it lands still run on ${currentProfile.name}. If anything goes wrong, this chat stays on ${currentProfile.name} and we will tell you.`}
+            </Muted>
+            <ErrorText message={switchError} theme={theme} />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+              <Button
+                label={cancelQueued.isPending ? "Canceling…" : "Cancel queued switch"}
+                size="sm"
+                theme={theme}
+                variant="danger"
+                onPress={cancelQueuedSwitch}
+                disabled={cancelQueued.isPending}
+              />
             </View>
-          ) : (
-            <View style={{ gap: 10 }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, lineHeight: 19 }}>
-                {`Claude restarts on ${switchTarget.name} with this chat's history. Running subagents will stop.`}
-              </Text>
-              {isBusy ? <Muted theme={theme}>{busyHint}</Muted> : null}
-              <ErrorText message={switchError} theme={theme} />
-              <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
-                <Button
-                  label="Cancel"
-                  size="sm"
-                  theme={theme}
-                  onPress={() => {
-                    setSwitchTarget(null);
-                    setSwitchError(null);
-                  }}
-                  disabled={switchProfile.isPending}
-                />
-                <Button
-                  label={switchProfile.isPending ? "Switching…" : `Switch to ${switchTarget.name}`}
-                  size="sm"
-                  theme={theme}
-                  variant="primary"
-                  onPress={performSwitch}
-                  disabled={isBusy || switchProfile.isPending}
-                />
-              </View>
+          </View>
+        ) : switchTarget === null ? (
+          <View style={{ gap: 6 }}>
+            <Muted theme={theme}>{isBusy ? "Switching applies when this turn finishes." : "Keeps this chat and its history."}</Muted>
+            {others.map((profile) => (
+              <ProfileActionRow
+                key={profile.id}
+                profile={profile}
+                icon="RefreshCw"
+                accessibilityLabel={`Switch this chat to ${profile.name}`}
+                theme={theme}
+                onPress={() => {
+                  setSwitchError(null);
+                  setContinueTarget(null);
+                  setSwitchTarget(profile);
+                }}
+              />
+            ))}
+          </View>
+        ) : (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, lineHeight: 19 }}>
+              {`${providerDisplay} restarts on ${switchTarget.name} with this chat's history.${isBusy ? ` This turn finishes on ${currentProfile.name} first — then the switch applies by itself.` : ""} Running subagents will stop.`}
+            </Text>
+            <ErrorText message={switchError} theme={theme} />
+            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+              <Button
+                label="Cancel"
+                size="sm"
+                theme={theme}
+                onPress={() => {
+                  setSwitchTarget(null);
+                  setSwitchError(null);
+                }}
+                disabled={switchProfile.isPending}
+              />
+              <Button
+                label={
+                  switchProfile.isPending
+                    ? isBusy
+                      ? "Queuing…"
+                      : "Switching…"
+                    : isBusy
+                      ? "Switch after this turn"
+                      : `Switch to ${switchTarget.name}`
+                }
+                size="sm"
+                theme={theme}
+                variant="primary"
+                onPress={performSwitch}
+                disabled={switchProfile.isPending}
+              />
             </View>
-          )}
-        </View>
-      ) : null}
+          </View>
+        )}
+      </View>
 
       <View
         style={{
           gap: 8,
-          ...(isClaude
-            ? { borderTopWidth: 1, borderColor: theme.colors.border, paddingTop: 12 }
-            : {}),
+          borderTopWidth: 1,
+          borderColor: theme.colors.border,
+          paddingTop: 12,
         }}
       >
         <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>

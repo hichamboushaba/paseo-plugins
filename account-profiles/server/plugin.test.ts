@@ -787,8 +787,67 @@ test("settings.update changes only the setting it names, so saving dismissed sug
   await h.rpc("settings.update", { showDefaultPill: true });
   const saved = await h.rpc("settings.update", { dismissSuggestion: "~/DevProjects/personal=>personal" });
   assert.deepEqual(saved, {
-    settings: { showDefaultPill: true, dismissedSuggestions: ["~/DevProjects/personal=>personal"] },
+    settings: { showDefaultPill: true, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: ["~/DevProjects/personal=>personal"] },
   });
+});
+
+test("settings.update reconciles isolated profiles when MCP sharing settings change", async (t) => {
+  const h = await harness(t);
+  mkdirSync(path.join(h.home, ".codex"), { recursive: true });
+  writeFileSync(path.join(h.home, ".codex", "config.toml"), '[mcp_servers.host]\ncommand = "host"\n');
+  await h.rpc("profiles.prepare", { id: "work" });
+  const configPath = path.join(h.dataDir, "profiles", "work", "codex", "config.toml");
+  await h.rpc("settings.update", { shareCodexMcpSignIns: true });
+  assert.doesNotMatch(readFileSync(configPath, "utf8"), /mcp_oauth_credentials_store/u);
+  await h.rpc("settings.update", { shareMcpServers: false });
+  writeFileSync(path.join(h.home, ".codex", "config.toml"), '[mcp_servers.new-host]\ncommand = "new"\n');
+  await h.rpc("settings.update", { shareCodexMcpSignIns: false });
+  const updated = readFileSync(configPath, "utf8");
+  assert.match(updated, /mcp_oauth_credentials_store = "file"/u);
+  assert.doesNotMatch(updated, /new-host/u);
+});
+
+test("MCP RPCs report sanitized status, sync isolated profiles, and open a safely scoped sign-in terminal", async (t) => {
+  const calls: string[] = [];
+  const h = await harness(t, { runCommand: async (file, args) => {
+    calls.push(`${file} ${args.join(" ")}`);
+    if (file === "claude") return { exitCode: 0, stdout: "docs: (HTTP) https://x?token=secret - ! Needs authentication", stderr: "" };
+    if (file === "codex") return { exitCode: 0, stdout: JSON.stringify([{ name: "docs", transport: { type: "http", http_headers: { Authorization: "secret" } }, auth_status: "not_logged_in" }]), stderr: "" };
+    return { exitCode: 0, stdout: "NAME TYPE STATUS COMMAND/URL\n", stderr: "" };
+  } });
+  const status = await h.rpc("mcp.status", { profileId: "work", refresh: true }) as { byProfile: Record<string, { claude: { servers: Array<{ status: string }> }; codex: { servers: unknown[] } }> };
+  assert.equal(status.byProfile.work?.claude.servers[0]?.status, "needs_auth");
+  assert.doesNotMatch(JSON.stringify(status), /secret|https/u);
+  const synced = await h.rpc("mcp.sync", null) as { syncedProfiles: string[] };
+  assert.ok(synced.syncedProfiles.includes("work"));
+  const command = await h.rpc("mcp.login-command", { profileId: "work", providerId: "codex", serverName: "docs" }) as { argv: string[] };
+  assert.deepEqual(command.argv.slice(-4), ["codex", "mcp", "login", "docs"]);
+  await assert.rejects(h.rpc("mcp.login-command", { profileId: "work", providerId: "claude", serverName: "-x" }), /Invalid MCP/u);
+  const opened = await h.rpc("mcp.open-login-terminal", { profileId: "work", providerId: "claude", serverName: "claude.ai Docs", workspaceId: "ws-1" });
+  assert.deepEqual(opened, { terminalId: "terminal-1" });
+  assert.equal(h.terminalCreates.at(-1)?.command, "env");
+  assert.ok(calls.some((call) => call.startsWith("claude mcp list")));
+});
+
+test("Antigravity MCP status offers signed-in source profiles, token copy invalidates cache, and opens /mcp terminal", async (t) => {
+  const h = await harness(t);
+  const configDir = path.join(h.home, ".gemini", "config");
+  const hostData = path.join(h.home, ".gemini", "antigravity-cli");
+  mkdirSync(configDir, { recursive: true }); mkdirSync(hostData, { recursive: true });
+  writeFileSync(path.join(configDir, "mcp_config.json"), JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://docs.test/mcp" } } }));
+  writeFileSync(path.join(hostData, "mcp_oauth_tokens.json"), JSON.stringify({ "https://docs.test/mcp": { token: "host-token" } }));
+  await h.rpc("profiles.prepare", { id: "work" });
+  const status = await h.rpc("mcp.status", { refresh: true }) as { byProfile: Record<string, { antigravity: { servers: Array<{ name: string; status: string; copyFromProfileIds: string[] }> } }> };
+  const workServer = status.byProfile.work?.antigravity.servers[0];
+  assert.equal(workServer?.status, "needs_auth");
+  assert.ok(workServer?.copyFromProfileIds.includes("personal"));
+  await assert.rejects(h.rpc("mcp.copy-antigravity-token", { sourceProfileId: "work", targetProfileId: "work", serverName: "docs" }), /different profile/u);
+  await h.rpc("mcp.copy-antigravity-token", { sourceProfileId: "personal", targetProfileId: "work", serverName: "docs" });
+  const refreshed = await h.rpc("mcp.status", {}) as typeof status;
+  assert.equal(refreshed.byProfile.work?.antigravity.servers[0]?.status, "signed_in");
+  await h.rpc("mcp.open-login-terminal", { profileId: "work", providerId: "antigravity", serverName: "docs", workspaceId: "ws-1" });
+  assert.equal(h.terminalCreates.at(-1)?.command, "env");
+  assert.deepEqual(h.terminalCreates.at(-1)?.args, [`HOME=${path.join(h.dataDir, "profiles", "work", "antigravity-home")}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy", "--no-server"]);
 });
 
 test("routing preview reports the profile a project would get, and refuses an unknown project", async (t) => {
@@ -1048,48 +1107,47 @@ test("routing preview supports workspaceId (worktree project root, assignment sh
   assert.deepEqual(gitCalls, ["/repos/api"]);
 });
 
-test("agent.switch-profile refuses non-claude, running, activeTurn, and unprepared target", async (t) => {
-  const h = await harness(t, {
-    agents: {
-      "codex-1": {
-        id: "codex-1",
-        provider: "codex",
-        cwd: "/repos/app",
-        workspaceId: "ws-1",
-        labels: {},
-        metadata: {},
-        model: null,
-        currentModeId: null,
-        thinkingOptionId: null,
-        status: "idle",
-      },
-      "running-1": {
-        id: "running-1",
-        provider: "claude",
-        cwd: "/repos/app",
-        workspaceId: "ws-1",
-        labels: {},
-        metadata: {},
-        model: null,
-        currentModeId: null,
-        thinkingOptionId: null,
-        status: "running",
-      },
-      "turn-1": {
-        id: "turn-1",
-        provider: "claude",
-        cwd: "/repos/app",
-        workspaceId: "ws-1",
-        labels: {},
-        metadata: {},
-        model: null,
-        currentModeId: null,
-        thinkingOptionId: null,
-        status: "idle",
-        activeTurn: { turnId: "t-1", startedAt: null },
-      },
+test("agent.switch-profile switches Codex in place, queues while running, applies at turn end, and cancels on request", async (t) => {
+  const agents: Record<string, FakeAgentRecord> = {
+    "codex-1": {
+      id: "codex-1",
+      provider: "codex",
+      cwd: "/repos/app",
+      workspaceId: "ws-1",
+      labels: {},
+      metadata: {},
+      model: null,
+      currentModeId: null,
+      thinkingOptionId: null,
+      status: "idle",
     },
-  });
+    "running-1": {
+      id: "running-1",
+      provider: "claude",
+      cwd: "/repos/app",
+      workspaceId: "ws-1",
+      labels: {},
+      metadata: {},
+      model: null,
+      currentModeId: null,
+      thinkingOptionId: null,
+      status: "running",
+    },
+    "turn-1": {
+      id: "turn-1",
+      provider: "claude",
+      cwd: "/repos/app",
+      workspaceId: "ws-1",
+      labels: {},
+      metadata: {},
+      model: null,
+      currentModeId: null,
+      thinkingOptionId: null,
+      status: "idle",
+      activeTurn: { turnId: "t-1", startedAt: null },
+    },
+  };
+  const h = await harness(t, { agents });
 
   await h.open({ agentId: "codex-1", provider: "codex" });
   await h.open({ agentId: "running-1", provider: "claude" });
@@ -1103,18 +1161,209 @@ test("agent.switch-profile refuses non-claude, running, activeTurn, and unprepar
 
   await h.rpc("profiles.prepare", { id: "work" });
 
-  await assert.rejects(
-    h.rpc("agent.switch-profile", { agentId: "codex-1", profileId: "work" }),
-    /Only Claude Code chats can switch/u,
+  // Idle Codex chats switch in place like Claude chats do.
+  const switched = await h.rpc("agent.switch-profile", { agentId: "codex-1", profileId: "work" });
+  assert.deepEqual(switched, { agentId: "codex-1", profileId: "work", mode: "in_place" });
+  assert.deepEqual(h.reloadCalls, ["codex-1"]);
+
+  // Running chats queue the switch instead of refusing it.
+  const queued = await h.rpc("agent.switch-profile", { agentId: "running-1", profileId: "work" });
+  assert.deepEqual(queued, { agentId: "running-1", profileId: "work", mode: "queued" });
+  const queuedTurn = await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" });
+  assert.deepEqual(queuedTurn, { agentId: "turn-1", profileId: "work", mode: "queued" });
+  assert.deepEqual(h.reloadCalls, ["codex-1"]);
+
+  let state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.queuedSwitches["running-1"].profileId, "work");
+  assert.equal(state.queuedSwitches["turn-1"].profileId, "work");
+
+  // A queued switch can be canceled, and canceling twice reports it honestly.
+  assert.deepEqual(await h.rpc("agent.cancel-queued-switch", { agentId: "running-1" }), {
+    agentId: "running-1",
+    canceled: true,
+  });
+  assert.deepEqual(await h.rpc("agent.cancel-queued-switch", { agentId: "running-1" }), {
+    agentId: "running-1",
+    canceled: false,
+  });
+
+  // The queued switch applies when the turn ends.
+  agents["turn-1"]!.status = "idle";
+  delete agents["turn-1"]!.activeTurn;
+  await h.hooks.get("agent.turn.after")?.(
+    { agent: { id: "turn-1" }, turnId: "t-1", outcome: { kind: "completed" } },
+    { paseo: h.paseo, signal: new AbortController().signal },
   );
-  await assert.rejects(
-    h.rpc("agent.switch-profile", { agentId: "running-1", profileId: "work" }),
-    /Wait for the current turn/u,
+  for (let attempt = 0; attempt < 100 && !h.reloadCalls.includes("turn-1"); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(h.reloadCalls, ["codex-1", "turn-1"]);
+  assert.equal(h.readState().agentPins["turn-1"].profileId, "work");
+  state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.queuedSwitches["turn-1"], undefined);
+  assert.equal(state.switchNotices["turn-1"].status, "succeeded");
+  assert.equal(state.switchNotices["turn-1"].message, "Switched to Work.");
+});
+
+test("agent.switch-profile retries a queued switch past background work instead of failing it", async (t) => {
+  const agents: Record<string, FakeAgentRecord> = {
+    "turn-1": {
+      id: "turn-1",
+      provider: "claude",
+      cwd: "/repos/app",
+      workspaceId: "ws-1",
+      labels: {},
+      metadata: {},
+      model: null,
+      currentModeId: null,
+      thinkingOptionId: null,
+      status: "running",
+    },
+  };
+  const h = await harness(t, { agents });
+  await h.open({ agentId: "turn-1", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+  const queued = await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" });
+  assert.deepEqual(queued, { agentId: "turn-1", profileId: "work", mode: "queued" });
+
+  // The turn ends but a shell is still running: the switch stays queued, with no failure notice yet.
+  agents["turn-1"]!.status = "idle";
+  agents["turn-1"]!.backgroundWorkIds = ["shell-1"];
+  await h.hooks.get("agent.turn.after")?.(
+    { agent: { id: "turn-1" }, turnId: "t-1", outcome: { kind: "completed" } },
+    { paseo: h.paseo, signal: new AbortController().signal },
   );
-  await assert.rejects(
-    h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" }),
-    /Wait for the current turn/u,
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  let state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.queuedSwitches["turn-1"]?.profileId, "work");
+  assert.equal(state.switchNotices["turn-1"], undefined);
+  assert.deepEqual(h.reloadCalls, []);
+
+  // Once the background work finishes, the next turn boundary lands the switch.
+  agents["turn-1"]!.backgroundWorkIds = [];
+  await h.hooks.get("agent.turn.after")?.(
+    { agent: { id: "turn-1" }, turnId: "t-2", outcome: { kind: "completed" } },
+    { paseo: h.paseo, signal: new AbortController().signal },
   );
+  for (let attempt = 0; attempt < 100 && h.reloadCalls.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(h.reloadCalls, ["turn-1"]);
+  assert.equal(h.readState().agentPins["turn-1"].profileId, "work");
+  state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.switchNotices["turn-1"].status, "succeeded");
+});
+
+test("agent.switch-profile copies a Codex rollout and an Antigravity conversation to the target profile", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "codex-1": {
+        id: "codex-1",
+        provider: "codex",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+        persistence: { provider: "codex", sessionId: "thread-9" },
+      },
+      "agy-1": {
+        id: "agy-1",
+        provider: "antigravity",
+        cwd: "/repos/app",
+        workspaceId: "ws-1",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+        status: "idle",
+        persistence: { provider: "antigravity", sessionId: "conv-9" },
+      },
+    },
+  });
+  await h.open({ agentId: "codex-1", provider: "codex" });
+  await h.open({ agentId: "agy-1", provider: "antigravity" });
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  const rolloutRel = path.join("sessions", "2026", "01", "02", "rollout-2026-01-02T00-00-00-thread-9.jsonl");
+  mkdirSync(path.join(h.home, ".codex", path.dirname(rolloutRel)), { recursive: true });
+  writeFileSync(path.join(h.home, ".codex", rolloutRel), "codex-rollout\n");
+  writeFileSync(path.join(h.home, ".codex", "auth.json"), '{"secret":true}');
+
+  const convDir = path.join(h.home, ".gemini", "antigravity-cli", "conversations");
+  mkdirSync(convDir, { recursive: true });
+  writeFileSync(path.join(convDir, "conv-9.db"), "agy-conversation");
+
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "codex-1", profileId: "work" }), {
+    agentId: "codex-1",
+    profileId: "work",
+    mode: "in_place",
+  });
+  const workCodex = path.join(h.dataDir, "profiles", "work", "codex");
+  assert.equal(readFileSync(path.join(workCodex, rolloutRel), "utf8"), "codex-rollout\n");
+  assert.equal(existsSync(path.join(workCodex, "auth.json")), false);
+
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "agy-1", profileId: "work" }), {
+    agentId: "agy-1",
+    profileId: "work",
+    mode: "in_place",
+  });
+  const workConv = path.join(h.dataDir, "profiles", "work", "antigravity-home", ".gemini", "antigravity-cli", "conversations");
+  assert.equal(readFileSync(path.join(workConv, "conv-9.db"), "utf8"), "agy-conversation");
+  assert.deepEqual(h.reloadCalls, ["codex-1", "agy-1"]);
+});
+
+test("agent.switch-profile reports a queued switch that fails at turn end and stays on the old profile", async (t) => {
+  const signedIn = { value: true };
+  const agents: Record<string, FakeAgentRecord> = {
+    "turn-1": {
+      id: "turn-1",
+      provider: "claude",
+      cwd: "/repos/app",
+      workspaceId: "ws-1",
+      labels: {},
+      metadata: {},
+      model: null,
+      currentModeId: null,
+      thinkingOptionId: null,
+      status: "running",
+    },
+  };
+  const h = await harness(t, {
+    agents,
+    runCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ loggedIn: signedIn.value }), stderr: "" }),
+  });
+  const claudeBin = path.join(h.binDir, "claude");
+  writeFileSync(claudeBin, "#!/bin/sh\nexit 0\n");
+  chmodSync(claudeBin, 0o755);
+  await h.open({ agentId: "turn-1", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+  const pinBefore = h.readState().agentPins["turn-1"].profileId;
+
+  const queued = await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" });
+  assert.deepEqual(queued, { agentId: "turn-1", profileId: "work", mode: "queued" });
+
+  // The target signs out before the turn ends, so the queued switch cannot land.
+  signedIn.value = false;
+  agents["turn-1"]!.status = "idle";
+  await h.hooks.get("agent.turn.after")?.(
+    { agent: { id: "turn-1" }, turnId: "t-1", outcome: { kind: "completed" } },
+    { paseo: h.paseo, signal: new AbortController().signal },
+  );
+  let state: any;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    state = ((await h.rpc("state.get", null)) as { state: any }).state;
+    if (state.switchNotices["turn-1"]?.status === "failed") break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(state.switchNotices["turn-1"].status, "failed");
+  assert.match(state.switchNotices["turn-1"].message, /signed out of Claude Code/u);
+  assert.equal(state.queuedSwitches["turn-1"], undefined);
+  assert.equal(h.readState().agentPins["turn-1"].profileId, pinBefore);
   assert.deepEqual(h.reloadCalls, []);
 });
 

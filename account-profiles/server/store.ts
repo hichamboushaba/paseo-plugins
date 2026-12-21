@@ -48,6 +48,7 @@ const storedStateSchema = z.object({
   settings: pluginSettingsSchema,
   /** The account label each profile's sign-in was last seen with, per provider. Partial, so a missing provider is fine. */
   knownAccounts: z.record(z.string(), z.partialRecord(managedProviderIdSchema, z.string())).default({}),
+  mirroredMcpServers: z.record(z.string(), z.object({ claude: z.array(z.string()).default([]), codex: z.array(z.string()).default([]) })).default({}),
 });
 
 export type StoredState = z.infer<typeof storedStateSchema>;
@@ -181,8 +182,9 @@ export function seedState(now: number): StoredState {
     projectAssignments: {},
     routingRules: [],
     agentPins: {},
-    settings: { showDefaultPill: false, dismissedSuggestions: [] },
+    settings: { showDefaultPill: false, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: [] },
     knownAccounts: {},
+    mirroredMcpServers: {},
   };
 }
 
@@ -257,6 +259,7 @@ async function writeStateAtomically(filePath: string, state: StoredState): Promi
 function transferHostDefaults(state: StoredState, newHolderId: string, now: number): string | null {
   const previous = state.profiles.find((profile) => profile.usesHostDefaults && profile.id !== newHolderId);
   if (previous === undefined) return null;
+  delete state.mirroredMcpServers[previous.id];
   previous.usesHostDefaults = false;
   previous.preparedSignature = null;
   previous.preparedError = null;
@@ -445,6 +448,7 @@ export const profileDraftOps = {
       profile.preparedError = null;
       // The folders now point at a different sign-in, so the account seen before no longer applies.
       delete draft.knownAccounts[id];
+      delete draft.mirroredMcpServers[id];
     }
     return { profile, displacedProfileId };
   },
@@ -456,6 +460,7 @@ export const profileDraftOps = {
     if (blocked !== null) throw storeError("conflict", blocked);
     draft.profiles = draft.profiles.filter((candidate) => candidate.id !== id);
     delete draft.knownAccounts[id];
+    delete draft.mirroredMcpServers[id];
     draft.routingRules = draft.routingRules.filter((rule) => rule.profileId !== id);
     for (const [projectId, profileId] of Object.entries(draft.projectAssignments)) {
       if (profileId === id) delete draft.projectAssignments[projectId];
@@ -507,6 +512,7 @@ export const profileDraftOps = {
     profile.preparedError = null;
     profile.resolvedPaths = null;
     delete draft.knownAccounts[id];
+    delete draft.mirroredMcpServers[id];
   },
 
   setKnownAccounts(draft: StoredState, updates: readonly KnownAccountUpdate[]): void {
@@ -520,10 +526,11 @@ export const profileDraftOps = {
     draft.agentPins[pin.agentId] = pin;
   },
 
-  setSettings(draft: StoredState, patch: { showDefaultPill?: boolean; dismissSuggestion?: string }): PluginSettings {
-    const { dismissedSuggestions, showDefaultPill } = draft.settings;
+  setSettings(draft: StoredState, patch: { showDefaultPill?: boolean; shareMcpServers?: boolean; shareCodexMcpSignIns?: boolean; dismissSuggestion?: string }): PluginSettings {
+    const { dismissedSuggestions } = draft.settings;
     draft.settings = {
-      showDefaultPill: patch.showDefaultPill ?? showDefaultPill,
+      ...draft.settings,
+      ...Object.fromEntries(Object.entries(patch).filter(([key]) => key !== "dismissSuggestion")),
       dismissedSuggestions:
         patch.dismissSuggestion === undefined ? dismissedSuggestions : [...new Set([...dismissedSuggestions, patch.dismissSuggestion])],
     };

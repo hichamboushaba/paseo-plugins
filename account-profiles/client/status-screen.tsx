@@ -103,8 +103,12 @@ function AgentProfileStatus({
               currentProfile={{ id: resolved.profileId, name: resolved.profileName }}
               profiles={profiles}
               theme={theme}
+              queuedSwitch={state.data?.queuedSwitches[agentId] ?? null}
               onSwitched={(target) => {
                 toast.show(`Switched to ${target.name}.`);
+              }}
+              onQueued={(target) => {
+                toast.show(`Switch to ${target.name} queued — it applies when this turn ends.`);
               }}
               onStarted={(chat) => {
                 if (chat.carryFailed) toast.show("Could not carry over the conversation. The new chat is empty.");

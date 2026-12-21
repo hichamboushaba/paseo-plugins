@@ -134,6 +134,46 @@ test("ensureProfilePrepared refuses to replace a plain file where a symlink is e
   );
 });
 
+test("ensureProfilePrepared mirrors Claude MCP entries without copying identity and preserves profile-only entries", async (t) => {
+  const root = tempRoot(t), home = path.join(root, "home"), dataDir = path.join(root, "data");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { secret: true }, projects: { x: 1 }, mcpServers: { host: { command: "host", token: "secret" } } }));
+  const prepared = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" });
+  const target = path.join(prepared.paths.claudeDir, ".claude.json");
+  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { mcpServers: { host: { command: "host", token: "secret" } } });
+  writeFileSync(target, JSON.stringify({ oauthAccount: "profile", mcpServers: { local: { command: "local" }, host: { command: "old" } } }));
+  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { host: { command: "new" } } }));
+  await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" }, { previousMirrored: { claude: ["host"] } });
+  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { oauthAccount: "profile", mcpServers: { local: { command: "local" }, host: { command: "new" } } });
+});
+
+test("Claude MCP mirror skips busy locks and leaves corrupt profile JSON untouched", async (t) => {
+  const root = tempRoot(t), home = path.join(root, "home"), dataDir = path.join(root, "data");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { host: { command: "host" } } }));
+  const prepared = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" });
+  const target = path.join(prepared.paths.claudeDir, ".claude.json");
+  writeFileSync(target, "{broken");
+  await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" });
+  assert.equal(readFileSync(target, "utf8"), "{broken");
+  rmSync(target);
+  mkdirSync(`${target}.lock`);
+  const skipped = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" });
+  assert.deepEqual(skipped.mirroredClaudeKeys, []);
+});
+
+test("malformed host Claude JSON leaves profile MCP servers and prior mirror keys intact", async (t) => {
+  const root = tempRoot(t), home = path.join(root, "home"), dataDir = path.join(root, "data");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { server: { command: "host" } } }));
+  const first = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" });
+  const target = path.join(first.paths.claudeDir, ".claude.json");
+  writeFileSync(path.join(home, ".claude.json"), "{half-written");
+  const skipped = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" }, { previousMirrored: { claude: ["server"] } });
+  assert.equal(readFileSync(target, "utf8"), '{\n  "mcpServers": {\n    "server": {\n      "command": "host"\n    }\n  }\n}\n');
+  assert.deepEqual(skipped.mirroredClaudeKeys, ["server"]);
+});
+
 test("cleanupProfileData removes one profile folder and refuses an ID that would escape the profiles folder", async (t) => {
   const root = tempRoot(t);
   const dataDir = path.join(root, "data");

@@ -32,12 +32,15 @@ import {
   type AgentPin,
   type AuthStatusResponse,
   type HostDiagnostics,
+  type McpStatusResponse,
   type PluginState,
   type PluginWarning,
   type ProfileDto,
   type ProviderAuthStatus,
   type ProviderStatusMap,
+  type QueuedSwitch,
   type ResolvePreview,
+  type SwitchNotice,
   type ResolvedProfilePaths,
   type RoutingRuleDto,
 } from "../shared/types.js";
@@ -51,12 +54,18 @@ import {
   deleteRuleRpc,
   getAgentProfileRpc,
   getAuthStatusRpc,
+  getMcpStatusRpc,
+  syncMcpRpc,
+  getMcpLoginCommandRpc,
+  openMcpLoginTerminalRpc,
+  copyAntigravityMcpTokenRpc,
   getLoginCommandRpc,
   getStateRpc,
   openLoginTerminalRpc,
   prepareProfileRpc,
   resolvePreviewRpc,
   switchProfileRpc,
+  cancelQueuedSwitchRpc,
   updateProfileRpc,
   updateRuleRpc,
   updateSettingsRpc,
@@ -64,7 +73,7 @@ import {
   watchStateSubscription,
 } from "../shared/rpc.js";
 import { createGitRemoteLookup, type GitRemoteLookup } from "./git-remote.js";
-import { copyClaudeSession } from "./claude-session.js";
+import { copyProviderSession } from "./session-copy.js";
 import { readTranscript, wrapHandoffPrompt } from "./transcript.js";
 import {
   detectZeroSubActive,
@@ -86,6 +95,7 @@ import {
   cleanupProfileData,
   ensureProfilePrepared,
   loginArgv,
+  mcpLoginArgv,
   needsIsolation,
   resolveLayout,
   shellQuote,
@@ -93,6 +103,7 @@ import {
   withoutShimDir,
   type ProfilePathInput,
 } from "./isolation.js";
+import { copyAntigravityMcpToken, probeMcpStatuses } from "./mcp-probes.js";
 import { registerUsageSources } from "./usage-source.js";
 import { isUsageLimitError } from "./usage-limit.js";
 import {
@@ -298,6 +309,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   const shimBinDir = shimBinDirOf(deps.dataDir);
   const authCache = new Map<string, { providers: ProviderStatusMap; expiresAt: number }>();
   const agyUsageAuthCache = new Map<string, { status: ProviderAuthStatus; expiresAt: number }>();
+  const mcpCache = new Map<string, { providers: McpStatusResponse["byProfile"][string]; expiresAt: number }>();
   let storePromise: Promise<ProfileStore> | null = null;
   let preparing: Promise<void> | null = null;
   let disposed = false;
@@ -305,6 +317,13 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   const taskChains = new Map<string, Promise<unknown>>();
   /** Chats whose last turn failed on a usage limit. Kept in memory only: a restart clears them. */
   const usageLimitedChats = new Set<string>();
+  /** Switches requested mid-turn, applied at the turn boundary. Kept in memory only: a restart clears them. */
+  const queuedSwitches = new Map<string, QueuedSwitch>();
+  const queuedSwitchAttempts = new Map<string, number>();
+  const queuedSwitchTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Queued-switch outcomes by chat, toasted once by the client. Kept in memory only. */
+  const switchNotices = new Map<string, SwitchNotice>();
+  let switchNoticeSeq = 0;
 
   function getStore(): Promise<ProfileStore> {
     storePromise ??= openProfileStore({ filePath: stateFile, now: deps.now }).catch((error: unknown) => {
@@ -348,6 +367,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
 
   /** Creates or refreshes a profile's folders. Records the outcome on the profile and throws when preparation fails. */
   async function prepareProfile(profile: StoredProfile) {
+    mcpCache.delete(profile.id);
     const store = await getStore();
     const expected = profileConfigSignature(profile);
     try {
@@ -355,7 +375,19 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
         homeDir: deps.homeDir,
         dataDir: deps.dataDir,
         platform: deps.platform,
+      }, {
+        shareMcpServers: store.snapshot().settings.shareMcpServers,
+        shareCodexMcpSignIns: store.snapshot().settings.shareCodexMcpSignIns,
+        previousMirrored: store.snapshot().mirroredMcpServers[profile.id],
       });
+      const mirrored = { claude: prepared.mirroredClaudeKeys, codex: prepared.mirroredCodexKeys };
+      const currentMirrored = store.snapshot().mirroredMcpServers[profile.id];
+      if (JSON.stringify(currentMirrored ?? { claude: [], codex: [] }) !== JSON.stringify(mirrored)) {
+        await store.mutate((draft) => {
+          const target = findProfile(draft, profile.id);
+          if (target !== null && profileConfigSignature(target) === expected) draft.mirroredMcpServers[profile.id] = mirrored;
+        });
+      }
       await store.recordPreparation(profile.id, { overrides: prepared.normalizedOverrides, resolvedPaths: prepared.paths }, expected);
       return prepared;
     } catch (error) {
@@ -499,6 +531,8 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       warnings,
       settings: snapshot.settings,
       workspaceProfiles,
+      queuedSwitches: Object.fromEntries(queuedSwitches),
+      switchNotices: Object.fromEntries(switchNotices),
     };
   }
 
@@ -760,7 +794,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   }
 
   /** Runs tasks with the same key one after another, so each one sees what the one before it wrote. */
-  function serialize<T>(key: `chat:${string}` | `profile:${string}`, task: () => Promise<T>): Promise<T> {
+  function serialize<T>(key: `chat:${string}` | `profile:${string}` | `switch:${string}`, task: () => Promise<T>): Promise<T> {
     const previous = taskChains.get(key) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(task);
     const tail = run.catch(() => undefined);
@@ -830,11 +864,271 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     return { profile, argv, commandPreview: argv.map(shellQuote).join(" ") };
   }
 
+  async function mcpLoginFor(profileId: string, providerId: "claude" | "codex" | "antigravity", serverName: string) {
+    const store = await getStore();
+    const profile = requireProfile(store.snapshot(), profileId);
+    const paths = await pathsFor(profile);
+    const current = requireProfile(store.snapshot(), profileId);
+    const argv = mcpLoginArgv(effectiveInputOf(current), paths, providerId, serverName);
+    return { profile: current, argv, commandPreview: argv.map(shellQuote).join(" ") };
+  }
+
+  async function mcpStatus(profileId: string | undefined, refresh: boolean): Promise<McpStatusResponse> {
+    const store = await getStore();
+    const profiles = profileId === undefined ? store.snapshot().profiles : [requireProfile(store.snapshot(), profileId)];
+    const entries = await Promise.all(profiles.map(async (profile) => {
+      const cached = mcpCache.get(profile.id);
+      if (!refresh && cached !== undefined && cached.expiresAt > deps.now()) return [profile.id, cached.providers] as const;
+      const paths = await pathsFor(profile);
+      const providers = await probeMcpStatuses(paths, probeDeps());
+      mcpCache.set(profile.id, { providers, expiresAt: deps.now() + 30_000 });
+      return [profile.id, providers] as const;
+    }));
+    const byProfile = Object.fromEntries(entries);
+    for (const [id, providers] of Object.entries(byProfile)) {
+      providers.antigravity.servers = providers.antigravity.servers.map((server) => server.canLogin ? { ...server, copyFromProfileIds: Object.entries(byProfile).filter(([otherId, other]) => otherId !== id && other.antigravity.servers.some((candidate) => candidate.name === server.name && candidate.status === "signed_in")).map(([otherId]) => otherId) } : server);
+    }
+    return { byProfile };
+  }
+
   /** Drops a chat's usage-limit mark, and tells the watchers only when there was one. */
   function forgetUsageLimit(agentId: string): void {
     if (usageLimitedChats.delete(agentId)) publishState();
   }
 
+  function clearQueuedSwitchTimer(agentId: string): void {
+    const timer = queuedSwitchTimers.get(agentId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      queuedSwitchTimers.delete(agentId);
+    }
+  }
+
+  function dropQueuedSwitch(agentId: string): boolean {
+    clearQueuedSwitchTimer(agentId);
+    queuedSwitchAttempts.delete(agentId);
+    return queuedSwitches.delete(agentId);
+  }
+
+  function setQueuedSwitch(agentId: string, profileId: string, fromProfileId: string): void {
+    const existing = queuedSwitches.get(agentId);
+    queuedSwitches.set(agentId, {
+      profileId,
+      fromProfileId,
+      queuedAt: existing?.profileId === profileId ? existing.queuedAt : deps.now(),
+    });
+  }
+
+  function setSwitchNotice(agentId: string, status: "succeeded" | "failed", message: string): void {
+    switchNotices.set(agentId, { status, message, seq: ++switchNoticeSeq });
+    while (switchNotices.size > 50) {
+      const oldest = switchNotices.keys().next().value as string;
+      switchNotices.delete(oldest);
+    }
+  }
+
+  function isBusyAgent(agent: { status?: unknown; activeTurn?: unknown }): boolean {
+    return agent.status === "running" || agent.status === "initializing" || agent.activeTurn != null;
+  }
+
+  /** Terminal switch failures drop the queue; anything else (background work, transient IO) is retried a bounded number of times. */
+  function isTerminalSwitchError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    return /signed out|expired|Could not find this chat's history|already uses|not set up yet|no profile yet|Invalid session id|integrity check|archived|changed while switching|No profile/iu.test(
+      message,
+    );
+  }
+
+  function scheduleQueuedRetry(agentId: string, paseo: PaseoApi): void {
+    clearQueuedSwitchTimer(agentId);
+    const timer = setTimeout(() => {
+      queuedSwitchTimers.delete(agentId);
+      void applyQueuedSwitch(agentId, paseo);
+    }, 3_000);
+    timer.unref?.();
+    queuedSwitchTimers.set(agentId, timer);
+  }
+
+  /**
+   * Switches a chat to another profile in place: copies that chat's saved session to the target profile (never
+   * credentials or settings), repins, and reloads the session under the new profile. While the chat's turn is
+   * running, the switch is queued instead and applied at the turn boundary. Serialized per chat, so a manual
+   * switch, a queued apply, and a cancel can never interleave; busyness is re-checked after every slow step.
+   */
+  async function performSwitchInPlace(
+    input: { agentId: string; profileId: string },
+    paseo: PaseoApi,
+    options: { fromQueue?: boolean } = {},
+  ): Promise<{ mode: "in_place" | "queued" }> {
+    return serialize(`switch:${input.agentId}`, async () => {
+      const store = await getStore();
+      const state = store.snapshot();
+      const targetProfile = requireProfile(state, input.profileId);
+      if (!profileIsPrepared(targetProfile) || targetProfile.resolvedPaths === null) {
+        throw storeError("conflict", `"${targetProfile.name}" is not set up yet. Check it in Settings.`);
+      }
+      const previousPin = state.agentPins[input.agentId] as AgentPin | undefined;
+      if (previousPin === undefined) {
+        throw storeError("invalid", "This chat has no profile yet. Reload it, then switch.");
+      }
+      if (previousPin.profileId === input.profileId) {
+        if (options.fromQueue === true) {
+          dropQueuedSwitch(input.agentId);
+          setSwitchNotice(input.agentId, "succeeded", `Switched to ${targetProfile.name}.`);
+          return { mode: "in_place" as const };
+        }
+        throw storeError("invalid", `This chat already uses "${targetProfile.name}".`);
+      }
+
+      const agentRef = paseo.agents.ref(input.agentId);
+      const refreshed = await agentRef.refresh();
+      if (refreshed === null) throw storeError("not_found", `No agent with id ${input.agentId}.`);
+      const agent = refreshed.agent;
+      if (isString(agent.archivedAt)) {
+        throw storeError("invalid", "This chat is archived, so it cannot switch.");
+      }
+      if (!isManagedProvider(agent.provider)) {
+        throw storeError("invalid", "Only Claude Code, Codex, and Antigravity chats can switch in place.");
+      }
+      const provider = agent.provider;
+      await requireSignedIn(targetProfile, targetProfile.resolvedPaths, provider);
+
+      // The sign-in probe can take seconds, during which a turn may have started: decide busyness on a fresh snapshot.
+      const freshRefreshed = await agentRef.refresh();
+      if (freshRefreshed === null) throw storeError("not_found", `No agent with id ${input.agentId}.`);
+      const freshAgent = freshRefreshed.agent;
+      if (isBusyAgent(freshAgent)) {
+        setQueuedSwitch(input.agentId, input.profileId, previousPin.profileId);
+        publishState();
+        return { mode: "queued" as const };
+      }
+      // Paseo's own items, such as heartbeats and pull request watches, outlive the session. Provider sessions stop with it.
+      // Paseo refuses to list the work of a chat that never had any.
+      const backgroundWork = (freshAgent.backgroundWork?.count ?? 0) > 0 ? await agentRef.backgroundWork.list() : [];
+      if (backgroundWork.some((item) => !item.id.startsWith("heartbeat:") && !item.id.startsWith("daemon:"))) {
+        throw storeError("conflict", "Wait for this chat's background work to finish, then switch.");
+      }
+
+      const sessionId =
+        (isString(freshAgent.persistence?.sessionId) ? freshAgent.persistence.sessionId : null) ??
+        (isString(freshAgent.runtimeInfo?.sessionId) ? freshAgent.runtimeInfo.sessionId : null);
+      const targetPaths = targetProfile.resolvedPaths;
+      /** Restores the previous pin only when it is still the one this switch wrote. */
+      const restorePreviousPin = async (): Promise<boolean> => {
+        const currentPin = store.snapshot().agentPins[input.agentId] as AgentPin | undefined;
+        if (currentPin?.profileId !== input.profileId) return false;
+        await store.mutate((draft) => profileDraftOps.setPin(draft, previousPin));
+        return true;
+      };
+
+      await serialize(`profile:${targetProfile.id}`, async () => {
+        // Re-read the pin under the profile lock: a switch with a stale snapshot must never clobber a newer pin.
+        const currentPin = store.snapshot().agentPins[input.agentId] as AgentPin | undefined;
+        if (currentPin?.profileId !== previousPin.profileId) {
+          throw storeError("conflict", "This chat's profile changed while switching. Try again.");
+        }
+        if (sessionId !== null) {
+          const sourceProfile = requirePinnedProfile(state, previousPin);
+          const sourcePaths =
+            sourceProfile.resolvedPaths ??
+            resolveLayout(profileInputOf(sourceProfile), deps.homeDir, deps.dataDir, deps.platform).paths;
+          const copy = await copyProviderSession({
+            provider,
+            sourcePaths,
+            targetPaths,
+            cwd: freshAgent.cwd,
+            sessionId,
+            platform: deps.platform,
+          });
+          // Providers report a missing session only on the next message, after the restart has already succeeded.
+          if (!copy.found && (await readTranscript(agentRef.timeline)) !== null) {
+            throw storeError("conflict", "Could not find this chat's history, so it cannot switch. Continue in a new chat instead.");
+          }
+        }
+
+        await store.mutate((draft) =>
+          profileDraftOps.setPin(draft, {
+            agentId: input.agentId,
+            profileId: input.profileId,
+            source: "switched",
+            ruleId: null,
+            matchedPattern: null,
+            pinnedAt: deps.now(),
+          }),
+        );
+      });
+
+      // A turn that started during the copy must not be reloaded mid-flight: roll the pin back and queue instead.
+      const beforeReload = await agentRef.refresh();
+      if (beforeReload === null) throw storeError("not_found", `No agent with id ${input.agentId}.`);
+      if (isBusyAgent(beforeReload.agent)) {
+        await restorePreviousPin().catch((error: unknown) => {
+          deps.log(`Could not restore previous profile pin for ${input.agentId}: ${errorMessage(error)}`);
+        });
+        setQueuedSwitch(input.agentId, input.profileId, previousPin.profileId);
+        publishState();
+        return { mode: "queued" as const };
+      }
+
+      try {
+        await agentRef.reload();
+      } catch (error) {
+        const restored = await restorePreviousPin().catch((restoreError: unknown) => {
+          deps.log(`Could not restore previous profile pin for ${input.agentId}: ${errorMessage(restoreError)}`);
+          return false;
+        });
+        throw new Error(
+          restored
+            ? `Could not switch to "${targetProfile.name}", so this chat stays on its previous profile. ${errorMessage(error)}`
+            : `Could not switch to "${targetProfile.name}", and this chat's profile may have changed. Check its profile pill. ${errorMessage(error)}`,
+        );
+      }
+
+      dropQueuedSwitch(input.agentId);
+      if (options.fromQueue === true) {
+        setSwitchNotice(input.agentId, "succeeded", `Switched to ${targetProfile.name}.`);
+        publishState();
+      }
+      forgetUsageLimit(input.agentId);
+      return { mode: "in_place" as const };
+    });
+  }
+
+  const MAX_QUEUED_SWITCH_ATTEMPTS = 5;
+
+  /** Applies a queued switch at a turn boundary; retries a bounded number of times for transient failures. */
+  async function applyQueuedSwitch(agentId: string, paseo: PaseoApi): Promise<void> {
+    if (disposed) return;
+    const queued = queuedSwitches.get(agentId);
+    if (queued === undefined) return;
+    const attempt = (queuedSwitchAttempts.get(agentId) ?? 0) + 1;
+    queuedSwitchAttempts.set(agentId, attempt);
+    const fail = (message: string) => {
+      dropQueuedSwitch(agentId);
+      setSwitchNotice(agentId, "failed", message);
+      publishState();
+    };
+    try {
+      const result = await performSwitchInPlace({ agentId, profileId: queued.profileId }, paseo, { fromQueue: true });
+      if (result.mode === "queued") {
+        if (attempt >= MAX_QUEUED_SWITCH_ATTEMPTS) {
+          fail("Could not switch this chat because it stayed busy. Switch again when it is idle.");
+        } else {
+          scheduleQueuedRetry(agentId, paseo);
+          publishState();
+        }
+      }
+    } catch (error) {
+      if (!isTerminalSwitchError(error) && attempt < MAX_QUEUED_SWITCH_ATTEMPTS) {
+        scheduleQueuedRetry(agentId, paseo);
+        publishState();
+        return;
+      }
+      const message = error instanceof Error ? error.message : "Could not switch this chat.";
+      deps.log(`Queued switch failed for ${agentId}: ${message}`);
+      fail(message);
+    }
+  }
   const unhooks: Array<() => void> = [
     server.addHook("agent.open.before", async ({ request }, context) => handleAgentOpen(request, context.paseo)),
     // A chat is pinned before Paseo lists it, so the sidebar badges are refreshed once it appears.
@@ -842,15 +1136,19 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     server.addHook("agent.turn.before", async ({ agent }) => {
       forgetUsageLimit(agent.id);
     }),
-    server.addHook("agent.turn.after", async ({ agent, outcome }) => {
+    server.addHook("agent.turn.after", async ({ agent, outcome }, context) => {
       clearAuthCaches();
       if (outcome.kind === "failed" && isUsageLimitError(outcome.error) && !usageLimitedChats.has(agent.id)) {
         usageLimitedChats.add(agent.id);
         publishState();
       }
+      if (queuedSwitches.has(agent.id)) {
+        void applyQueuedSwitch(agent.id, context.paseo);
+      }
     }),
     server.addHook("agent.archive.after", async ({ agent }) => {
       usageLimitedChats.delete(agent.id);
+      dropQueuedSwitch(agent.id);
       publishState();
     }),
   ];
@@ -897,6 +1195,30 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     if (refresh) clearAuthCaches(input.profileId);
     return authStatus(input.profileId, refresh);
   });
+  server.handle(getMcpStatusRpc, async (input) => {
+    if (input.refresh) { if (input.profileId === undefined) mcpCache.clear(); else mcpCache.delete(input.profileId); }
+    return mcpStatus(input.profileId, input.refresh ?? false);
+  });
+  server.handle(syncMcpRpc, async () => {
+    const store = await getStore();
+    const profiles = store.snapshot().profiles.filter((profile) => !profile.usesHostDefaults || profile.claudeDirOverride !== null || profile.codexDirOverride !== null || profile.agyDirOverride !== null);
+    await Promise.all(profiles.map((profile) => serialize(`profile:${profile.id}`, () => prepareBestEffort(profile.id))));
+    mcpCache.clear();
+    return { syncedProfiles: profiles.map((profile) => profile.id) };
+  });
+  server.handle(copyAntigravityMcpTokenRpc, async (input) => {
+    if (input.sourceProfileId === input.targetProfileId) throw storeError("conflict", "Choose a different profile to copy the MCP sign-in from.");
+    await serialize(`profile:${input.targetProfileId}`, async () => {
+      const store = await getStore();
+      const source = requireProfile(store.snapshot(), input.sourceProfileId);
+      const target = requireProfile(store.snapshot(), input.targetProfileId);
+      const sourcePaths = await pathsFor(source);
+      const targetPaths = await pathsFor(target);
+      await copyAntigravityMcpToken({ sourceAgyDataDir: sourcePaths.agyDataDir, targetAgyDataDir: targetPaths.agyDataDir, sourceAgyGeminiDir: sourcePaths.agyGeminiDir, targetAgyGeminiDir: targetPaths.agyGeminiDir, serverName: input.serverName });
+    });
+    mcpCache.delete(input.targetProfileId);
+    return { copied: true as const };
+  });
 
   server.handle(acceptAccountRpc, async (input) => {
     const store = await getStore();
@@ -940,7 +1262,9 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     const store = await getStore();
     const before = requireProfile(store.snapshot(), input.id);
     const updated = await store.mutate((draft) => profileDraftOps.updateProfile(draft, input.id, input, deps.now()));
+    mcpCache.delete(input.id);
     clearAuthCaches();
+    mcpCache.clear();
     if (profileConfigSignature(before) !== profileConfigSignature(updated.profile)) {
       await prepareBestEffort(input.id);
     }
@@ -961,6 +1285,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   server.handle(prepareProfileRpc, async (input, context) => {
     await prepareBestEffort(input.id);
     clearAuthCaches(input.id);
+    mcpCache.delete(input.id);
     return { profile: await profileDtoById(context.paseo, input.id) };
   });
 
@@ -982,12 +1307,20 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       return result;
     });
     clearAuthCaches(input.id);
+    mcpCache.delete(input.id);
     return removed;
   });
 
   server.handle(updateSettingsRpc, async (input) => {
     const store = await getStore();
+    const before = store.snapshot().settings;
     const settings = await store.mutate((draft) => profileDraftOps.setSettings(draft, input));
+    if (before.shareMcpServers !== settings.shareMcpServers || before.shareCodexMcpSignIns !== settings.shareCodexMcpSignIns) {
+      mcpCache.clear();
+      await Promise.all(store.snapshot().profiles.filter((profile) => !profile.usesHostDefaults || profile.claudeDirOverride !== null || profile.codexDirOverride !== null).map((profile) =>
+        serialize(`profile:${profile.id}`, () => prepareBestEffort(profile.id)),
+      ));
+    }
     return { settings };
   });
 
@@ -1141,87 +1474,15 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   });
 
   server.handle(switchProfileRpc, async (input, context: PluginHandlerContext) => {
-    const store = await getStore();
-    const state = store.snapshot();
-    const targetProfile = requireProfile(state, input.profileId);
-    if (!profileIsPrepared(targetProfile) || targetProfile.resolvedPaths === null) {
-      throw storeError("conflict", `"${targetProfile.name}" is not set up yet. Check it in Settings.`);
-    }
-    const previousPin = state.agentPins[input.agentId] as AgentPin | undefined;
-    if (previousPin === undefined) {
-      throw storeError("invalid", "This chat has no profile yet. Reload it, then switch.");
-    }
-    if (previousPin.profileId === input.profileId) {
-      throw storeError("invalid", `This chat already uses "${targetProfile.name}".`);
-    }
-    // Checked before reading the chat, because it can take seconds and a turn could start meanwhile.
-    await requireSignedIn(targetProfile, targetProfile.resolvedPaths, "claude");
+    const { mode } = await performSwitchInPlace(input, context.paseo);
+    return { agentId: input.agentId, profileId: input.profileId, mode };
+  });
 
-    const agentRef = context.paseo.agents.ref(input.agentId);
-    const refreshed = await agentRef.refresh();
-    if (refreshed === null) throw storeError("not_found", `No agent with id ${input.agentId}.`);
-    const agent = refreshed.agent;
-    if (agent.provider !== "claude") {
-      throw storeError("invalid", "Only Claude Code chats can switch. Continue in a new chat instead.");
-    }
-    if (agent.status === "running" || agent.status === "initializing" || agent.activeTurn != null) {
-      throw storeError("conflict", "Wait for the current turn to finish, then switch.");
-    }
-    // Paseo's own items, such as heartbeats and pull request watches, outlive the session. Claude's stop with it.
-    // Paseo refuses to list the work of a chat that never had any.
-    const backgroundWork = (agent.backgroundWork?.count ?? 0) > 0 ? await agentRef.backgroundWork.list() : [];
-    if (backgroundWork.some((item) => !item.id.startsWith("heartbeat:") && !item.id.startsWith("daemon:"))) {
-      throw storeError("conflict", "Wait for this chat's background work to finish, then switch.");
-    }
-
-    const sessionId =
-      (isString(agent.persistence?.sessionId) ? agent.persistence.sessionId : null) ??
-      (isString(agent.runtimeInfo?.sessionId) ? agent.runtimeInfo.sessionId : null);
-    const targetClaudeDir = targetProfile.resolvedPaths.claudeDir;
-    await serialize(`profile:${targetProfile.id}`, async () => {
-      if (sessionId !== null) {
-        const sourceProfile = requirePinnedProfile(state, previousPin);
-        const sourceClaudeDir =
-          sourceProfile.resolvedPaths?.claudeDir ??
-          resolveLayout(profileInputOf(sourceProfile), deps.homeDir, deps.dataDir, deps.platform).paths.claudeDir;
-        const copy = await copyClaudeSession({
-          sourceConfigDir: sourceClaudeDir,
-          targetConfigDir: targetClaudeDir,
-          cwd: agent.cwd,
-          sessionId,
-          platform: deps.platform,
-        });
-        // Claude reports a missing transcript only on the next message, after the restart has already succeeded.
-        if (!copy.transcriptFound && (await readTranscript(agentRef.timeline)) !== null) {
-          throw storeError("conflict", "Could not find this chat's history, so it cannot switch. Continue in a new chat instead.");
-        }
-      }
-
-      await store.mutate((draft) =>
-        profileDraftOps.setPin(draft, {
-          agentId: input.agentId,
-          profileId: input.profileId,
-          source: "switched",
-          ruleId: null,
-          matchedPattern: null,
-          pinnedAt: deps.now(),
-        }),
-      );
-    });
-
-    try {
-      await agentRef.reload();
-    } catch (error) {
-      await store.mutate((draft) => profileDraftOps.setPin(draft, previousPin)).catch((restoreError: unknown) => {
-        deps.log(`Could not restore previous profile pin for ${input.agentId}: ${errorMessage(restoreError)}`);
-      });
-      throw new Error(
-        `Could not switch to "${targetProfile.name}", so this chat stays on its previous profile. ${errorMessage(error)}`,
-      );
-    }
-
-    forgetUsageLimit(input.agentId);
-    return { agentId: input.agentId, profileId: input.profileId, mode: "in_place" as const };
+  server.handle(cancelQueuedSwitchRpc, async (input) => {
+    // Serialized with any switch in flight for this chat: a cancel during an apply lands right after it.
+    const canceled = await serialize(`switch:${input.agentId}`, async () => dropQueuedSwitch(input.agentId));
+    if (canceled) publishState();
+    return { agentId: input.agentId, canceled };
   });
 
   server.handle(getLoginCommandRpc, async (input) => {
@@ -1236,6 +1497,18 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       command: argv[0],
       args: argv.slice(1),
       size: { rows: 30, cols: 100 },
+    });
+    return { terminalId: terminal.id };
+  });
+  server.handle(getMcpLoginCommandRpc, async (input) => {
+    const { argv, commandPreview } = await mcpLoginFor(input.profileId, input.providerId, input.serverName);
+    return { argv, commandPreview };
+  });
+  server.handle(openMcpLoginTerminalRpc, async (input, context: PluginHandlerContext) => {
+    const { profile, argv } = await mcpLoginFor(input.profileId, input.providerId, input.serverName);
+    const terminal = await context.paseo.workspaces.ref(input.workspaceId).terminals.create({
+      name: `MCP sign in: ${profile.name} · ${PROVIDER_DISPLAY_NAMES[input.providerId]} · ${input.serverName}`,
+      command: argv[0], args: argv.slice(1), size: { rows: 30, cols: 100 },
     });
     return { terminalId: terminal.id };
   });
@@ -1269,6 +1542,8 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     disposed = true;
     unsubscribeStore?.();
     stateWatchers.clear();
+    for (const timer of queuedSwitchTimers.values()) clearTimeout(timer);
+    queuedSwitchTimers.clear();
     for (const unhook of unhooks) unhook();
   };
 }

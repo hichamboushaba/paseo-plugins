@@ -7,6 +7,8 @@ import {
   sanitizeAntigravitySettings,
   sanitizeClaudeSettings,
   sanitizeCodexConfig,
+  extractCodexMcpServers,
+  reconcileCodexConfig,
 } from "./sanitize-config.js";
 
 test("sanitizeClaudeSettings drops plugin, marketplace, login and credential keys but keeps preferences", () => {
@@ -28,6 +30,57 @@ test("sanitizeClaudeSettings drops plugin, marketplace, login and credential key
   assert.equal(sanitized.enabledPlugins, undefined);
   assert.equal(sanitized.forceLoginMethod, undefined);
   assert.deepEqual(sanitized.env, { MY_FLAG: "1" });
+});
+
+test("Codex sanitizer preserves env variable references and MCP reconciliation mirrors secrets verbatim", () => {
+  const raw = '[mcp_servers."my-server"]\ncommand = "node"\nhttp_headers = { Authorization = "secret" }\nenv_http_headers = { CONTEXT7_API_KEY = "CONTEXT7_API_KEY" }\n[mcp_servers."my-server".env]\nCONTEXT7_API_KEY = "CONTEXT7_API_KEY"\n';
+  assert.match(sanitizeCodexConfig(raw), /env_http_headers/u);
+  assert.match(sanitizeCodexConfig(raw), /CONTEXT7_API_KEY/u);
+  const found = extractCodexMcpServers(raw);
+  assert.ok(found.has("my-server"));
+  const result = reconcileCodexConfig('model = "x"\n[mcp_servers.local]\ncommand = "local"\n', raw, [], true, false);
+  assert.match(result.config, /Authorization = "secret"/u);
+  assert.match(result.config, /CONTEXT7_API_KEY = "CONTEXT7_API_KEY"/u);
+  assert.match(result.config, /mcp_oauth_credentials_store = "file"/u);
+  assert.deepEqual(result.mirroredKeys, ["my-server"]);
+  assert.doesNotMatch(reconcileCodexConfig(result.config, "", ["my-server"], true, true).config, /my-server/u);
+});
+
+test("Codex sanitizer keeps env_http_headers references but strips secret env names and values", () => {
+  const cleaned = sanitizeCodexConfig('[mcp_servers.docs]\nenv_http_headers = { CONTEXT7_API_KEY = "CONTEXT7_API_KEY" }\nenv_secret_token = "zzz"\nenv = { SERVICE_TOKEN = "zzz" }\n');
+  assert.match(cleaned, /env_http_headers = \{ CONTEXT7_API_KEY = "CONTEXT7_API_KEY" \}/u);
+  assert.doesNotMatch(cleaned, /env_secret_token|SERVICE_TOKEN|"zzz"/u);
+});
+
+test("Codex reconciliation preserves disabled mirror tracking and root dotted statements across CRLF and tables", () => {
+  const disabled = reconcileCodexConfig('[mcp_servers.host]\r\ncommand = "old"\r\n', "", ["host"], false, true);
+  assert.deepEqual(disabled.mirroredKeys, ["host"]);
+  const result = reconcileCodexConfig(
+    '[mcp_servers.host]\r\ncommand = "old-host"\r\n[mcp_servers.local]\r\ncommand = "local"\r\n[model_providers.foo]\r\nmcp_servers = "keep"\r\n',
+    'mcp_servers.local.command = "local"\r\nmcp_servers.local.args = [\r\n  "--flag"\r\n]\r\n[mcp_servers.host]\r\ncommand = "host"\r\nargs = [\r\n  "--verbose"\r\n]\r\n',
+    [],
+    true,
+    false,
+  );
+  assert.equal(
+    result.config,
+    [
+      'cli_auth_credentials_store = "file"',
+      'mcp_oauth_credentials_store = "file"',
+      'mcp_servers.local.command = "local"',
+      "mcp_servers.local.args = [",
+      '  "--flag"',
+      "]",
+      "[model_providers.foo]",
+      'mcp_servers = "keep"',
+      "[mcp_servers.host]",
+      'command = "host"',
+      "args = [",
+      '  "--verbose"',
+      "]",
+      "",
+    ].join("\n"),
+  );
 });
 
 test("sanitizeClaudeSettings returns an empty object for unparseable or non-object input", () => {

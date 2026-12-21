@@ -241,6 +241,7 @@ function isCodexKeyDropped(tablePath: readonly string[], keyPath: readonly strin
     return CODEX_REMOVED_PROFILE_KEYS.includes(sub ?? "");
   }
   if (root === "mcp_servers" && path.length >= 3) {
+    if (path[2] === "env_http_headers") return false;
     if (path.length === 3) return CODEX_REMOVED_SERVER_KEYS.includes(sub ?? "") || isSecretName(sub ?? "");
     if (sub === "env") return isSecretName(path[3] ?? "");
     return CODEX_REMOVED_SERVER_KEYS.includes(sub ?? "");
@@ -252,8 +253,83 @@ function isCodexKeyDropped(tablePath: readonly string[], keyPath: readonly strin
 function inlineTableIsDropped(tablePath: readonly string[], keyPath: readonly string[], value: string): boolean {
   const root = tablePath[0] ?? keyPath[0];
   if (!["model_providers", "profiles", "mcp_servers"].includes(root ?? "")) return false;
+  if (root === "mcp_servers" && [...tablePath, ...keyPath].at(-1) === "env_http_headers") return false;
   const removed = [...CODEX_REMOVED_PROVIDER_KEYS, ...CODEX_REMOVED_PROFILE_KEYS, ...CODEX_REMOVED_SERVER_KEYS];
   return inlineTableKeys(value).some((key) => removed.includes(key) || isSecretName(key));
+}
+
+interface CodexMcpEntry {
+  readonly dotted: string[];
+  readonly headed: string[];
+}
+
+function extractCodexMcpEntries(rawToml: string): Map<string, CodexMcpEntry> {
+  const result = new Map<string, CodexMcpEntry>();
+  let tablePath: string[] = [];
+  const entryFor = (name: string): CodexMcpEntry => {
+    let entry = result.get(name);
+    if (entry === undefined) {
+      entry = { dotted: [], headed: [] };
+      result.set(name, entry);
+    }
+    return entry;
+  };
+  for (const statement of tomlStatements(rawToml.split(/\r?\n/u))) {
+    const first = statement[0] ?? "";
+    if (/^\s*\[/u.test(first)) {
+      tablePath = tableNameOf(first);
+      if (tablePath[0] === "mcp_servers" && tablePath[1]) entryFor(tablePath[1]).headed.push(...statement);
+      continue;
+    }
+    if (tablePath[0] === "mcp_servers" && tablePath[1]) {
+      entryFor(tablePath[1]).headed.push(...statement);
+      continue;
+    }
+    const match = KEY_LINE_PATTERN.exec(first);
+    if (match === null || tablePath.length !== 0) continue;
+    const keyPath = splitKeyPath(match[1] ?? "");
+    if (keyPath[0] !== "mcp_servers" || !keyPath[1]) continue;
+    entryFor(keyPath[1]).dotted.push(...statement);
+  }
+  return result;
+}
+
+/** Returns the raw TOML statements belonging to each MCP server, preserving credentials and comments verbatim. */
+export function extractCodexMcpServers(rawToml: string): Map<string, string[]> {
+  return new Map([...extractCodexMcpEntries(rawToml)].map(([name, entry]) => [name, [...entry.dotted, ...entry.headed]]));
+}
+
+/** Reconciles host MCP definitions while preserving all non-MCP profile content. */
+export function reconcileCodexConfig(profileToml: string, hostToml: string, previouslyMirrored: readonly string[], shareMcpServers: boolean, shareCodexMcpSignIns: boolean): { config: string; mirroredKeys: string[] } {
+  const hostServers = shareMcpServers ? extractCodexMcpEntries(hostToml) : new Map<string, CodexMcpEntry>();
+  const profileServers = extractCodexMcpEntries(profileToml);
+  const retained = new Map([...profileServers].filter(([name]) => !shareMcpServers || !previouslyMirrored.includes(name)));
+  const merged = new Map([...retained, ...hostServers]);
+  const kept: string[] = [];
+  let tablePath: string[] = [];
+  for (const statement of tomlStatements(profileToml.split(/\r?\n/u))) {
+    const first = statement[0] ?? "";
+    if (/^\s*\[/u.test(first)) {
+      tablePath = tableNameOf(first);
+      if (tablePath[0] === "mcp_servers") continue;
+      kept.push(...statement);
+    } else {
+      const match = KEY_LINE_PATTERN.exec(first);
+      const keyPath = match === null ? [] : splitKeyPath(match[1] ?? "");
+      const dottedServer = tablePath.length === 0 && keyPath[0] === "mcp_servers";
+      const managedStore = tablePath.length === 0 && keyPath.length === 1 && ["cli_auth_credentials_store", "mcp_oauth_credentials_store"].includes(keyPath[0] ?? "");
+      if (tablePath[0] !== "mcp_servers" && !dottedServer && !managedStore) kept.push(...statement);
+    }
+  }
+  const body = kept.join("\n").replace(/^\n+/u, "").replace(/\s+$/u, "");
+  const required = ['cli_auth_credentials_store = "file"'];
+  if (!shareCodexMcpSignIns) required.push('mcp_oauth_credentials_store = "file"');
+  const dotted = [...merged.values()].flatMap((entry) => entry.dotted).join("\n").replace(/^\n+/u, "").replace(/\s+$/u, "");
+  const headed = [...merged.values()].flatMap((entry) => entry.headed).join("\n").replace(/^\n+/u, "").replace(/\s+$/u, "");
+  return {
+    config: `${[...required, dotted, body, headed].filter(Boolean).join("\n")}\n`,
+    mirroredKeys: shareMcpServers ? [...hostServers.keys()] : [...previouslyMirrored],
+  };
 }
 
 /**

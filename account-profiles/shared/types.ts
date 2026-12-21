@@ -110,6 +110,13 @@ export const authStatusResponseSchema = z.object({
 });
 export type AuthStatusResponse = z.infer<typeof authStatusResponseSchema>;
 
+export const mcpServerStatusSchema = z.object({ name: z.string(), transport: z.enum(["stdio", "http", "sse", "unknown"]), status: z.enum(["connected", "signed_in", "header_auth", "needs_auth", "local", "unknown", "error"]), enabled: z.boolean(), canLogin: z.boolean(), message: z.string().nullable(), copyFromProfileIds: z.array(profileIdSchema).default([]) });
+export type McpServerStatus = z.infer<typeof mcpServerStatusSchema>;
+export const providerMcpStatusSchema = z.object({ status: z.enum(["ok", "not_installed", "error"]), servers: z.array(mcpServerStatusSchema), message: z.string().nullable(), checkedAt: z.number().int().nonnegative() });
+export type ProviderMcpStatus = z.infer<typeof providerMcpStatusSchema>;
+export const mcpStatusResponseSchema = z.object({ byProfile: z.record(z.string(), z.object({ claude: providerMcpStatusSchema, codex: providerMcpStatusSchema, antigravity: providerMcpStatusSchema })) });
+export type McpStatusResponse = z.infer<typeof mcpStatusResponseSchema>;
+
 const hostDiagnosticsSchema = z.object({
   homeDir: z.string(),
   platform: z.string(),
@@ -126,6 +133,8 @@ export type HostDiagnostics = z.infer<typeof hostDiagnosticsSchema>;
 
 export const pluginSettingsSchema = z.object({
   showDefaultPill: z.boolean().default(false),
+  shareMcpServers: z.boolean().default(true),
+  shareCodexMcpSignIns: z.boolean().default(false),
   /** Suggested routing rules the user dismissed, as `${pattern}=>${profileId}`. */
   dismissedSuggestions: z.array(z.string()).default([]),
 });
@@ -137,6 +146,22 @@ const pluginWarningSchema = z.object({
 });
 export type PluginWarning = z.infer<typeof pluginWarningSchema>;
 
+/** A profile switch requested while the chat's turn was running; applied when the turn ends. Kept in memory only. */
+export const queuedSwitchSchema = z.object({
+  profileId: profileIdSchema,
+  fromProfileId: profileIdSchema,
+  queuedAt: z.number().int().nonnegative(),
+});
+export type QueuedSwitch = z.infer<typeof queuedSwitchSchema>;
+
+/** The outcome of a queued switch, kept per chat so the client can tell the user once (keyed by a sequence that only grows). */
+export const switchNoticeSchema = z.object({
+  status: z.enum(["succeeded", "failed"]),
+  message: z.string().nullable(),
+  seq: z.number().int().nonnegative(),
+});
+export type SwitchNotice = z.infer<typeof switchNoticeSchema>;
+
 export const pluginStateSchema = z.object({
   profiles: z.array(profileDtoSchema),
   projectAssignments: z.record(z.string(), profileIdSchema),
@@ -146,6 +171,9 @@ export const pluginStateSchema = z.object({
   settings: pluginSettingsSchema,
   /** The profiles of each workspace's open chats, one entry per profile. */
   workspaceProfiles: z.record(z.string(), z.array(profileIdSchema)),
+  /** Switches waiting for the chat's current turn to finish, by agent id. */
+  queuedSwitches: z.record(z.string(), queuedSwitchSchema).default({}),
+  switchNotices: z.record(z.string(), switchNoticeSchema).default({}),
 });
 export type PluginState = z.infer<typeof pluginStateSchema>;
 

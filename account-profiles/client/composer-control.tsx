@@ -46,7 +46,9 @@ export function ProfileComposerControl({ pluginHost }: HostProps) {
   return <ProfileSelect composer={composer} pluginHost={pluginHost} openedIn={openedIn} />;
 }
 
-const BY_PROJECT_NAME = { groupBy: (workspace: { projectDisplayName: string }) => workspace.projectDisplayName };
+const BY_PROJECT_NAME = {
+  groupBy: (workspace: { projectDisplayName: string | null }) => workspace.projectDisplayName ?? "No project",
+};
 
 /** Workspaces that could own the draft composer this control sits in. Just one when the plugin can tell. */
 function useDraftWorkspaces(pluginHost: PluginHost, enabled: boolean, openedIn: string | null): string[] {

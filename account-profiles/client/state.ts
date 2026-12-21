@@ -3,7 +3,7 @@ import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { ZodType } from "zod";
-import { getAgentProfileRpc, getAuthStatusRpc, getStateRpc, resolvePreviewRpc } from "../shared/rpc.js";
+import { getAgentProfileRpc, getAuthStatusRpc, getMcpStatusRpc, syncMcpRpc, getStateRpc, resolvePreviewRpc } from "../shared/rpc.js";
 import type { PluginHost } from "./host.js";
 
 /** Every query this plugin reads or writes starts with this key, so one invalidation refreshes them all. */
@@ -11,6 +11,7 @@ const ACCOUNT_PROFILES_QUERY_KEY = "account-profiles";
 
 const STATE_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "state"] as const;
 const AUTH_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "auth"] as const;
+const MCP_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "mcps"] as const;
 const AGENT_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "agent"] as const;
 const PROJECTS_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "projects"] as const;
 const PREVIEW_KEY = [ACCOUNT_PROFILES_QUERY_KEY, "preview"] as const;
@@ -103,6 +104,21 @@ export function useRefreshAuthStatus() {
       queryClient.setQueryData(AUTH_KEY, data);
     },
   });
+}
+
+export function useMcpStatus() {
+  const getMcp = useRpc(getMcpStatusRpc);
+  return useQuery({ queryKey: MCP_KEY, queryFn: () => getMcp({}), staleTime: 30_000 });
+}
+
+export function useRefreshMcpStatus() {
+  const getMcp = useRpc(getMcpStatusRpc);
+  const syncMcp = useRpc(syncMcpRpc);
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: async (sync: boolean) => {
+    if (sync) await syncMcp(null);
+    return getMcp({ refresh: true });
+  }, onSuccess: (data) => queryClient.setQueryData(MCP_KEY, data) });
 }
 
 /** Which profile an agent runs under, and why. */

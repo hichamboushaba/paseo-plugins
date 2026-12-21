@@ -48,17 +48,28 @@ function ManagedProfilePill({
   if (resolved === null) return null;
   const hasPreparationError =
     state.data?.profiles.find((profile) => profile.id === resolved.profileId)?.preparedError != null;
-  const visible = shouldShowComposerPill({
-    isDefaultProfile: resolved.isDefaultProfile,
-    showDefaultPill: state.data?.settings.showDefaultPill ?? false,
-    hasPreparationError,
-  });
+  const queued = state.data?.queuedSwitches[agentId] ?? null;
+  const queuedTargetName =
+    queued === null ? null : (state.data?.profiles.find((profile) => profile.id === queued.profileId)?.name ?? null);
+  const visible =
+    queued !== null ||
+    shouldShowComposerPill({
+      isDefaultProfile: resolved.isDefaultProfile,
+      showDefaultPill: state.data?.settings.showDefaultPill ?? false,
+      hasPreparationError,
+    });
   if (!visible) return null;
   return (
     <ComposerPill
       icon="Users"
-      label={resolved.profileName}
-      title={`Account profile: ${resolved.profileName}`}
+      label={queuedTargetName === null ? resolved.profileName : `${resolved.profileName} → ${queuedTargetName}`}
+      title={
+        queued === null
+          ? `Account profile: ${resolved.profileName}`
+          : queuedTargetName === null
+            ? `Account profile: ${resolved.profileName} (switch queued after this turn)`
+            : `Account profile: ${resolved.profileName} (switch to ${queuedTargetName} queued after this turn)`
+      }
       onPress={() => openPopover(popover)}
     />
   );
@@ -124,8 +135,13 @@ function ProfilePopover({ agentId, theme, close, pluginHost }: PluginComposerPil
                   currentProfile={{ id: resolved.profileId, name: resolved.profileName }}
                   profiles={profiles}
                   theme={theme}
+                  queuedSwitch={state.data?.queuedSwitches[agentId] ?? null}
                   onSwitched={(target) => {
                     toast.show(`Switched to ${target.name}.`);
+                  }}
+                  onQueued={(target) => {
+                    close();
+                    toast.show(`Switch to ${target.name} queued — it applies when this turn ends.`);
                   }}
                   onStarted={(chat) => {
                     close();

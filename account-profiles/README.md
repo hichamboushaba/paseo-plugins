@@ -4,7 +4,7 @@ Account Profiles keeps Personal, Work, and custom accounts separated across Clau
 
 ![A chat whose Work account hit its usage limit, with a button to use another profile](images/usage-limit.png)
 
-See [CHANGELOG.md](CHANGELOG.md) for release notes and [OVERVIEW.md](OVERVIEW.md) for the plugin registry summary.
+See [CHANGELOG.md](CHANGELOG.md) for release notes, [OVERVIEW.md](OVERVIEW.md) for the plugin registry summary, and [SPEC.md](SPEC.md) for why the plugin is built the way it is (goal, routing, safety invariants, and settled decisions).
 
 Requires Paseo `>=0.21.6`. macOS is used daily. On Linux the tests pass, but signing in is not verified.
 
@@ -46,7 +46,7 @@ When a new Claude Code, Codex, or Antigravity agent opens for the first time, th
 4. **Routing rules** — lowest priority number first (default `0`). Folder path rules match the agent's working directory, workspace directory, and project root (so Paseo worktrees match their project's path rule). Git remote rules match `origin`; if a Git remote rule exists and `git` fails, the launch fails closed.
 5. **Default profile** — the fallback profile marked **Default**.
 
-Chats started before installing Account Profiles (or imported chats) stay on the profile that uses your existing CLI logins, so their history remains readable. A chat keeps its profile when you archive and reopen it. Idle Claude Code chats can switch profiles in place from the composer pill or `/profile` screen; hidden Paseo helper agents are routed by their folder without persisting pins.
+Chats started before installing Account Profiles (or imported chats) stay on the profile that uses your existing CLI logins, so their history remains readable. A chat keeps its profile when you archive and reopen it. Chats can switch profiles in place from the composer pill or `/profile` screen (queued until the current turn ends when busy); hidden Paseo helper agents are routed by their folder without persisting pins.
 
 ## Isolation and config sanitization
 
@@ -56,16 +56,25 @@ Isolated profiles live under `~/.paseo/account-profiles/profiles/<profile-id>/` 
 - **Codex** — `CODEX_HOME` points to the profile's `codex` folder. Symlinks `AGENTS.md` and `skills/` from `~/.codex` and seeds a one-time sanitized `config.toml` configured for file-based credentials.
 - **Antigravity** — runs behind a fail-closed launch wrapper (`agy-wrap`) plus a `PATH` shim (`bin/agy`) passing `--gemini-dir`, `--app-data-dir antigravity-cli`, and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Symlinks `.gemini/config` and seeds a sanitized `settings.json`.
 
+### MCP servers
+
+**Share MCP servers with isolated profiles** is on by default. On launch, Claude Code definitions are copied from `~/.claude.json` and Codex definitions from `~/.codex/config.toml`; profile-only servers remain, host changes replace matching entries, and host removals remove previously mirrored entries. Turning sharing off stops updates and leaves existing entries in place. Antigravity intentionally symlinks `~/.gemini/config`, so its config and MCP definitions are shared; `antigravity-cli/` credentials and `mcp_oauth_tokens.json` remain isolated, while writes inside `config/` affect the host.
+
+**Share MCP sign-ins (Codex only)** is off by default. Enabling it lets Codex use its default OS keyring or Keychain store across profiles. Concurrent token refreshes can require another login, and tokens previously stored per profile require signing in once more. To use MCP OAuth accounts separately, leave this off and sign in to the MCP server from each profile. Claude Code MCP OAuth sign-ins are per profile; sign in from each isolated profile.
+
+The **MCPs** tab reads Antigravity server definitions and per-profile MCP OAuth tokens to show sign-in status. Its **Sign in** terminal runs `agy --no-server`; type `/mcp` and choose the server. You can opt in per server to **Copy from** another signed-in profile. Antigravity uses rotating refresh tokens, so concurrent use can require signing in again.
+
 Before every launch, managed environment variables (`CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, `CODEX_HOME`, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, and `PASEO_PROFILE_*`) are scrubbed before applying only what the chosen profile requires. If folder preparation fails or `state.json` is unreadable, launches fail closed.
 
 ## Settings, composer, and Usage sidebar
 
 - **Profiles tab**: assign **Existing CLI logins** and **Default profile**, check sign-in status across all three providers, copy login commands or open a sign-in terminal, expand **Folders** per profile, edit/delete profiles, or **Reset data** to wipe an isolated profile's sign-ins and history while keeping the profile and its rules. If a profile's sign-in now shows a different account, a warning appears under that provider until you press **OK**.
+- **MCPs tab**: review MCP connection and sign-in status by profile, copy a server's login command or open a sign-in terminal, and refresh status after signing in. **Sync now** immediately re-prepares isolated profiles to pick up host MCP changes.
 - **Routing tab**: per-project assignments, folder and Git remote routing rules, and a **Test routing** checker.
 - **Suggested rules**: shown at the top of the **Profiles** and **Routing** tabs. A folder named after a profile, or whose projects already use one profile, gets a suggested folder rule. **Add rule** creates it, and **Dismiss** hides that suggestion.
 - **Display tab**: toggle **Show the default profile** for the composer pill and the sidebar badge, see how the Usage sidebar works, check CLI diagnostics, and copy the optional strict mode command.
 - **Composer picker**: appears on new draft chats and the New workspace screen for managed providers. Shows what **Auto** will resolve to (for example `Auto · Work`) and why before you start the chat.
-- **Composer pill & `/profile`**: appears above active chats (hidden on the default profile unless enabled in Display) and opens a popover showing the active profile, resolution reason, and sign-in status. Idle **Claude Code** chats can **Switch this chat** in place (copies that single chat's saved history, including subagent transcripts and saved tool output, to the target profile without touching credentials or settings, then restarts the session). The target profile must be signed in to Claude Code, and the chat must have no turn or background work running. Every provider also offers **Continue in a new chat** with an optional **Carry over conversation** toggle (off by default). The target profile must be signed in to the chat's provider.
+- **Composer pill & `/profile`**: appears above active chats (hidden on the default profile unless enabled in Display) and opens a popover showing the active profile, resolution reason, and sign-in status. Chats can **Switch this chat** in place for any provider (copies that single chat's saved session — Claude history including subagent transcripts and saved tool output, the Codex rollout, or the Antigravity conversation database — to the target profile without touching credentials or settings, then restarts the session). The target profile must be signed in to the chat's provider, and the chat must have no background work running. While a turn is running, the switch is queued instead: the pill shows both profiles, the queued switch can be canceled, and it applies by itself when the turn ends (a toast confirms success or explains a failure). Every provider also offers **Continue in a new chat** with an optional **Carry over conversation** toggle (off by default).
 - **Usage limit notice**: when a chat's last turn fails because its account hit a usage limit, a notice appears under the chat with **Use another profile**. It opens the chat's profile screen, where you pick the profile yourself. The notice clears when the chat's next turn starts, when you switch profiles, or when you archive the chat.
 - **Sidebar badge**: each workspace row shows the profiles of its open chats. The default profile appears there only when **Show the default profile** is on.
 - **Usage sidebar**: Paseo's own Usage cards cover your existing CLI logins. Account Profiles adds Usage cards for every **signed-in isolated profile** across **Claude**, **Codex**, and **Antigravity**, labeled `<Profile> · <email>`. Signed-out profiles stay hidden. Claude and Codex refresh automatically (with `Retry-After` backoff on Claude rate limits); Antigravity refreshes on demand and also populates per-chat session usage for isolated Antigravity chats.

@@ -49,7 +49,7 @@ test("a state.json saved before dismissed suggestions and account labels existed
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ ...rest, settings: { showDefaultPill: true } }));
   const store = await openProfileStore({ filePath: file, now: () => 999 });
-  assert.deepEqual(store.snapshot().settings, { showDefaultPill: true, dismissedSuggestions: [] });
+  assert.deepEqual(store.snapshot().settings, { showDefaultPill: true, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: [] });
   assert.deepEqual(store.snapshot().knownAccounts, {});
 });
 
