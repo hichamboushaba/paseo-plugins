@@ -141,7 +141,10 @@ Decided during the build, superseding the v1 plan:
   duplicate Usage cards and Anthropic rate-limit risk.
 - **Current:** Account Profiles registers usage sources for all three
   providers for **isolated profiles**, labeled `<Profile> · <email>`, shown
-  only while that profile is signed in. Claude and Codex refresh automatically
+  only while that profile is signed in. Because the app does not render
+  account labels on sidebar cards, the profile name is also prefixed to the
+  report's plan badge (`<Profile> · <plan>`, or just the profile name when a
+  provider has no plan label). Claude and Codex refresh automatically
   (Claude backs off on `Retry-After`); Antigravity refreshes on demand and
   also supplies per-chat session usage for isolated Antigravity chats.
   Paseo's own cards continue to cover the host-default logins.
