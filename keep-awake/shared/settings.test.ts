@@ -51,6 +51,44 @@ test("a migrated v1 document satisfies the current schema", () => {
     mode: "off",
     keepDisplayAwake: true,
     customCommand: "",
+    showInSidebarFooter: false,
+    showInSidebarHeader: false,
+    showInWorkspaceHeader: true,
+  });
+});
+
+test("placement settings default to the workspace header only on an empty document", () => {
+  assert.deepEqual(keepAwakeSettings.schema.parse({}), {
+    ...DEFAULT_SETTINGS,
+    showInSidebarFooter: false,
+    showInSidebarHeader: false,
+    showInWorkspaceHeader: true,
+  });
+});
+
+test("placement defaults fill an existing v2 document that predates the placement keys", () => {
+  assert.deepEqual(
+    keepAwakeSettings.schema.parse({ mode: "always", keepDisplayAwake: true, customCommand: "caffeinate -i" }),
+    {
+      mode: "always",
+      keepDisplayAwake: true,
+      customCommand: "caffeinate -i",
+      showInSidebarFooter: false,
+      showInSidebarHeader: false,
+      showInWorkspaceHeader: true,
+    },
+  );
+});
+
+test("a migrated v1 document gets the workspace-header-only placement defaults", () => {
+  const migrated = migrateKeepAwakeSettings({ enabled: true }, 1);
+  assert.deepEqual(keepAwakeSettings.schema.parse(migrated), {
+    mode: "auto",
+    keepDisplayAwake: false,
+    customCommand: "",
+    showInSidebarFooter: false,
+    showInSidebarHeader: false,
+    showInWorkspaceHeader: true,
   });
 });
 

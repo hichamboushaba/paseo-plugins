@@ -23,6 +23,9 @@ export const keepAwakeSettings = defineSettings({
     mode: z.enum(KEEP_AWAKE_MODES).default("auto"),
     keepDisplayAwake: z.boolean().default(false),
     customCommand: z.string().default(""),
+    showInSidebarFooter: z.boolean().default(false),
+    showInSidebarHeader: z.boolean().default(false),
+    showInWorkspaceHeader: z.boolean().default(true),
   }),
   migrate: migrateKeepAwakeSettings,
 });
@@ -33,6 +36,9 @@ export const DEFAULT_SETTINGS: KeepAwakeSettings = {
   mode: "auto",
   keepDisplayAwake: false,
   customCommand: "",
+  showInSidebarFooter: false,
+  showInSidebarHeader: false,
+  showInWorkspaceHeader: true,
 };
 
 export function shouldHold(mode: KeepAwakeMode, agentRunning: boolean): boolean {

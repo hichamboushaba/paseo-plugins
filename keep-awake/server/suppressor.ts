@@ -35,12 +35,33 @@ export class SleepSuppressor {
   // A pending stop() scheduled by sync()'s releaseDelayMs instead of run at once.
   private releaseTimer: NodeJS.Timeout | null = null;
   private releaseAt: number | null = null;
+  private readonly changeListeners = new Set<() => void>();
 
   constructor(
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly watchPid: number = process.pid,
     private readonly spawnFn: SpawnFn = defaultSpawn,
   ) {}
+
+  // Notified whenever the visible hold state may have changed: a child starting, dying on its
+  // own, failing to start, or a deferred release being scheduled or cancelled. The status
+  // subscription pushes on this so unexpected exits surface at once instead of on the next poll.
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private notifyChange(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener();
+      } catch {
+        // A broken listener must not break hold management.
+      }
+    }
+  }
 
   // "Supported" is a question about the host, so an invalid command must not be the thing that
   // answers it -- falling back to the built-in resolution keeps macOS reporting supported (the
@@ -91,10 +112,12 @@ export class SleepSuppressor {
         console.error(`[keep-awake] ${resolution.error}`);
       }
       this.lastError = resolution.error;
+      this.notifyChange();
       return;
     }
     if (resolution.status === "unsupported") {
       this.stop();
+      this.notifyChange();
       return;
     }
     if (!shouldHold) {
@@ -143,6 +166,7 @@ export class SleepSuppressor {
       this.terminate(retiringChild);
     }
     this.retiring.clear();
+    this.notifyChange();
   }
 
   // A hold can be a tree of processes (the Linux one is a shell running two inhibitors), and
@@ -176,6 +200,7 @@ export class SleepSuppressor {
       this.stop();
     }, ms);
     this.releaseTimer.unref();
+    this.notifyChange();
   }
 
   private cancelDeferredStop(): void {
@@ -185,6 +210,7 @@ export class SleepSuppressor {
     clearTimeout(this.releaseTimer);
     this.releaseTimer = null;
     this.releaseAt = null;
+    this.notifyChange();
   }
 
   private retire(child: ChildProcess): void {
@@ -210,6 +236,7 @@ export class SleepSuppressor {
     } catch (error) {
       this.lastError = `${spec.command} failed to start: ${error instanceof Error ? error.message : String(error)}`;
       console.error(`[keep-awake] ${this.lastError}`);
+      this.notifyChange();
       return;
     }
     child.on("error", (error) => {
@@ -217,6 +244,7 @@ export class SleepSuppressor {
       const wasUnexpected = this.forget(child);
       if (wasUnexpected) {
         this.lastError = `${spec.command} failed to start: ${error.message}`;
+        this.notifyChange();
       }
     });
     child.on("exit", (code, signal) => {
@@ -227,10 +255,12 @@ export class SleepSuppressor {
       }
       this.lastError = `${spec.command} exited on its own (code ${code ?? "null"}, signal ${signal ?? "null"})`;
       console.error(`[keep-awake] ${this.lastError}`);
+      this.notifyChange();
     });
     child.unref();
     this.child = child;
     this.activeCommand = spec;
+    this.notifyChange();
   }
 
   private forget(child: ChildProcess): boolean {

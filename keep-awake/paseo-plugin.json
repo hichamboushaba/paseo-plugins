@@ -1,6 +1,8 @@
 {
   "id": "keep-awake",
-  "description": "Keeps the daemon host awake while Paseo agents and their subagents are working.",
-  "media": ["images/workspace-menu.png", "images/settings.png"],
-  "requirements": { "paseo": ">=0.11.0" }
+  "name": "Keep Awake",
+  "description": "Keeps the daemon host awake while Paseo agents, subagents, and background tasks are working.",
+  "icon": "images/icon.png",
+  "media": ["images/workspace-menu.png", "images/sidebar-and-mobile.png", "images/settings.png"],
+  "requirements": { "paseo": ">=0.22.0" }
 }

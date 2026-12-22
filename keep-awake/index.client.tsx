@@ -2,11 +2,14 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { createHeaderButtons } from "./client/header-buttons.js";
 import { KeepAwakeIcon } from "./client/keep-awake-icon.js";
 import { collectAllPages } from "./client/list-all.js";
-import { KeepAwakeModePopover } from "./client/mode-popover.js";
+import { createKeepAwakeModePopover } from "./client/mode-popover.js";
 import { setKeepAwakeMode } from "./client/mode.js";
 import { MODE_PRESENTATION } from "./client/modes.js";
+import { createPlacementController } from "./client/placement.js";
+import { createKeepAwakeSidebarItem } from "./client/sidebar-item.js";
 import { KeepAwakeSettingsScreen } from "./client/settings-screen.js";
-import { KEEP_AWAKE_MODES } from "./shared/settings.js";
+import { DEFAULT_SETTINGS, KEEP_AWAKE_MODES } from "./shared/settings.js";
+import { placementSubscription } from "./shared/status.js";
 
 const REFRESH_DEBOUNCE_MS = 250;
 const WORKSPACE_PAGE_LIMIT = 200;
@@ -45,6 +48,11 @@ export default function contribute(client: PluginClientContext) {
     });
   }
 
+  // Wrapped in an arrow so the call keeps its receiver regardless of how the
+  // host implements openSettings.
+  const modePopover = createKeepAwakeModePopover((id) => client.openSettings(id));
+  const sidebarItem = createKeepAwakeSidebarItem(modePopover);
+
   const buttons = createHeaderButtons({
     add: (workspaceId) =>
       client.addHeaderButton({
@@ -55,24 +63,28 @@ export default function contribute(client: PluginClientContext) {
           icon: KeepAwakeIcon,
           behavior: {
             kind: "popover",
-            Content: KeepAwakeModePopover,
+            Content: modePopover,
           },
         },
       }),
   });
 
   let disposed = false;
+  let workspaceEnabled = false;
+  // Bumped on every workspace-header start/stop so an in-flight workspaces.list from a
+  // previous activation can tell it is stale and release its stream instead of reconciling.
+  let workspaceGeneration = 0;
   let stopListening: (() => void) | null = null;
   let releaseStream: (() => Promise<void>) | null = null;
   let pending: ReturnType<typeof setTimeout> | null = null;
 
-  async function refresh(): Promise<void> {
+  async function refresh(generation: number): Promise<void> {
     try {
       const first = await client.paseo.workspaces.list({ page: { limit: WORKSPACE_PAGE_LIMIT } });
       const entries = await collectAllPages(first, (cursor) =>
         client.paseo.workspaces.list({ page: { limit: WORKSPACE_PAGE_LIMIT, cursor } }),
       );
-      if (!disposed) {
+      if (!disposed && workspaceEnabled && generation === workspaceGeneration) {
         buttons.reconcile(entries.map((workspace) => workspace.id));
       }
     } catch (error) {
@@ -80,48 +92,132 @@ export default function contribute(client: PluginClientContext) {
     }
   }
 
-  function scheduleRefresh(): void {
-    if (pending !== null || disposed) {
+  function scheduleRefresh(generation: number): void {
+    if (pending !== null || disposed || !workspaceEnabled || generation !== workspaceGeneration) {
       return;
     }
     pending = setTimeout(() => {
       pending = null;
-      void refresh();
+      void refresh(generation);
     }, REFRESH_DEBOUNCE_MS);
   }
 
-  void (async () => {
-    try {
-      const initial = await client.paseo.workspaces.list({
-        subscribe: {},
-        page: { limit: WORKSPACE_PAGE_LIMIT },
-      });
-      if (disposed) {
-        await initial.subscription.release();
-        return;
-      }
-      releaseStream = () => initial.subscription.release();
-      const entries = await collectAllPages(initial, (cursor) =>
-        client.paseo.workspaces.list({ page: { limit: WORKSPACE_PAGE_LIMIT, cursor } }),
-      );
-      if (disposed) {
-        return;
-      }
-      buttons.reconcile(entries.map((workspace) => workspace.id));
-      stopListening = client.paseo.workspaces.subscribe(scheduleRefresh);
-    } catch (error) {
-      console.error("[keep-awake] could not track workspaces", error);
+  function startWorkspaceHeader(): void {
+    if (disposed || workspaceEnabled) {
+      return;
     }
-  })();
+    workspaceEnabled = true;
+    const generation = ++workspaceGeneration;
 
-  return async () => {
-    disposed = true;
+    void (async () => {
+      try {
+        const initial = await client.paseo.workspaces.list({
+          subscribe: {},
+          page: { limit: WORKSPACE_PAGE_LIMIT },
+        });
+        if (disposed || !workspaceEnabled || generation !== workspaceGeneration) {
+          await initial.subscription.release();
+          return;
+        }
+        releaseStream = () => initial.subscription.release();
+        const entries = await collectAllPages(initial, (cursor) =>
+          client.paseo.workspaces.list({ page: { limit: WORKSPACE_PAGE_LIMIT, cursor } }),
+        );
+        if (disposed || !workspaceEnabled || generation !== workspaceGeneration) {
+          return;
+        }
+        buttons.reconcile(entries.map((workspace) => workspace.id));
+        stopListening = client.paseo.workspaces.subscribe(() => scheduleRefresh(generation));
+      } catch (error) {
+        console.error("[keep-awake] could not track workspaces", error);
+      }
+    })();
+  }
+
+  async function stopWorkspaceHeader(): Promise<void> {
+    workspaceEnabled = false;
+    workspaceGeneration++;
     if (pending !== null) {
       clearTimeout(pending);
       pending = null;
     }
     stopListening?.();
+    stopListening = null;
     buttons.clear();
-    await releaseStream?.();
+    const release = releaseStream;
+    releaseStream = null;
+    if (release !== null) {
+      await release();
+    }
+  }
+
+  const placements = createPlacementController({
+    addSidebarFooter: () =>
+      client.addSidebarFooterItem({
+        id: "keep-awake-footer",
+        title: "Keep awake",
+        Component: sidebarItem,
+      }),
+    addSidebarHeader: () =>
+      client.addSidebarHeaderItem({
+        id: "keep-awake-header",
+        title: "Keep awake",
+        Component: sidebarItem,
+      }),
+    startWorkspaceHeader,
+    stopWorkspaceHeader,
+  });
+
+  // Nothing registers until the server pushes the first placement snapshot, so a placement
+  // the user turned off never flashes before its first value lands. If the placement
+  // subscription errors or closes before any snapshot arrives (for example the server half is
+  // unavailable), fall back to the default placement so the workspace header button — the
+  // long-standing location — still registers instead of no UI at all.
+  let receivedPlacement = false;
+  const applyDefaultPlacement = (): void => {
+    if (disposed || receivedPlacement) {
+      return;
+    }
+    try {
+      placements.apply({
+        showInSidebarFooter: DEFAULT_SETTINGS.showInSidebarFooter,
+        showInSidebarHeader: DEFAULT_SETTINGS.showInSidebarHeader,
+        showInWorkspaceHeader: DEFAULT_SETTINGS.showInWorkspaceHeader,
+      });
+    } catch (error) {
+      console.error("[keep-awake] could not apply the default placement", error);
+    }
+  };
+  const placementHandle = client.subscribe(
+    placementSubscription,
+    {},
+    (placement) => {
+      receivedPlacement = true;
+      placements.apply(placement);
+    },
+    {
+      onClosed: () => {
+        applyDefaultPlacement();
+      },
+    },
+  );
+  void placementHandle.ready.catch(() => {
+    applyDefaultPlacement();
+  });
+
+  return async () => {
+    disposed = true;
+    void placementHandle.release().catch(() => undefined);
+    await placements.clear();
+    if (pending !== null) {
+      clearTimeout(pending);
+      pending = null;
+    }
+    stopListening?.();
+    stopListening = null;
+    buttons.clear();
+    const release = releaseStream;
+    releaseStream = null;
+    await release?.();
   };
 }

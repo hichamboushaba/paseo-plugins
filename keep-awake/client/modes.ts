@@ -14,7 +14,7 @@ export const MODE_PRESENTATION: Record<KeepAwakeMode, ModePresentation> = {
   },
   auto: {
     label: "While an agent is working",
-    hint: "Hold while agents or their subagents are working, and for a minute after.",
+    hint: "Hold while agents, subagents, or background tasks run, plus 1 min after.",
     icon: "Coffee",
   },
   always: {

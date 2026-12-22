@@ -1,5 +1,6 @@
-import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
+import { type PluginSurfaceProps, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
+  Icon,
   SettingsAction,
   SettingsCard,
   SettingsInput,
@@ -8,9 +9,10 @@ import {
   SettingsSection,
   SettingsSelect,
   SettingsSwitch,
+  useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { parseCommandLine } from "../shared/command-line.js";
 import {
   KEEP_AWAKE_MODES,
@@ -18,65 +20,130 @@ import {
   type KeepAwakeMode,
   type KeepAwakeSettings as KeepAwakeValues,
 } from "../shared/settings.js";
-import { statusRpc, type KeepAwakeStatus } from "../shared/status.js";
+import { statusSubscription, type KeepAwakeStatus } from "../shared/status.js";
 import { MODE_PRESENTATION } from "./modes.js";
+import { sizes, type PluginTheme } from "./ui-helpers.js";
+
+function formatPlatform(platform: string): string {
+  switch (platform) {
+    case "darwin":
+      return "macOS (darwin)";
+    case "win32":
+      return "Windows (win32)";
+    case "linux":
+      return "Linux";
+    default:
+      return platform;
+  }
+}
+
+function DangerBanner({ message, theme }: { message: string; theme: PluginTheme }) {
+  const sz = sizes(theme);
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 10,
+        borderWidth: 1,
+        borderColor: theme.colors.statusDanger,
+        backgroundColor: theme.colors.surface1,
+        borderRadius: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+      }}
+    >
+      <View accessible={false} style={{ paddingTop: 2 }}>
+        <Icon name="AlertTriangle" size={16} color={theme.colors.statusDanger} />
+      </View>
+      <Text
+        selectable
+        style={{
+          flex: 1,
+          minWidth: 0,
+          color: theme.colors.foreground,
+          fontSize: sz.sm,
+          lineHeight: 19,
+        }}
+      >
+        {message}
+      </Text>
+    </View>
+  );
+}
 
 export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(keepAwakeSettings);
-  const readStatus = useRpc(statusRpc);
+  const toast = useToast();
   const [status, setStatus] = useState<KeepAwakeStatus | null>(null);
   const [draftCommand, setDraftCommand] = useState<string | null>(null);
   const commandInputRef = useRef<SettingsInputHandle>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    const poll = () => {
-      void readStatus({})
-        .then((next) => {
-          if (!cancelled) {
-            setStatus(next);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setStatus(null);
-          }
-        });
-    };
-    poll();
-    const timer = setInterval(poll, 5000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [readStatus]);
+  const subscriptionState = useSubscription(statusSubscription, {}, (next) => {
+    setStatus(next);
+  });
 
   const modeOptions = useMemo(
     () => KEEP_AWAKE_MODES.map((mode) => ({ label: MODE_PRESENTATION[mode].label, value: mode })),
     [],
   );
 
-  const styles = useMemo(
-    () => ({
-      screen: { gap: layout.compact ? 12 : 16 },
-      label: { color: theme.colors.foregroundMuted },
-      detail: { color: theme.colors.foreground },
-      mono: { color: theme.colors.foregroundMuted, fontSize: 12 },
-      warning: { color: theme.colors.foreground },
-      commandError: { color: theme.colors.statusDanger },
-    }),
-    [theme, layout.compact],
-  );
+  const styles = useMemo(() => {
+    const sz = sizes(theme);
+    return {
+      screen: { gap: layout.compact ? 16 : 20 },
+      detail: {
+        color: theme.colors.foreground,
+        fontSize: sz.sm,
+        lineHeight: 19,
+        flexShrink: 1,
+      },
+      holdingValue: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 7,
+        flexShrink: 1,
+        minWidth: 0,
+      },
+      statusDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
+      mono: {
+        color: theme.colors.foregroundMuted,
+        fontSize: sz.code,
+        lineHeight: 19,
+        fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
+        flexShrink: 1,
+        textAlign: "right" as const,
+      },
+      warning: {
+        color: theme.colors.statusWarning,
+        fontSize: sz.sm,
+        lineHeight: 19,
+        flexShrink: 1,
+        textAlign: "right" as const,
+      },
+      commandError: {
+        color: theme.colors.statusDanger,
+        fontSize: sz.sm,
+        lineHeight: 19,
+        flexShrink: 1,
+        textAlign: "right" as const,
+      },
+    };
+  }, [theme, layout.compact]);
 
   const ready = settings.status === "ready";
   const values = ready ? settings.values : null;
 
-  const update = (patch: Partial<KeepAwakeValues>) => {
+  const update = async (patch: Partial<KeepAwakeValues>): Promise<boolean> => {
     if (settings.status !== "ready") {
-      return;
+      return false;
     }
-    void settings.save({ ...settings.values, ...patch }, settings.revision);
+    return settings.save({ ...settings.values, ...patch }, settings.revision);
   };
+
+  const loadError =
+    settings.status === "error" || settings.status === "invalid" ? settings.error : null;
 
   const savedCommand = values?.customCommand ?? "";
 
@@ -96,21 +163,58 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const commandLineError = "error" in parsed ? parsed.error : null;
   const isDirty = effectiveDraft !== savedCommand;
 
-  const applyCommand = () => {
+  const applyCommand = async () => {
     if (commandLineError !== null) {
       return;
     }
-    update({ customCommand: effectiveDraft });
+    const saved = await update({ customCommand: effectiveDraft });
+    if (saved) {
+      toast.show("Custom command applied.");
+    } else {
+      toast.error("Could not save the custom command.");
+    }
   };
 
-  const resetCommand = () => {
-    update({ customCommand: "" });
+  const resetCommand = async () => {
+    if (savedCommand !== "") {
+      const saved = await update({ customCommand: "" });
+      if (!saved) {
+        toast.error("Could not save the custom command.");
+        return;
+      }
+      toast.show("Reset to built-in command.");
+    }
     setDraftCommand("");
     commandInputRef.current?.replaceText("");
   };
 
+  const statusUnavailable =
+    status === null &&
+    (subscriptionState.status === "error" || subscriptionState.status === "closed");
+
+  const holdingText =
+    status === null
+      ? statusUnavailable
+        ? "Unavailable"
+        : "…"
+      : !status.holding
+        ? "No"
+        : status.holdReason === null
+          ? "Yes"
+          : `Yes — ${status.holdReason}`;
+  const holdingDotColor =
+    status === null
+      ? null
+      : !status.supported
+        ? theme.colors.statusWarning
+        : status.holding
+          ? theme.colors.statusSuccess
+          : theme.colors.foregroundMuted;
+
   return (
     <View style={styles.screen}>
+      {loadError === null ? null : <DangerBanner message={loadError} theme={theme} />}
+
       <SettingsSection title="Keep awake">
         <SettingsCard>
           <SettingsSelect<KeepAwakeMode>
@@ -118,7 +222,7 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
             hint="Choose when the plugin should stop the host from going to sleep."
             value={values?.mode ?? "auto"}
             options={modeOptions}
-            onValueChange={(next) => update({ mode: next })}
+            onValueChange={(next) => void update({ mode: next })}
             disabled={!ready || settings.saving}
           />
           <SettingsSwitch
@@ -129,8 +233,34 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
                 : "macOS and Windows only. On Linux, idle inhibition already defers the screen blank on most desktops."
             }
             value={values?.keepDisplayAwake ?? false}
-            onValueChange={(next) => update({ keepDisplayAwake: next })}
+            onValueChange={(next) => void update({ keepDisplayAwake: next })}
             disabled={!ready || settings.saving || hasCustomCommand}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Placement">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Show in workspace header"
+            hint="Adds a button to each workspace's top bar for quick access when the sidebar is collapsed."
+            value={values?.showInWorkspaceHeader ?? true}
+            onValueChange={(next) => void update({ showInWorkspaceHeader: next })}
+            disabled={!ready || settings.saving}
+          />
+          <SettingsSwitch
+            label="Show in sidebar footer"
+            hint="Persistent host-wide control at the bottom of the sidebar with live hold status."
+            value={values?.showInSidebarFooter ?? false}
+            onValueChange={(next) => void update({ showInSidebarFooter: next })}
+            disabled={!ready || settings.saving}
+          />
+          <SettingsSwitch
+            label="Show in sidebar header"
+            hint="Shows the same host-wide control at the top of the workspaces sidebar."
+            value={values?.showInSidebarHeader ?? false}
+            onValueChange={(next) => void update({ showInSidebarHeader: next })}
+            disabled={!ready || settings.saving}
           />
         </SettingsCard>
       </SettingsSection>
@@ -144,7 +274,7 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
               'Replaces the built-in command on every platform. It must block until released and exit on ' +
               'SIGTERM. Use "{pid}" so it can watch this plugin\'s process and exit on its own if the plugin dies.'
             }
-            placeholder="e.g. caffeinate -i -m -w {pid}"
+            placeholder="caffeinate -i -m -w {pid}"
             initialValue={savedCommand}
             onChangeText={setDraftCommand}
             error={commandLineError}
@@ -153,13 +283,13 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           <SettingsAction
             label="Apply the command above"
             actionLabel="Apply"
-            onPress={applyCommand}
+            onPress={() => void applyCommand()}
             disabled={!ready || settings.saving || !isDirty || commandLineError !== null}
           />
           <SettingsAction
             label="Reset to the built-in command"
             actionLabel="Reset"
-            onPress={resetCommand}
+            onPress={() => void resetCommand()}
             disabled={!ready || settings.saving || (savedCommand === "" && effectiveDraft === "")}
           />
         </SettingsCard>
@@ -168,18 +298,22 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
       <SettingsSection title="Status">
         <SettingsCard>
           <SettingsRow label="Host platform">
-            <Text style={styles.detail}>{status?.platform ?? "…"}</Text>
+            <Text
+              selectable
+              style={status === null ? [styles.detail, { color: theme.colors.foregroundMuted }] : styles.detail}
+            >
+              {status === null ? (statusUnavailable ? "Unavailable" : "…") : formatPlatform(status.platform)}
+            </Text>
           </SettingsRow>
           <SettingsRow label="Currently holding">
-            <Text style={styles.detail}>
-              {status === null
-                ? "…"
-                : !status.holding
-                  ? "No"
-                  : status.holdReason === null
-                    ? "Yes"
-                    : `Yes — ${status.holdReason}`}
-            </Text>
+            <View style={styles.holdingValue}>
+              {holdingDotColor === null ? null : (
+                <View accessible={false} style={[styles.statusDot, { backgroundColor: holdingDotColor }]} />
+              )}
+              <Text style={status === null ? [styles.detail, { color: theme.colors.foregroundMuted }] : styles.detail}>
+                {holdingText}
+              </Text>
+            </View>
           </SettingsRow>
           {status !== null && !status.supported ? (
             <SettingsRow label="Unsupported platform">
@@ -190,19 +324,23 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           ) : null}
           {status?.command != null ? (
             <SettingsRow label="Command">
-              <Text style={styles.mono}>{status.command}</Text>
+              <Text selectable style={styles.mono}>
+                {status.command}
+              </Text>
             </SettingsRow>
           ) : null}
           {status?.commandError != null ? (
             <SettingsRow label="Command error">
-              <Text style={styles.commandError}>{status.commandError}</Text>
+              <Text selectable style={styles.commandError}>
+                {status.commandError}
+              </Text>
             </SettingsRow>
           ) : null}
         </SettingsCard>
       </SettingsSection>
 
       {settings.saveError !== null ? (
-        <Text style={styles.label}>Could not save: {settings.saveError}</Text>
+        <DangerBanner message={`Could not save: ${settings.saveError}`} theme={theme} />
       ) : null}
     </View>
   );

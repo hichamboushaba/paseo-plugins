@@ -1,7 +1,7 @@
 {
   "name": "paseo-keep-awake",
-  "version": "0.1.6",
-  "description": "Keeps the daemon host awake while Paseo agents and their subagents are working.",
+  "version": "0.2.0",
+  "description": "Keeps the daemon host awake while Paseo agents, subagents, and background tasks are working.",
   "keywords": [
     "paseo",
     "paseo-plugin",
@@ -26,6 +26,7 @@
     "server/",
     "shared/",
     "images/",
+    "!images/*.svg",
     "!**/*.test.ts",
     "LICENSE",
     "README.md",
@@ -37,8 +38,8 @@
     "test": "node --import tsx --test *.test.ts shared/*.test.ts server/*.test.ts client/*.test.ts"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.11.0",
-    "@getpaseo/plugin": "0.11.0",
+    "@getpaseo/client": "0.22.0",
+    "@getpaseo/plugin": "0.22.0",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",

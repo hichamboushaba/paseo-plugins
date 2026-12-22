@@ -1,0 +1,37 @@
+<svg viewBox="0 0 128 128" width="512" height="512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#272523"/>
+      <stop offset="100%" stop-color="#141312"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="46%" cy="30%" r="48%">
+      <stop offset="0%" stop-color="#f2a649" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f2a649" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cup" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2efe9"/>
+      <stop offset="100%" stop-color="#cfc9c0"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d8d2c9"/>
+      <stop offset="100%" stop-color="#a8a299"/>
+    </linearGradient>
+    <linearGradient id="steam" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd089"/>
+      <stop offset="100%" stop-color="#e59235"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#bg)"/>
+  <rect width="128" height="128" fill="url(#glow)"/>
+
+  <!-- Rising amber steam wisps (gentle arch) -->
+  <path d="M 41 44 C 38.5 38.5, 43.5 34.5, 41 29.5" fill="none" stroke="url(#steam)" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M 56.5 43.5 C 53 36.5, 60 32, 56.5 23.5" fill="none" stroke="url(#steam)" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M 72 44 C 69.5 38.5, 74.5 34.5, 72 29.5" fill="none" stroke="url(#steam)" stroke-width="6.5" stroke-linecap="round"/>
+
+  <!-- Handle (tucked behind body for seamless join) -->
+  <path d="M 80 61 L 88.5 61 A 10.5 10.5 0 0 1 88.5 82 L 80 82" fill="none" stroke="url(#handle)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Mug body (softened upper rim corners, generous bottom curve) -->
+  <path d="M 32.5 53 L 80.5 53 Q 84.5 53 84.5 57 L 84.5 76 C 84.5 89 74.5 98 61.5 98 L 51.5 98 C 38.5 98 28.5 89 28.5 76 L 28.5 57 Q 28.5 53 32.5 53 Z" fill="url(#cup)"/>
+</svg>

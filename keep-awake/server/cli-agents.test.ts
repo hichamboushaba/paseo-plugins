@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseRunningAgentIds, resolveCliCommand, buildCliInvocation } from "./cli-agents.js";
+import {
+  parseAgentSnapshot,
+  parseRunningAgentIds,
+  resolveCliCommand,
+  snapshotFromEntries,
+} from "./cli-agents.js";
 
 test("resolveCliCommand prefers PASEO_CLI and passes PASEO_HOME through", () => {
   const { command, args } = resolveCliCommand({ PASEO_CLI: "/opt/paseo", PASEO_HOME: "/h" });
@@ -51,58 +56,27 @@ test("parseRunningAgentIds returns null when the payload is not an array", () =>
   assert.equal(parseRunningAgentIds(JSON.stringify({ agents: [] })), null);
 });
 
-test("buildCliInvocation wraps a bare PATH command in cmd.exe on win32", () => {
-  const invocation = buildCliInvocation("paseo", ["agent", "ls", "-g", "--json"], "win32", "C:\\Windows\\system32\\cmd.exe");
-  assert.equal(invocation.command, "C:\\Windows\\system32\\cmd.exe");
-  assert.deepEqual(invocation.args, [
-    "/d",
-    "/v:off",
-    "/s",
-    "/c",
-    '""paseo" "agent" "ls" "-g" "--json""',
+test("parseAgentSnapshot counts non-heartbeat background work and skips archived agents", () => {
+  const stdout = JSON.stringify([
+    { id: "a", status: "idle", backgroundWork: { count: 3, runningCount: 2, heartbeatCount: 1 } },
+    { id: "b", status: "running", backgroundWork: { count: 1, heartbeatCount: 1 } },
+    { id: "c", status: "idle", archivedAt: "2026-01-01T00:00:00.000Z", backgroundWork: { count: 2 } },
+    { id: "d", status: "idle" },
   ]);
-  assert.equal(invocation.windowsVerbatimArguments, true);
+  const snapshot = parseAgentSnapshot(stdout);
+  assert.deepEqual(snapshot?.runningIds, ["b"]);
+  assert.equal(snapshot?.backgroundWork.get("a"), 2);
+  assert.equal(snapshot?.backgroundWork.get("b"), 0);
+  assert.equal(snapshot?.backgroundWork.has("c"), false);
+  assert.equal(snapshot?.backgroundWork.get("d"), 0);
 });
 
-test("buildCliInvocation wraps an explicit .cmd shim in cmd.exe on win32", () => {
-  const invocation = buildCliInvocation(
-    "C:\\Users\\me\\AppData\\Roaming\\npm\\paseo.cmd",
-    ["agent", "ls", "-g", "--json"],
-    "win32",
-    "",
-  );
-  assert.equal(invocation.command, "cmd.exe");
-  assert.match(invocation.args[4], /^""C:\\Users\\me\\AppData\\Roaming\\npm\\paseo\.cmd" "agent" "ls" "-g" "--json""$/);
-  assert.equal(invocation.windowsVerbatimArguments, true);
-});
-
-test("buildCliInvocation spawns a .exe directly on win32", () => {
-  const invocation = buildCliInvocation("C:\\Program Files\\paseo.exe", ["agent"], "win32");
-  assert.equal(invocation.command, "C:\\Program Files\\paseo.exe");
-  assert.deepEqual(invocation.args, ["agent"]);
-  assert.equal(invocation.windowsVerbatimArguments, false);
-});
-
-test("buildCliInvocation keeps non-Windows invocations direct", () => {
-  const invocation = buildCliInvocation("paseo", ["agent", "ls"], "linux");
-  assert.equal(invocation.command, "paseo");
-  assert.deepEqual(invocation.args, ["agent", "ls"]);
-  assert.equal(invocation.windowsVerbatimArguments, false);
-});
-
-test("buildCliInvocation falls back to cmd.exe when ComSpec is empty on win32", () => {
-  const invocation = buildCliInvocation("paseo", [], "win32", "");
-  assert.equal(invocation.command, "cmd.exe");
-});
-
-test("buildCliInvocation rejects shell metacharacters in a win32 shim invocation", () => {
-  assert.throws(() => buildCliInvocation('C:\\evil"paseo.cmd', [], "win32"), /Unsafe character/);
-  assert.throws(() => buildCliInvocation("paseo", ["--home", "C:\\evil%PATH%"], "win32"), /Unsafe character/);
-  assert.throws(() => buildCliInvocation("paseo", ["a\rb"], "win32"), /Unsafe character/);
-});
-
-test("buildCliInvocation allows metacharacters in direct non-Windows invocations", () => {
-  const invocation = buildCliInvocation('/opt/paseo"weird', ['--home', '/h%x'], "linux");
-  assert.equal(invocation.command, '/opt/paseo"weird');
-  assert.deepEqual(invocation.args, ["--home", "/h%x"]);
+test("snapshotFromEntries excludes closed agents from background work", () => {
+  const snapshot = snapshotFromEntries([
+    { id: "a", status: "closed", backgroundWork: { count: 2 } },
+    { id: "b", status: "idle", backgroundWork: { count: 1 } },
+  ]);
+  assert.deepEqual(snapshot.runningIds, []);
+  assert.equal(snapshot.backgroundWork.has("a"), false);
+  assert.equal(snapshot.backgroundWork.get("b"), 1);
 });

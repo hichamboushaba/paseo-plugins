@@ -1,5 +1,5 @@
 import { type PluginButtonIconProps, useSettings } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/react-native";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect } from "react";
 import { keepAwakeSettings } from "../shared/settings.js";
 import { MODE_PRESENTATION } from "./modes.js";

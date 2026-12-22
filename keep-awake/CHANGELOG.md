@@ -2,6 +2,34 @@
 
 Versions match the npm package and the `keep-awake/v<version>` tags.
 
+## 0.2.0 - 2026-12-22
+
+### Added
+
+- Background shells and monitors left running after a turn now keep the host awake, while recurring
+  heartbeats are excluded so they do not pin the host indefinitely. Active background tasks are
+  reconciled on idle agents too and reported in the hold reason.
+- The workspace header popover now shows live hold status, the current hold reason or command error,
+  and a shortcut to **Settings**.
+- Keep Awake still appears in the workspace header by default, preserving the previous placement.
+  Three new switches in **Settings → Plugins → Keep Awake** turn the workspace header, sidebar
+  footer, and sidebar header placements on or off independently; the sidebar rows show a live
+  hold-status indicator.
+- Added a plugin icon and updated the listing screenshots for desktop and mobile.
+
+### Changed
+
+- Requires Paseo 0.22.0 or later, up from 0.11.0, and updates `@getpaseo/plugin` and
+  `@getpaseo/client` to 0.22.0.
+- Status updates now stream over a live plugin subscription instead of polling every 5 seconds,
+  ticking once a second only during the release countdown.
+- Migrated deprecated `server.on` hooks to async `server.addHook`, moved `Icon` imports to
+  `@getpaseo/plugin/client/ui`, and switched the post-reload CLI fallback to Paseo's `execCommand`.
+- Polished the header popover and settings screen for Paseo 0.22: proper popover scrolling and
+  padding for desktop and mobile bottom sheets, a popover-aligned display toggle, monospace command
+  display, styled error banners, scaled typography, and toast feedback when applying or resetting a
+  custom command.
+
 ## 0.1.6 - 2026-12-21
 
 ### Fixed

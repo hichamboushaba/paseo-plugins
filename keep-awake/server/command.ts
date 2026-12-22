@@ -85,6 +85,7 @@ function customSuppressionCommand(
 // may start before GNOME owns its session-bus name, so wait for that name before taking its lock.
 function linuxScript(watchPid: number): string {
   const untilPluginExits = `tail --pid=${watchPid} -f /dev/null`;
+  const getOwner = `gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner ${shellQuote(GNOME_BUS_NAME)} 2>/dev/null`;
   return [
     // A daemon started over SSH or as a service may lack the address of the user's session bus.
     `: "\${DBUS_SESSION_BUS_ADDRESS:=unix:path=/run/user/$(id -u)/bus}"`,
@@ -97,16 +98,16 @@ function linuxScript(watchPid: number): string {
     // attempts. No `set -e` or `||` fallback is intentional.
     `    gdbus wait --session --timeout=${GNOME_WAIT_TIMEOUT_SECONDS} ${shellQuote(GNOME_BUS_NAME)}`,
     `    kill -0 ${watchPid} 2>/dev/null || break`,
-    `    owner=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner ${shellQuote(GNOME_BUS_NAME)} 2>/dev/null)`,
+    `    owner=$(${getOwner})`,
     // Without an owner, hold through a watcher that exits once one appears. Failed queries keep holding.
-    `    fallbackWatcher=${shellQuote(`while kill -0 ${watchPid} 2>/dev/null; do owner=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner ${shellQuote(GNOME_BUS_NAME)} 2>/dev/null); [ -n "$owner" ] && exit 0; sleep ${GNOME_OWNER_POLL_SECONDS}; done`)}`,
-    `    if [ -z "$owner" ]; then gnome-session-inhibit --inhibit suspend --app-id ${shellQuote(WHO)} --reason ${shellQuote(WHY)} sh -c "$fallbackWatcher"; kill -0 ${watchPid} 2>/dev/null || break; owner=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner ${shellQuote(GNOME_BUS_NAME)} 2>/dev/null); [ -n "$owner" ] || sleep ${GNOME_RETRY_SECONDS}; continue; fi`,
+    `    fallbackWatcher=${shellQuote(`while kill -0 ${watchPid} 2>/dev/null; do owner=$(${getOwner}); [ -n "$owner" ] && exit 0; sleep ${GNOME_OWNER_POLL_SECONDS}; done`)}`,
+    `    if [ -z "$owner" ]; then gnome-session-inhibit --inhibit suspend --app-id ${shellQuote(WHO)} --reason ${shellQuote(WHY)} sh -c "$fallbackWatcher"; kill -0 ${watchPid} 2>/dev/null || break; owner=$(${getOwner}); [ -n "$owner" ] || sleep ${GNOME_RETRY_SECONDS}; continue; fi`,
     // The child command ends when either the plugin or this exact unique bus owner disappears.
-    `    watcher=${shellQuote(`while kill -0 ${watchPid} 2>/dev/null; do current=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner ${shellQuote(GNOME_BUS_NAME)} 2>/dev/null) || exit 0; [ "$current" = "$expected" ] || exit 0; sleep ${GNOME_OWNER_POLL_SECONDS}; done`)}`,
+    `    watcher=${shellQuote(`while kill -0 ${watchPid} 2>/dev/null; do current=$(${getOwner}) || exit 0; [ "$current" = "$expected" ] || exit 0; sleep ${GNOME_OWNER_POLL_SECONDS}; done`)}`,
     `    expected="$owner" gnome-session-inhibit --inhibit suspend --app-id ${shellQuote(WHO)} --reason ${shellQuote(WHY)} sh -c "$watcher"`,
     // A changed or vanished owner should be re-acquired promptly; same-owner failures are paced.
     `    kill -0 ${watchPid} 2>/dev/null || break`,
-    `    current=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner ${shellQuote(GNOME_BUS_NAME)} 2>/dev/null)`,
+    `    current=$(${getOwner})`,
     `    [ "$current" = "$owner" ] && sleep ${GNOME_RETRY_SECONDS}`,
     "  done &",
     "fi",

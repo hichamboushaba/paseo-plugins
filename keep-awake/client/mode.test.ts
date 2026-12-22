@@ -33,7 +33,14 @@ const ready: ReadResult = {
 test("readKeepAwake returns parsed values and the revision", async () => {
   const { rpc } = fakeRpc(ready);
   assert.deepEqual(await readKeepAwake(rpc), {
-    values: { mode: "auto", keepDisplayAwake: false, customCommand: "" },
+    values: {
+      mode: "auto",
+      keepDisplayAwake: false,
+      customCommand: "",
+      showInSidebarFooter: false,
+      showInSidebarHeader: false,
+      showInWorkspaceHeader: true,
+    },
     revision: "r1",
   });
 });
@@ -54,12 +61,22 @@ test("setKeepAwakeMode writes the new mode against the read revision", async () 
     mode: "always",
     keepDisplayAwake: false,
     customCommand: "",
+    showInSidebarFooter: false,
+    showInSidebarHeader: false,
+    showInWorkspaceHeader: true,
   });
   assert.equal(calls.length, 2);
   assert.equal(calls[1]?.name, "settings.keep-awake.write");
   assert.deepEqual(calls[1]?.input, {
     revision: "r1",
-    values: { mode: "always", keepDisplayAwake: false, customCommand: "" },
+    values: {
+      mode: "always",
+      keepDisplayAwake: false,
+      customCommand: "",
+      showInSidebarFooter: false,
+      showInSidebarHeader: false,
+      showInWorkspaceHeader: true,
+    },
   });
 });
 
@@ -73,6 +90,9 @@ test("setKeepAwakeMode preserves keepDisplayAwake", async () => {
     mode: "off",
     keepDisplayAwake: true,
     customCommand: "",
+    showInSidebarFooter: false,
+    showInSidebarHeader: false,
+    showInWorkspaceHeader: true,
   });
 });
 
@@ -82,6 +102,9 @@ test("setKeepAwakeMode does not write when the mode is already set", async () =>
     mode: "auto",
     keepDisplayAwake: false,
     customCommand: "",
+    showInSidebarFooter: false,
+    showInSidebarHeader: false,
+    showInWorkspaceHeader: true,
   });
   assert.equal(calls.length, 1);
 });
