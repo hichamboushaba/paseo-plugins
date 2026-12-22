@@ -30,7 +30,7 @@ type ModePopoverProps = PluginHostProps & {
 
 export type KeepAwakeModePopoverProps = PluginHostProps & { close(): void };
 
-function ModePopover({ theme, layout, close, openSettings }: ModePopoverProps) {
+function ModePopover({ theme, host, layout, close, openSettings }: ModePopoverProps) {
   const settings = useSettings(keepAwakeSettings);
   const [status, setStatus] = useState<KeepAwakeStatus | null>(null);
 
@@ -66,12 +66,13 @@ function ModePopover({ theme, layout, close, openSettings }: ModePopoverProps) {
           ? { label: "Holding", color: theme.colors.statusSuccess }
           : { label: "Idle", color: theme.colors.foregroundMuted };
 
-  const subtitle =
-    status?.commandError != null
-      ? { text: status.commandError, color: theme.colors.statusDanger }
-      : status?.holding && status.holdReason !== null
-        ? { text: status.holdReason, color: theme.colors.foregroundMuted }
-        : null;
+  const hostLabel = host.label.trim();
+  const holdDetail = status?.holding && status.holdReason !== null ? status.holdReason : null;
+  const subtitleParts = [hostLabel, holdDetail].filter(
+    (part): part is string => part !== null && part !== "",
+  );
+  const subtitleText = subtitleParts.length > 0 ? subtitleParts.join(" · ") : null;
+  const commandError = status?.commandError ?? null;
 
   const compact = layout.compact;
 
@@ -190,9 +191,14 @@ function ModePopover({ theme, layout, close, openSettings }: ModePopoverProps) {
                 <Text style={[styles.liveText, { color: live.color }]}>{live.label}</Text>
               </View>
             </View>
-            {subtitle === null ? null : (
-              <Text selectable style={[styles.subtitle, { color: subtitle.color }]}>
-                {subtitle.text}
+            {subtitleText === null ? null : (
+              <Text selectable style={[styles.subtitle, { color: theme.colors.foregroundMuted }]}>
+                {subtitleText}
+              </Text>
+            )}
+            {commandError === null ? null : (
+              <Text selectable style={[styles.subtitle, { color: theme.colors.statusDanger }]}>
+                {commandError}
               </Text>
             )}
           </View>
