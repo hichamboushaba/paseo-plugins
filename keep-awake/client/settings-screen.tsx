@@ -229,7 +229,7 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
             label="Keep the display on too"
             hint={
               hasCustomCommand
-                ? "Disabled because a custom command is set below — it fully replaces the built-in command."
+                ? "Disabled because the custom command below replaces the built-in command."
                 : "macOS and Windows only. On Linux, idle inhibition already defers the screen blank on most desktops."
             }
             value={values?.keepDisplayAwake ?? false}

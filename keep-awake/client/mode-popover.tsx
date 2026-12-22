@@ -44,7 +44,7 @@ function ModePopover({ theme, layout, close, openSettings }: ModePopoverProps) {
   const hasCustomCommand = (values?.customCommand ?? "") !== "";
   const toggleDisabled = !ready || settings.saving || hasCustomCommand;
   const displayValue = values?.keepDisplayAwake ?? false;
-  const toggleHint = hasCustomCommand ? "Disabled — a custom command is set." : undefined;
+  const toggleHint = hasCustomCommand ? "Disabled while a custom command is set." : undefined;
 
   const loadError =
     settings.status === "error" || settings.status === "invalid" ? settings.error : null;
