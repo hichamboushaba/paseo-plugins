@@ -3,7 +3,12 @@ import { useAgent } from "@getpaseo/plugin/client";
 import { ComposerPill, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import type { ComponentType } from "react";
 import { Text, View } from "react-native";
-import { isManagedProvider, PROVIDER_DISPLAY_NAMES, type ManagedProviderId } from "../shared/providers.js";
+import {
+  isManagedProvider,
+  PROVIDER_DISPLAY_NAMES,
+  stampedAgentIdOf,
+  type ManagedProviderId,
+} from "../shared/providers.js";
 import type { ProviderAuthStatus, ResolvePreview } from "../shared/types.js";
 import { bindHost } from "./bind-host.js";
 import { ContinueInNewChat } from "./continue-chat.js";
@@ -16,7 +21,7 @@ import {
   formatResolutionDetail,
   formatResolutionSource,
   changedAccountFrom,
-  shouldShowComposerPill,
+  shouldShowProfileIndicator,
 } from "./helpers.js";
 import { focusAgentComposer, type HostProps, type PluginHost } from "./host.js";
 import { AccountChangeLine, Badge, Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
@@ -26,7 +31,12 @@ import { useAccountProfilesState, useAgentProfile, useAuthStatus, useStateInvali
  * The profile pill for one host. Built once per registration so Paseo receives a stable component reference.
  */
 export function createProfilePill(host: PluginHost): ComponentType<PluginComposerPillItemProps> {
-  const Popover = bindHost(ProfilePopover, host);
+  const Popover = bindHost(
+    (props: PluginComposerPillPopoverProps & HostProps) => (
+      <ProfilePopover agentId={props.agentId} theme={props.theme} close={props.close} pluginHost={props.pluginHost} />
+    ),
+    host,
+  );
   return function ProfilePill(props: PluginComposerPillItemProps) {
     const provider = useAgent(props.agentId, (agent) => agent.provider);
     if (!isManagedProvider(provider)) return null;
@@ -34,7 +44,7 @@ export function createProfilePill(host: PluginHost): ComponentType<PluginCompose
   };
 }
 
-/** Per-agent pill above the composer. Hidden for non-managed providers and for the default profile unless enabled. */
+/** Pill above the composer. In inside placement it shows only for a failed setup, or until the chat's identity stamp lands. */
 function ManagedProfilePill({
   agentId,
   openPopover,
@@ -43,21 +53,26 @@ function ManagedProfilePill({
 }: PluginComposerPillItemProps & HostProps & { popover: ComponentType<PluginComposerPillPopoverProps> }) {
   const view = useAgentProfile(agentId);
   const state = useAccountProfilesState();
+  const metadata = useAgent(agentId, (agent) => agent.metadata);
   useStateInvalidationSubscription(pluginHost);
   const resolved = view.data?.resolved ?? null;
-  if (resolved === null) return null;
+  if (resolved === null || state.data === undefined) return null;
+  const settings = state.data.settings;
   const hasPreparationError =
-    state.data?.profiles.find((profile) => profile.id === resolved.profileId)?.preparedError != null;
-  const queued = state.data?.queuedSwitches[agentId] ?? null;
+    state.data.profiles.find((profile) => profile.id === resolved.profileId)?.preparedError != null;
+  const queued = state.data.queuedSwitches[agentId] ?? null;
   const queuedTargetName =
-    queued === null ? null : (state.data?.profiles.find((profile) => profile.id === queued.profileId)?.name ?? null);
+    queued === null ? null : (state.data.profiles.find((profile) => profile.id === queued.profileId)?.name ?? null);
+  const stamped = stampedAgentIdOf(metadata ?? {}) !== null;
   const visible =
-    queued !== null ||
-    shouldShowComposerPill({
-      isDefaultProfile: resolved.isDefaultProfile,
-      showDefaultPill: state.data?.settings.showDefaultPill ?? false,
-      hasPreparationError,
-    });
+    settings.composerProfilePlacement === "inside" && stamped
+      ? hasPreparationError
+      : queued !== null ||
+        shouldShowProfileIndicator({
+          isDefaultProfile: resolved.isDefaultProfile,
+          showDefaultPill: settings.showDefaultPill,
+          hasPreparationError,
+        });
   if (!visible) return null;
   return (
     <ComposerPill
@@ -75,7 +90,20 @@ function ManagedProfilePill({
   );
 }
 
-function ProfilePopover({ agentId, theme, close, pluginHost }: PluginComposerPillPopoverProps & HostProps) {
+export function ProfilePopover({
+  agentId,
+  theme,
+  close,
+  pluginHost,
+  density = "default",
+}: {
+  agentId: string;
+  theme: PluginTheme;
+  close: () => void;
+  pluginHost: PluginHost;
+  /** Tighter padding for the floating panel. */
+  density?: "default" | "floating";
+}) {
   const view = useAgentProfile(agentId);
   const state = useAccountProfilesState();
   const auth = useAuthStatus();
@@ -95,7 +123,7 @@ function ProfilePopover({ agentId, theme, close, pluginHost }: PluginComposerPil
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <ScrollView style={{ flex: 1 }}>
-        <View style={{ padding: 16, gap: 14 }}>
+        <View style={{ padding: density === "floating" ? 12 : 16, gap: density === "floating" ? 10 : 14 }}>
           {view.isPending ? <Muted theme={theme}>Loading profile…</Muted> : null}
           <ErrorText
             message={loadError === null ? null : errorMessage(loadError, "Could not load this chat's account profile.")}

@@ -113,6 +113,7 @@ export const updateSettingsRpc = defineRpc({
   input: z
     .object({
       showDefaultPill: z.boolean().optional(),
+      composerProfilePlacement: z.enum(["above", "inside"]).optional(),
       shareMcpServers: z.boolean().optional(),
       shareCodexMcpSignIns: z.boolean().optional(),
       /** Added to the dismissed ones, so two quick dismissals both stick. */

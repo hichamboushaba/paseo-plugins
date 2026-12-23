@@ -21,7 +21,7 @@ import {
   normalizeOverride,
   parsePriority,
   profileColorHex,
-  shouldShowComposerPill,
+  shouldShowProfileIndicator,
   slugifyProfileName,
   validateProfileId,
   validateProfileName,
@@ -170,19 +170,19 @@ test("priorities are whole numbers from -1000 to 1000", () => {
 
 test("the default profile's pill stays hidden unless the setting or an error asks for it", () => {
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: false }),
+    shouldShowProfileIndicator({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: false }),
     false,
   );
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: true, showDefaultPill: true, hasPreparationError: false }),
+    shouldShowProfileIndicator({ isDefaultProfile: true, showDefaultPill: true, hasPreparationError: false }),
     true,
   );
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: true }),
+    shouldShowProfileIndicator({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: true }),
     true,
   );
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: false, showDefaultPill: false, hasPreparationError: false }),
+    shouldShowProfileIndicator({ isDefaultProfile: false, showDefaultPill: false, hasPreparationError: false }),
     true,
   );
 });

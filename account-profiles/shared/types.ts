@@ -135,6 +135,8 @@ export type HostDiagnostics = z.infer<typeof hostDiagnosticsSchema>;
 
 export const pluginSettingsSchema = z.object({
   showDefaultPill: z.boolean().default(false),
+  /** Where existing chats show their active profile: the pill above the composer (default), or a chip inside it. */
+  composerProfilePlacement: z.enum(["above", "inside"]).default("above"),
   shareMcpServers: z.boolean().default(true),
   shareCodexMcpSignIns: z.boolean().default(false),
   /** Suggested routing rules the user dismissed, as `${pattern}=>${profileId}`. */

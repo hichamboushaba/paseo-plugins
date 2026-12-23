@@ -18,6 +18,7 @@ import {
   PARENT_AGENT_LABEL,
   PROVIDER_DISPLAY_NAMES,
   REQUESTED_PROFILE_METADATA_KEY,
+  AGENT_ID_METADATA_KEY,
   isManagedProvider,
   requestedProfileIdOf,
   type ManagedProviderId,
@@ -847,7 +848,11 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   async function handleAgentOpen(request: PluginSessionOpenRequest, paseo: PaseoApi): Promise<OpenResult | undefined> {
     const provider = request.provider;
     if (!isManagedProvider(provider)) return undefined;
-    return serialize(`chat:${request.agentId}`, () => openAgent(request, paseo, provider));
+    const result = await serialize(`chat:${request.agentId}`, () => openAgent(request, paseo, provider));
+    // Fire-and-forget: the identity stamp must never delay or fail the launch.
+    stampAgentIdentity(paseo, request.agentId, request.metadata);
+    stampLiveAgentsOnce(paseo);
+    return result;
   }
 
   async function openAgent(request: PluginSessionOpenRequest, paseo: PaseoApi, provider: ManagedProviderId): Promise<OpenResult> {
@@ -1221,12 +1226,63 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       fail(message);
     }
   }
+  const stampChains = new Map<string, Promise<void>>();
+  let stampSweepStarted = false;
+
+  /** Stamps this chat's agent ID into its metadata so composer items can identify their chat. */
+  function stampAgentIdentity(
+    paseo: PaseoApi,
+    agentId: string,
+    knownMetadata?: Readonly<Record<string, unknown>>,
+  ): void {
+    if (disposed || knownMetadata?.[AGENT_ID_METADATA_KEY] === agentId) return;
+    const previous = stampChains.get(agentId) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(async () => {
+      if (disposed) return;
+      const handle = paseo.agents.ref(agentId);
+      const refreshed = await handle.refresh().catch(() => null);
+      const agent = refreshed?.agent;
+      if (!agent || agent.archivedAt || !isManagedProvider(agent.provider)) return;
+      if (agent.metadata?.[AGENT_ID_METADATA_KEY] === agentId) return;
+      await handle.setMetadata({ [AGENT_ID_METADATA_KEY]: agentId }).catch(() => undefined);
+    });
+    stampChains.set(agentId, run);
+    void run
+      .catch(() => undefined)
+      .finally(() => {
+        if (stampChains.get(agentId) === run) stampChains.delete(agentId);
+      });
+  }
+
+  /** Stamps chats that were already live when the plugin loaded, once per plugin run. */
+  function stampLiveAgentsOnce(paseo: PaseoApi): void {
+    if (stampSweepStarted || disposed) return;
+    stampSweepStarted = true;
+    void paseo.agents
+      .list()
+      .then((listed) => {
+        for (const entry of listed.entries) {
+          const agent = entry.agent;
+          if (agent.archivedAt || agent.status === "closed" || !isManagedProvider(agent.provider)) continue;
+          stampAgentIdentity(paseo, agent.id, agent.metadata);
+        }
+      })
+      .catch(() => {
+        stampSweepStarted = false;
+      });
+  }
+
   const unhooks: Array<() => void> = [
     server.addHook("agent.open.before", async ({ request }, context) => handleAgentOpen(request, context.paseo)),
     // A chat is pinned before Paseo lists it, so the sidebar badges are refreshed once it appears.
-    server.addHook("agent.create.after", async () => publishState()),
-    server.addHook("agent.turn.before", async ({ agent }) => {
+    server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
+      publishState();
+      stampAgentIdentity(paseo, agent.id, agent.metadata);
+      stampLiveAgentsOnce(paseo);
+    }),
+    server.addHook("agent.turn.before", async ({ agent }, { paseo }) => {
       forgetUsageLimit(agent.id);
+      stampAgentIdentity(paseo, agent.id, agent.metadata);
     }),
     server.addHook("agent.turn.after", async ({ agent, outcome }, context) => {
       clearAuthCaches();

@@ -212,8 +212,8 @@ export function parsePriority(text: string): number | null {
   return value >= -1000 && value <= 1000 ? value : null;
 }
 
-/** The composer pill for a chat's profile. The default profile's pill is hidden unless the setting shows it or a preparation error needs attention. */
-export function shouldShowComposerPill(input: {
+/** Whether the sidebar badge and the above-placement pill show a profile. The default profile shows only when the setting is on or its setup failed. */
+export function shouldShowProfileIndicator(input: {
   isDefaultProfile: boolean;
   showDefaultPill: boolean;
   hasPreparationError: boolean;

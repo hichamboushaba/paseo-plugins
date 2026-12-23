@@ -98,8 +98,8 @@ Decided in the source thread, in order:
   account with rollback to the old profile if the restart fails. The target
   must be signed in to the chat's provider, and switching is refused while
   non-Paseo background work is running. **While a turn is running, the switch
-  is queued instead of refused** (frame 08 design): the pill shows
-  "Work → Personal", the queued switch can be canceled, and it applies itself
+  is queued instead of refused** (frame 08 design): the pill or chip
+  shows "Work → Personal", the queued switch can be canceled, and it applies itself
   at the turn boundary with a toast on success or failure. Queued switches
   are kept in memory only, so a daemon restart drops them.
 - **Carry over conversation** (on Continue in a new chat) is an explicit
@@ -216,10 +216,17 @@ and cross-vendor review. Do not "simplify" them away.
   always say what **Auto** resolves to — e.g. `Auto · Work` plus the reason —
   before the chat starts. A bare "Auto" or "follows project assignments" with
   no profile name is a bug (raised twice in the source thread).
-- **Composer pill** above active chats (hidden for the default profile unless
-  the Display toggle is on) opening a popover with the active profile,
-  resolution reason, sign-in status, switch/continue actions, and a manage
-  link. `/profile` opens the same information as a status screen.
+- **Composer profile control**: drafts always get a picker inside the composer.
+  For running chats, the Display setting `composerProfilePlacement` picks
+  where the profile shows. **above** (default): the pill, hidden for the
+  default profile unless the Display toggle is on, opening a popover with the
+  active profile, resolution reason, sign-in status, switch and continue
+  actions, and a manage link. **inside**: a chip in the composer, opening a
+  floating panel with the same content; the pill shows only if setup failed.
+  Composer items are not told their chat, so the server writes
+  `account-profiles.agentId` into agent metadata after launch through the agent
+  handle (the host rejects metadata changes from the open hook). `/profile`
+  opens the same information as a status screen.
 - **Usage-limit notice** under a chat that hit its account limit.
 - **Sidebar workspace badge** showing the profiles of the workspace's open
   chats; the default profile shows there only when the Display toggle is on.

@@ -135,6 +135,7 @@ function createFakePaseo(scenario: Scenario) {
   const terminalCreates: Array<Record<string, unknown>> = [];
   const reloadCalls: string[] = [];
   const timelineCalls: Array<{ agentId: string; options: unknown }> = [];
+  const metadataWrites: Array<{ agentId: string; patch: Record<string, unknown> }> = [];
   const api = {
     workspaces: {
       ref(id: string) {
@@ -181,6 +182,11 @@ function createFakePaseo(scenario: Scenario) {
             if (scenario.onReload !== undefined) await scenario.onReload(id);
             return agents[id] === undefined ? null : { agent: agents[id], project: null };
           },
+          setMetadata: async (patch: Record<string, unknown>) => {
+            metadataWrites.push({ agentId: id, patch });
+            const agent = agents[id] as { metadata?: Record<string, unknown> } | undefined;
+            if (agent) agent.metadata = { ...(agent.metadata ?? {}), ...patch };
+          },
           backgroundWork: {
             list: async () => {
               const work = agents[id]?.backgroundWorkIds;
@@ -210,7 +216,7 @@ function createFakePaseo(scenario: Scenario) {
       },
     },
   };
-  return { paseo: api as unknown as PaseoApi, agentCreates, terminalCreates, reloadCalls, timelineCalls };
+  return { paseo: api as unknown as PaseoApi, agentCreates, terminalCreates, reloadCalls, timelineCalls, metadataWrites };
 }
 
 async function harness(t: TestContext, scenario: Scenario = {}) {
@@ -324,6 +330,37 @@ test("a new Codex agent in a project assigned to Work pins Work and runs in Work
     { profileId: pin.profileId, source: pin.source },
     { profileId: "work", source: "project_assignment" },
   );
+});
+
+test("the identity stamper writes the agent ID to agent metadata once", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "agent-1": {
+        id: "agent-1",
+        provider: "codex",
+        cwd: "/repos/app",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+      },
+    },
+  });
+  await assignWork(h);
+  await h.open({});
+  const turnBefore = h.hooks.get("agent.turn.before");
+  if (turnBefore === undefined) throw new Error("agent.turn.before is not registered");
+  await turnBefore({ agent: { id: "agent-1" } }, { paseo: h.paseo });
+  for (let attempt = 0; attempt < 50 && h.metadataWrites.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.deepEqual(h.metadataWrites, [
+    { agentId: "agent-1", patch: { "account-profiles.agentId": "agent-1" } },
+  ]);
+  await turnBefore({ agent: { id: "agent-1" } }, { paseo: h.paseo });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(h.metadataWrites.length, 1);
 });
 
 test("a resumed agent with no pin goes to the host-default profile and gets no isolated folders", async (t) => {
@@ -789,7 +826,7 @@ test("settings.update changes only the setting it names, so saving dismissed sug
   await h.rpc("settings.update", { showDefaultPill: true });
   const saved = await h.rpc("settings.update", { dismissSuggestion: "~/DevProjects/personal=>personal" });
   assert.deepEqual(saved, {
-    settings: { showDefaultPill: true, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: ["~/DevProjects/personal=>personal"] },
+    settings: { showDefaultPill: true, composerProfilePlacement: "above", shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: ["~/DevProjects/personal=>personal"] },
   });
 });
 

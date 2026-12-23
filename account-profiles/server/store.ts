@@ -184,7 +184,7 @@ export function seedState(now: number): StoredState {
     projectAssignments: {},
     routingRules: [],
     agentPins: {},
-    settings: { showDefaultPill: false, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: [] },
+    settings: { showDefaultPill: false, composerProfilePlacement: "above", shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: [] },
     knownAccounts: {},
     mirroredMcpServers: {},
     mcpCredentialAllowances: {},
@@ -550,7 +550,7 @@ export const profileDraftOps = {
     draft.agentPins[pin.agentId] = pin;
   },
 
-  setSettings(draft: StoredState, patch: { showDefaultPill?: boolean; shareMcpServers?: boolean; shareCodexMcpSignIns?: boolean; dismissSuggestion?: string }): PluginSettings {
+  setSettings(draft: StoredState, patch: { showDefaultPill?: boolean; composerProfilePlacement?: "above" | "inside"; shareMcpServers?: boolean; shareCodexMcpSignIns?: boolean; dismissSuggestion?: string }): PluginSettings {
     const { dismissedSuggestions } = draft.settings;
     draft.settings = {
       ...draft.settings,

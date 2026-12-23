@@ -1,7 +1,7 @@
 import type { PluginWorkspaceRowBadgeItemProps } from "@getpaseo/plugin/client";
 import { WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
-import { shouldShowComposerPill } from "./helpers.js";
+import { shouldShowProfileIndicator } from "./helpers.js";
 import type { HostProps } from "./host.js";
 
 /**
@@ -14,7 +14,7 @@ export function ProfileWorkspaceBadge({ workspaceId, pluginHost }: PluginWorkspa
   const names = (state.workspaceProfiles[workspaceId] ?? []).flatMap((profileId) => {
     const profile = state.profiles.find((candidate) => candidate.id === profileId);
     if (profile === undefined) return [];
-    const visible = shouldShowComposerPill({
+    const visible = shouldShowProfileIndicator({
       isDefaultProfile: profile.isDefault,
       showDefaultPill: state.settings.showDefaultPill,
       hasPreparationError: profile.preparedError !== null,

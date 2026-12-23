@@ -44,10 +44,22 @@ export const MANAGED_ENV_KEYS = [
 /** Agent metadata key a draft composer or continue-in-new-chat action sets to request a profile. */
 export const REQUESTED_PROFILE_METADATA_KEY = "account-profiles.requestedProfileId";
 
+/** Stamped by the server after launch, because composer items are not told their chat. */
+export const AGENT_ID_METADATA_KEY = "account-profiles.agentId";
+
+function metadataString(metadata: Readonly<Record<string, unknown>>, key: string): string | null {
+  const value = metadata[key];
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
 /** The profile ID a composer metadata record names, or null for Auto and for anything that is not a string. */
 export function requestedProfileIdOf(metadata: Readonly<Record<string, unknown>>): string | null {
-  const value = metadata[REQUESTED_PROFILE_METADATA_KEY];
-  return typeof value === "string" && value !== "" ? value : null;
+  return metadataString(metadata, REQUESTED_PROFILE_METADATA_KEY);
+}
+
+/** The agent ID stamped after launch, or null when no stamp has landed yet. */
+export function stampedAgentIdOf(metadata: Readonly<Record<string, unknown>>): string | null {
+  return metadataString(metadata, AGENT_ID_METADATA_KEY);
 }
 
 /** Agent label Paseo sets on a subagent, naming its parent agent. */
