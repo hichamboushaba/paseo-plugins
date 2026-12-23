@@ -249,6 +249,13 @@ export function KeepAwakeSettingsScreen({ theme, layout }: PluginSurfaceProps) {
             disabled={!ready || settings.saving}
           />
           <SettingsSwitch
+            label="Show above the composer"
+            hint="Adds a live hold pill above each agent's composer for one-tap mode changes."
+            value={values?.showAboveComposer ?? false}
+            onValueChange={(next) => void update({ showAboveComposer: next })}
+            disabled={!ready || settings.saving}
+          />
+          <SettingsSwitch
             label="Show in sidebar footer"
             hint="Persistent host-wide control at the bottom of the sidebar with live hold status."
             value={values?.showInSidebarFooter ?? false}

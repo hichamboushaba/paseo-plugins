@@ -24,6 +24,7 @@ export const placementSubscription = defineSubscription({
   name: "keep-awake.placement",
   input: z.object({}),
   event: z.object({
+    showAboveComposer: z.boolean(),
     showInSidebarFooter: z.boolean(),
     showInSidebarHeader: z.boolean(),
     showInWorkspaceHeader: z.boolean(),

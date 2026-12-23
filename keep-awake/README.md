@@ -4,7 +4,7 @@ Keeps the Paseo daemon host awake while agents, their subagents and their backgr
 
 See the [changelog](https://github.com/hichamboushaba/paseo-plugins/blob/main/keep-awake/CHANGELOG.md) for release notes.
 
-Requires Paseo `>=0.22.0`.
+Requires Paseo `>=0.22.1`.
 
 ## Install
 
@@ -39,11 +39,17 @@ Paseo plugins are trusted code. The client contribution runs in the app; the ser
 
 By default, Keep Awake appears in the workspace header: every workspace gets a mode button in its top bar. The icon reflects the current mode, and pressing it opens a popover showing the live hold status, all three mode choices, the display option, and a shortcut to **Settings**. It opens a menu instead of cycling, because with three states a cycling button makes you guess where the next press will land.
 
-You can also add Keep Awake to the sidebar or turn off the header button. In **Settings → Plugins → Keep Awake**, the **Placement** switches control the workspace header, sidebar footer, and sidebar header independently. The sidebar placements show the same host-wide control as a row with a live hold-status indicator: **Holding** while the host is held, **Error** or **Unsupported** when something is wrong, and **Off** when the mode is off.
+You can also add Keep Awake above each agent's composer or to the sidebar, or turn off the header button. In **Settings → Plugins → Keep Awake**, the **Placement** switches control the workspace header, above the composer, sidebar footer, and sidebar header independently.
+
+The above-composer placement adds a pill to the track above each agent's composer with the current mode icon and a live hold label: **Holding** while the host is held, **Error** or **Unsupported** when something is wrong, and **Keep awake** otherwise. Pressing it opens the same mode popover. It is off by default.
+
+The sidebar placements show the same host-wide control as a row with a live hold-status indicator: **Holding** while the host is held, **Error** or **Unsupported** when something is wrong, and **Off** when the mode is off.
 
 ![Keep Awake in the sidebar footer with its popover open, beside the mobile bottom sheet](images/sidebar-and-mobile.png)
 
 ![Keep Awake controls in the workspace header](images/workspace-menu.png)
+
+![Keep Awake above the composer with its popover open](images/above-composer.png)
 
 | Mode | Behaviour |
 | --- | --- |

@@ -2,6 +2,20 @@
 
 Versions match the npm package and the `keep-awake/v<version>` tags.
 
+## Unreleased
+
+### Added
+
+- Keep Awake can now sit above each agent's composer. A new **Show above the composer** switch in
+  **Settings → Plugins → Keep Awake → Placement** adds a pill to the composer track with the
+  current mode icon and live hold status (**Holding**, **Error**, **Unsupported**, or
+  **Keep awake**); pressing it opens the same mode popover. It is off by default.
+
+### Changed
+
+- Requires Paseo 0.22.1 or later, up from 0.22.0, and updates `@getpaseo/plugin` and
+  `@getpaseo/client` to 0.22.1.
+
 ## 0.2.0 - 2026-12-22
 
 ### Added

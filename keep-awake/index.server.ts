@@ -64,6 +64,7 @@ export default function contribute(
   let settingsReady = false;
 
   const buildPlacement = (): KeepAwakePlacement => ({
+    showAboveComposer: settingsValues.showAboveComposer,
     showInSidebarFooter: settingsValues.showInSidebarFooter,
     showInSidebarHeader: settingsValues.showInSidebarHeader,
     showInWorkspaceHeader: settingsValues.showInWorkspaceHeader,
@@ -76,6 +77,7 @@ export default function contribute(
     const next = buildPlacement();
     if (
       lastPlacement !== null &&
+      lastPlacement.showAboveComposer === next.showAboveComposer &&
       lastPlacement.showInSidebarFooter === next.showInSidebarFooter &&
       lastPlacement.showInSidebarHeader === next.showInSidebarHeader &&
       lastPlacement.showInWorkspaceHeader === next.showInWorkspaceHeader

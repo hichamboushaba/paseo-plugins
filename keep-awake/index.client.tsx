@@ -1,4 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { createKeepAwakeComposerPill } from "./client/composer-pill.js";
 import { createHeaderButtons } from "./client/header-buttons.js";
 import { KeepAwakeIcon } from "./client/keep-awake-icon.js";
 import { collectAllPages } from "./client/list-all.js";
@@ -51,6 +52,7 @@ export default function contribute(client: PluginClientContext) {
   // Wrapped in an arrow so the call keeps its receiver regardless of how the
   // host implements openSettings.
   const modePopover = createKeepAwakeModePopover((id) => client.openSettings(id));
+  const composerPill = createKeepAwakeComposerPill(modePopover);
   const sidebarItem = createKeepAwakeSidebarItem(modePopover);
 
   const buttons = createHeaderButtons({
@@ -152,6 +154,12 @@ export default function contribute(client: PluginClientContext) {
   }
 
   const placements = createPlacementController({
+    addAboveComposer: () =>
+      client.addComposerPillItem({
+        id: "keep-awake-composer",
+        title: "Keep awake",
+        Component: composerPill,
+      }),
     addSidebarFooter: () =>
       client.addSidebarFooterItem({
         id: "keep-awake-footer",
@@ -180,6 +188,7 @@ export default function contribute(client: PluginClientContext) {
     }
     try {
       placements.apply({
+        showAboveComposer: DEFAULT_SETTINGS.showAboveComposer,
         showInSidebarFooter: DEFAULT_SETTINGS.showInSidebarFooter,
         showInSidebarHeader: DEFAULT_SETTINGS.showInSidebarHeader,
         showInWorkspaceHeader: DEFAULT_SETTINGS.showInWorkspaceHeader,

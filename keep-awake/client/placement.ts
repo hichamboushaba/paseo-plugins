@@ -3,6 +3,7 @@ import type { KeepAwakePlacement } from "../shared/status.js";
 export type PlacementCleanup = () => void | Promise<void>;
 
 export interface PlacementHost {
+  addAboveComposer(): PlacementCleanup;
   addSidebarFooter(): PlacementCleanup;
   addSidebarHeader(): PlacementCleanup;
   startWorkspaceHeader(): void;
@@ -15,18 +16,20 @@ export interface PlacementController {
   /** Remove every active registration and stop the workspace header loop. Safe to call twice. */
   clear(): Promise<void>;
   readonly disposed: boolean;
+  readonly aboveComposerActive: boolean;
   readonly sidebarFooterActive: boolean;
   readonly sidebarHeaderActive: boolean;
   readonly workspaceHeaderActive: boolean;
 }
 
 /**
- * Owns the three independent Keep Awake placements. Nothing is registered until the first
+ * Owns the four independent Keep Awake placements. Nothing is registered until the first
  * placement snapshot arrives (from the server's placement subscription), so a disabled
  * placement never flashes on screen before its first value lands. A closure, not a class,
  * for the same Hermes reason as createHeaderButtons.
  */
 export function createPlacementController(host: PlacementHost): PlacementController {
+  let composerCleanup: PlacementCleanup | null = null;
   let footerCleanup: PlacementCleanup | null = null;
   let headerCleanup: PlacementCleanup | null = null;
   let workspaceActive = false;
@@ -60,6 +63,14 @@ export function createPlacementController(host: PlacementHost): PlacementControl
       if (disposed) {
         return;
       }
+      if (placement.showAboveComposer && composerCleanup === null) {
+        composerCleanup = host.addAboveComposer();
+      } else if (!placement.showAboveComposer && composerCleanup !== null) {
+        const cleanup = composerCleanup;
+        composerCleanup = null;
+        void runCleanup(cleanup);
+      }
+
       if (placement.showInSidebarFooter && footerCleanup === null) {
         footerCleanup = host.addSidebarFooter();
       } else if (!placement.showInSidebarFooter && footerCleanup !== null) {
@@ -89,15 +100,25 @@ export function createPlacementController(host: PlacementHost): PlacementControl
         return;
       }
       disposed = true;
+      const composer = composerCleanup;
       const footer = footerCleanup;
       const header = headerCleanup;
+      composerCleanup = null;
       footerCleanup = null;
       headerCleanup = null;
-      await Promise.all([runCleanup(footer), runCleanup(header), stopWorkspace()]);
+      await Promise.all([
+        runCleanup(composer),
+        runCleanup(footer),
+        runCleanup(header),
+        stopWorkspace(),
+      ]);
     },
 
     get disposed(): boolean {
       return disposed;
+    },
+    get aboveComposerActive(): boolean {
+      return composerCleanup !== null;
     },
     get sidebarFooterActive(): boolean {
       return footerCleanup !== null;

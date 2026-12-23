@@ -374,7 +374,7 @@ test("a pending settings read that resolves after cleanup does not spawn", async
 
   // The startup settings read was still pending when cleanup() ran; simulate it resolving
   // afterwards with a mode that would definitely try to hold if apply() were still reachable.
-  resolveSettings({ status: "ready", revision: "1", values: { mode: "always", keepDisplayAwake: false, customCommand: "", showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
+  resolveSettings({ status: "ready", revision: "1", values: { mode: "always", keepDisplayAwake: false, customCommand: "", showAboveComposer: false, showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
   await flushMicrotasks();
 
   assert.equal(calls.length, 0);
@@ -391,13 +391,13 @@ test("a settings update delivered via subscribe before read() resolves is not ov
   try {
     // subscribe() delivers a ready "always" state while the startup read() promise is still
     // pending.
-    publishSettings({ status: "ready", revision: "2", values: { mode: "always", keepDisplayAwake: false, customCommand: "", showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
+    publishSettings({ status: "ready", revision: "2", values: { mode: "always", keepDisplayAwake: false, customCommand: "", showAboveComposer: false, showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
     assert.equal(suppressor.active, true);
     assert.equal(calls.length, 1);
 
     // The startup read() finally resolves with a stale "off" snapshot taken before the
     // subscription update above -- it must not clobber the newer value.
-    resolveSettings({ status: "ready", revision: "1", values: { mode: "off", keepDisplayAwake: false, customCommand: "", showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
+    resolveSettings({ status: "ready", revision: "1", values: { mode: "off", keepDisplayAwake: false, customCommand: "", showAboveComposer: false, showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
     await flushMicrotasks();
 
     assert.equal(suppressor.active, true);
@@ -497,10 +497,10 @@ test("off during the delay releases at once, and switching back to auto does not
   assert.equal(children.length, 1);
   assert.equal(children[0]?.killed, false);
 
-  publishSettings({ status: "ready", revision: "2", values: { mode: "off", keepDisplayAwake: false, customCommand: "", showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
+  publishSettings({ status: "ready", revision: "2", values: { mode: "off", keepDisplayAwake: false, customCommand: "", showAboveComposer: false, showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
   assert.equal(children[0]?.killed, true);
 
-  publishSettings({ status: "ready", revision: "3", values: { mode: "auto", keepDisplayAwake: false, customCommand: "", showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
+  publishSettings({ status: "ready", revision: "3", values: { mode: "auto", keepDisplayAwake: false, customCommand: "", showAboveComposer: false, showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
   t.mock.timers.tick(RELEASE_GRACE_MS);
   assert.equal(calls.length, 1);
 });
@@ -621,7 +621,7 @@ test("status subscription pushes an initial snapshot, live updates, and countdow
   assert.equal(subscription.latest().holdReason, "releasing in 45 s");
 
   const countBeforeOff = subscription.events.length;
-  publishSettings({ status: "ready", revision: "2", values: { mode: "off", keepDisplayAwake: false, customCommand: "", showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
+  publishSettings({ status: "ready", revision: "2", values: { mode: "off", keepDisplayAwake: false, customCommand: "", showAboveComposer: false, showInSidebarFooter: false, showInSidebarHeader: false, showInWorkspaceHeader: true } });
   assert.equal(subscription.events.length, countBeforeOff + 1);
   assert.equal(subscription.latest().holdReason, null);
   assert.equal(subscription.latest().holding, false);
@@ -779,6 +779,7 @@ test("placement subscription pushes initial values, pushes on placement changes 
         mode: "auto",
         keepDisplayAwake: false,
         customCommand: "",
+        showAboveComposer: false,
         showInSidebarFooter: false,
         showInSidebarHeader: false,
         showInWorkspaceHeader: true,
@@ -788,6 +789,7 @@ test("placement subscription pushes initial values, pushes on placement changes 
     // Initial placement is pushed immediately once settings are ready.
     assert.equal(subscription.events.length, 1);
     assert.deepEqual(subscription.latest(), {
+      showAboveComposer: false,
       showInSidebarFooter: false,
       showInSidebarHeader: false,
       showInWorkspaceHeader: true,
@@ -801,6 +803,7 @@ test("placement subscription pushes initial values, pushes on placement changes 
         mode: "always",
         keepDisplayAwake: false,
         customCommand: "",
+        showAboveComposer: false,
         showInSidebarFooter: false,
         showInSidebarHeader: false,
         showInWorkspaceHeader: true,
@@ -816,6 +819,7 @@ test("placement subscription pushes initial values, pushes on placement changes 
         mode: "always",
         keepDisplayAwake: true,
         customCommand: "",
+        showAboveComposer: false,
         showInSidebarFooter: false,
         showInSidebarHeader: false,
         showInWorkspaceHeader: true,
@@ -831,15 +835,17 @@ test("placement subscription pushes initial values, pushes on placement changes 
         mode: "always",
         keepDisplayAwake: true,
         customCommand: "",
+        showAboveComposer: true,
         showInSidebarFooter: false,
-        showInSidebarHeader: true,
+        showInSidebarHeader: false,
         showInWorkspaceHeader: true,
       },
     });
     assert.equal(subscription.events.length, 2);
     assert.deepEqual(subscription.latest(), {
+      showAboveComposer: true,
       showInSidebarFooter: false,
-      showInSidebarHeader: true,
+      showInSidebarHeader: false,
       showInWorkspaceHeader: true,
     });
 
@@ -851,8 +857,9 @@ test("placement subscription pushes initial values, pushes on placement changes 
         mode: "off",
         keepDisplayAwake: true,
         customCommand: "",
+        showAboveComposer: true,
         showInSidebarFooter: false,
-        showInSidebarHeader: true,
+        showInSidebarHeader: false,
         showInWorkspaceHeader: true,
       },
     });
@@ -867,6 +874,7 @@ test("placement subscription pushes initial values, pushes on placement changes 
         mode: "off",
         keepDisplayAwake: true,
         customCommand: "",
+        showAboveComposer: false,
         showInSidebarFooter: false,
         showInSidebarHeader: false,
         showInWorkspaceHeader: true,
@@ -898,6 +906,7 @@ test("a placement subscriber that arrives before settings load gets only the loa
         mode: "auto",
         keepDisplayAwake: false,
         customCommand: "",
+        showAboveComposer: true,
         showInSidebarFooter: false,
         showInSidebarHeader: true,
         showInWorkspaceHeader: false,
@@ -906,9 +915,10 @@ test("a placement subscriber that arrives before settings load gets only the loa
     await flushMicrotasks();
 
     // Exactly one push, carrying the loaded placement rather than the defaults
-    // (footer false / header false / workspace true).
+    // (composer true / footer false / header true / workspace false).
     assert.equal(subscription.events.length, 1);
     assert.deepEqual(subscription.latest(), {
+      showAboveComposer: true,
       showInSidebarFooter: false,
       showInSidebarHeader: true,
       showInWorkspaceHeader: false,
@@ -935,6 +945,7 @@ test("a placement subscriber waiting on a settings read that rejects still gets 
 
     assert.equal(subscription.events.length, 1);
     assert.deepEqual(subscription.latest(), {
+      showAboveComposer: false,
       showInSidebarFooter: false,
       showInSidebarHeader: false,
       showInWorkspaceHeader: true,
