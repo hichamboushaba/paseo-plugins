@@ -244,6 +244,7 @@ export interface HiddenProjectRow extends BaseRow {
   depth: 1;
   name: string;
   iconRef: ProjectRef;
+  defaultRef: ProjectRef;
   hiddenKeys: string[];
 }
 

@@ -48,6 +48,7 @@ export interface HiddenProjectSummary {
   key: string;
   name: string;
   iconRef: ProjectRef;
+  defaultRef: ProjectRef;
   placementKeys: string[];
 }
 
@@ -178,11 +179,25 @@ export function getHiddenProjects(
       key: entry.key,
       name: entry.name,
       iconRef: resolveIconRef(defaultPlacement, entry.placements),
+      defaultRef: defaultPlacement.ref,
       placementKeys: [...allKeys],
     });
   }
   summaries.sort((a, b) => a.name.localeCompare(b.name) || compareKeys(a.key, b.key));
   return summaries;
+}
+
+export function getHiddenKeysForWorkspace(
+  hiddenProjects: readonly HiddenProjectSummary[],
+  workspaceProjectKey: string,
+): string[] {
+  if (workspaceProjectKey.length === 0) return [];
+  for (const summary of hiddenProjects) {
+    if (summary.placementKeys.includes(workspaceProjectKey)) {
+      return [...summary.placementKeys];
+    }
+  }
+  return [];
 }
 
 function hasUsableIconRevision(revision: string | null): revision is string {
@@ -613,6 +628,75 @@ export function buildRows(input: BuildRowsInput): Row[] {
     }
   }
 
+  const standaloneWorkspaces = workspacesByProject.get("") ?? [];
+  if (standaloneWorkspaces.length > 0) {
+    const standaloneThreads: Thread[] = [];
+    const standaloneEmpty: Workspace[] = [];
+    const standaloneStates: ThreadState[] = [];
+    const standaloneThreadKeys = new Set<string>();
+    const standaloneEmptyKeys = new Set<string>();
+
+    for (const workspace of standaloneWorkspaces) {
+      const wsThreads = unpinnedTopLevelByWorkspace.get(workspace.key) ?? [];
+      if (wsThreads.length > 0) {
+        for (const thread of wsThreads) {
+          standaloneThreads.push(thread);
+          collectSubtree(thread, false, standaloneStates, standaloneThreadKeys);
+        }
+      } else if (!anyThreadInWorkspace.has(workspace.key)) {
+        standaloneEmpty.push(workspace);
+        standaloneEmptyKeys.add(workspace.key);
+      }
+    }
+
+    const standaloneCount = standaloneThreads.length + standaloneEmpty.length;
+    if (standaloneCount > 0) {
+      standaloneThreads.sort((a, b) => compareSibling(a, b, true));
+      standaloneEmpty.sort(
+        (a, b) => workspaceName(a).localeCompare(workspaceName(b)) || compareKeys(a.key, b.key),
+      );
+      const standaloneCollapsed = collapsed.has("no_project");
+      const standaloneSelected =
+        standaloneCollapsed &&
+        ((active !== null && standaloneThreadKeys.has(active)) ||
+          (activeWorkspace !== null && standaloneEmptyKeys.has(activeWorkspace)));
+
+      rows.push({
+        kind: "no_project",
+        key: "no_project",
+        depth: 0,
+        entry: null,
+        group: null,
+        collapsed: standaloneCollapsed,
+        state: standaloneCollapsed ? mostUrgentState(standaloneStates) : "none",
+        selected: standaloneSelected,
+        count: standaloneCount,
+      });
+
+      if (!standaloneCollapsed) {
+        for (const thread of standaloneThreads) {
+          emitThread(thread, 1, null, null, false, false, true);
+        }
+        for (const workspace of standaloneEmpty) {
+          rows.push({
+            kind: "workspace",
+            key: `workspace:${workspace.key}`,
+            depth: 1,
+            entry: null,
+            group: null,
+            workspace,
+            name: workspaceName(workspace),
+            empty: true,
+            pullRequest: pullRequests[workspace.key] ?? null,
+            collapsed: false,
+            state: "none",
+            selected: activeWorkspace !== null && activeWorkspace === workspace.key,
+          });
+        }
+      }
+    }
+  }
+
   const { allEntries, entryByPlacementKey } = mergeProjectEntries(projects, hosts, projectKeys);
 
   const placementDataByKey = new Map<string, PlacementData>();
@@ -993,75 +1077,6 @@ export function buildRows(input: BuildRowsInput): Row[] {
     emitEntry(entry, 0, null);
   }
 
-  const standaloneWorkspaces = workspacesByProject.get("") ?? [];
-  if (standaloneWorkspaces.length > 0) {
-    const standaloneThreads: Thread[] = [];
-    const standaloneEmpty: Workspace[] = [];
-    const standaloneStates: ThreadState[] = [];
-    const standaloneThreadKeys = new Set<string>();
-    const standaloneEmptyKeys = new Set<string>();
-
-    for (const workspace of standaloneWorkspaces) {
-      const wsThreads = unpinnedTopLevelByWorkspace.get(workspace.key) ?? [];
-      if (wsThreads.length > 0) {
-        for (const thread of wsThreads) {
-          standaloneThreads.push(thread);
-          collectSubtree(thread, false, standaloneStates, standaloneThreadKeys);
-        }
-      } else if (!anyThreadInWorkspace.has(workspace.key)) {
-        standaloneEmpty.push(workspace);
-        standaloneEmptyKeys.add(workspace.key);
-      }
-    }
-
-    const standaloneCount = standaloneThreads.length + standaloneEmpty.length;
-    if (standaloneCount > 0) {
-      standaloneThreads.sort((a, b) => compareSibling(a, b, true));
-      standaloneEmpty.sort(
-        (a, b) => workspaceName(a).localeCompare(workspaceName(b)) || compareKeys(a.key, b.key),
-      );
-      const standaloneCollapsed = collapsed.has("no_project");
-      const standaloneSelected =
-        standaloneCollapsed &&
-        ((active !== null && standaloneThreadKeys.has(active)) ||
-          (activeWorkspace !== null && standaloneEmptyKeys.has(activeWorkspace)));
-
-      rows.push({
-        kind: "no_project",
-        key: "no_project",
-        depth: 0,
-        entry: null,
-        group: null,
-        collapsed: standaloneCollapsed,
-        state: standaloneCollapsed ? mostUrgentState(standaloneStates) : "none",
-        selected: standaloneSelected,
-        count: standaloneCount,
-      });
-
-      if (!standaloneCollapsed) {
-        for (const thread of standaloneThreads) {
-          emitThread(thread, 1, null, null, false, false, true);
-        }
-        for (const workspace of standaloneEmpty) {
-          rows.push({
-            kind: "workspace",
-            key: `workspace:${workspace.key}`,
-            depth: 1,
-            entry: null,
-            group: null,
-            workspace,
-            name: workspaceName(workspace),
-            empty: true,
-            pullRequest: pullRequests[workspace.key] ?? null,
-            collapsed: false,
-            state: "none",
-            selected: activeWorkspace !== null && activeWorkspace === workspace.key,
-          });
-        }
-      }
-    }
-  }
-
   if (hiddenProjects.length > 0) {
     const open = input.hiddenSectionOpen === true;
     rows.push({
@@ -1083,6 +1098,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
           group: null,
           name: entry.name,
           iconRef: entry.iconRef,
+          defaultRef: entry.defaultRef,
           hiddenKeys: entry.placementKeys,
         });
       }

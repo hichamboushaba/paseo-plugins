@@ -49,7 +49,7 @@ export interface GetMenuItemsOptions {
 export type ArchiveDecision =
   | { kind: "immediate" }
   | { kind: "confirm"; running: boolean; sameWorkspaceSubagents: number }
-  | { kind: "worktree_last"; running: boolean; sameWorkspaceSubagents: number };
+  | { kind: "workspace_last"; running: boolean; sameWorkspaceSubagents: number };
 
 function moveItems(options: GetMenuItemsOptions): MenuItem[] {
   if (options.canDrag || options.isSearching) return [];
@@ -218,21 +218,40 @@ export function collectCascadeArchivedKeys(
   return archivedKeys;
 }
 
+function isLiveThread(thread: Thread, threadByKey: ReadonlyMap<string, Thread>): boolean {
+  const visited = new Set<string>();
+  let current: Thread | undefined = thread;
+  while (current) {
+    if (current.background || visited.has(current.key)) return false;
+    visited.add(current.key);
+    if (current.parentKey === null) return true;
+    current = threadByKey.get(current.parentKey);
+  }
+  return false;
+}
+
 export function getArchiveDecision(
   thread: Thread,
   threads: readonly Thread[],
   workspace: Workspace,
 ): ArchiveDecision {
   const archivedKeys = collectCascadeArchivedKeys(thread, threads, workspace.key);
+  const threadByKey = new Map<string, Thread>();
+  for (const candidate of threads) {
+    threadByKey.set(candidate.key, candidate);
+  }
 
   const sameWorkspaceSubagents = archivedKeys.size - 1;
   const running = isRunning(thread);
   const hasOtherThreadInWorkspace = threads.some(
-    (candidate) => candidate.workspaceKey === workspace.key && !archivedKeys.has(candidate.key),
+    (candidate) =>
+      candidate.workspaceKey === workspace.key &&
+      !archivedKeys.has(candidate.key) &&
+      isLiveThread(candidate, threadByKey),
   );
 
-  if (workspace.kind === "worktree" && !hasOtherThreadInWorkspace) {
-    return { kind: "worktree_last", running, sameWorkspaceSubagents };
+  if (!hasOtherThreadInWorkspace) {
+    return { kind: "workspace_last", running, sameWorkspaceSubagents };
   }
   if (running || sameWorkspaceSubagents > 0) {
     return { kind: "confirm", running, sameWorkspaceSubagents };

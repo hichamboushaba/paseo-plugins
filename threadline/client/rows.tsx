@@ -2609,6 +2609,8 @@ const HiddenProjectRowView = memo(function HiddenProjectRowView({
   dropPosition,
   theme,
   fontSizes,
+  onPress,
+  onNewThread,
   onUnhideProject,
   onRegisterRow,
 }: {
@@ -2625,6 +2627,8 @@ const HiddenProjectRowView = memo(function HiddenProjectRowView({
   dropPosition: DropPosition;
   theme: PluginTheme;
   fontSizes: FontSizes;
+  onPress: (rowKey: string) => void;
+  onNewThread?: (rowKey: string) => void;
   onUnhideProject?: (hiddenKeys: readonly string[]) => void;
   onRegisterRow?: (node: unknown, key: string, draggable: boolean) => void;
 }) {
@@ -2632,6 +2636,7 @@ const HiddenProjectRowView = memo(function HiddenProjectRowView({
   const [buttonHovered, setButtonHovered] = useState(false);
   const height = rowBaseHeight(compact, density);
   const chipActive = !compact && (hovered || buttonHovered);
+  const showAdd = Boolean(onNewThread) && (compact || (IS_WEB && hovered));
   const chipBg = compact
     ? theme.colors.surface1
     : chipActive
@@ -2643,6 +2648,10 @@ const HiddenProjectRowView = memo(function HiddenProjectRowView({
   const chipColor =
     compact || chipActive ? theme.colors.foreground : theme.colors.foregroundMuted;
   const chipOpacity = compact || chipActive ? 1 : 0.72;
+
+  const handleNewThread = useCallback(() => {
+    onNewThread?.(rowKey);
+  }, [onNewThread, rowKey]);
 
   const handleShow = useCallback(
     (event?: { stopPropagation?: () => void }) => {
@@ -2696,6 +2705,16 @@ const HiddenProjectRowView = memo(function HiddenProjectRowView({
           {name}
         </Text>
         <View style={[styles.trailing, compact ? styles.trailingCompact : undefined]}>
+          {showAdd ? (
+            <ActionIconButton
+              iconName="Plus"
+              label={`New thread in ${name}`}
+              color={theme.colors.foregroundMuted}
+              hoverBg={theme.colors.surface2}
+              compact={compact}
+              onPress={handleNewThread}
+            />
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Show ${name}`}
@@ -3120,6 +3139,8 @@ export function SidebarRowItem({
           dropPosition={dropPosition}
           theme={theme}
           fontSizes={fontSizes}
+          onPress={onPress}
+          onNewThread={onNewThread}
           onUnhideProject={onUnhideProject}
           onRegisterRow={onRegisterRow}
         />

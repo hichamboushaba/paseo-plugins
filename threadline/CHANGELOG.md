@@ -2,6 +2,16 @@
 
 Versions match the npm package and the `threadline/v<version>` tags.
 
+## Unreleased
+
+### Changed
+
+- Moved standalone **No project** chats directly below **Pinned**.
+- Hidden projects can now start new threads from their **+** button, and starting a thread in a
+  hidden project (including from Paseo's composer) unhides it automatically.
+- Archiving the last thread in any workspace now offers to archive the workspace too, ignoring
+  hidden or orphaned threads.
+
 ## 0.1.0 - 2026-12-21
 
 ### Added

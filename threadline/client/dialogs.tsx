@@ -213,6 +213,7 @@ export function DeleteGroupBody({
 export function ArchiveThreadBody({
   threadTitle,
   workspaceName,
+  workspaceKind,
   decision,
   cancelLabel,
   theme,
@@ -223,6 +224,7 @@ export function ArchiveThreadBody({
 }: {
   threadTitle: string;
   workspaceName: string;
+  workspaceKind: Workspace["kind"];
   decision: ArchivePromptDecision;
   cancelLabel: string;
   theme: PluginTheme;
@@ -236,20 +238,22 @@ export function ArchiveThreadBody({
     decision.sameWorkspaceSubagents,
   );
 
-  if (decision.kind === "worktree_last") {
+  if (decision.kind === "workspace_last") {
     return (
       <View style={styles.body}>
         <Text style={[styles.message, { color: theme.colors.foreground, fontSize: fontSizes.md }]}>
-          "{threadTitle}" is the last thread in worktree "{workspaceName}".
+          "{threadTitle}" is the last thread in workspace "{workspaceName}".
         </Text>
         {consequences ? (
           <Text style={[styles.message, { color: theme.colors.foreground, fontSize: fontSizes.sm }]}>
             {consequences}
           </Text>
         ) : null}
-        <Text style={[styles.note, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
-          {WORKTREE_ARCHIVE_NOTE}
-        </Text>
+        {workspaceKind === "worktree" ? (
+          <Text style={[styles.note, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
+            {WORKTREE_ARCHIVE_NOTE}
+          </Text>
+        ) : null}
         <View style={styles.stackedActions}>
           <Pressable
             accessibilityRole="button"
@@ -681,8 +685,8 @@ function getDialogTitle(dialog: DialogState | null): string {
     case "delete_group":
       return "Delete group";
     case "archive_thread":
-      return dialog.decision.kind === "worktree_last"
-        ? "Archive last thread in worktree?"
+      return dialog.decision.kind === "workspace_last"
+        ? "Archive last thread in workspace?"
         : "Archive thread?";
     case "archive_workspace":
       return "Archive workspace?";
@@ -784,6 +788,7 @@ export function DesktopDialogHost({
           <ArchiveThreadBody
             threadTitle={dialog.threadTitle}
             workspaceName={dialog.workspace.title ?? dialog.workspace.name}
+            workspaceKind={dialog.workspace.kind}
             decision={dialog.decision}
             cancelLabel="Cancel"
             theme={theme}

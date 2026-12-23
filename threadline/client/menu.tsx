@@ -284,8 +284,8 @@ function getSheetTitle(
     case "delete_group":
       return "Delete group";
     case "archive_thread":
-      return archiveDecision?.kind === "worktree_last"
-        ? "Archive last thread in worktree?"
+      return archiveDecision?.kind === "workspace_last"
+        ? "Archive last thread in workspace?"
         : "Archive thread?";
     case "archive_workspace":
       return "Archive workspace?";
@@ -842,6 +842,7 @@ export function RowMenu({
             <ArchiveThreadBody
               threadTitle={rowLabel}
               workspaceName={row.workspace.title ?? row.workspace.name}
+              workspaceKind={row.workspace.kind}
               decision={archiveDecision}
               cancelLabel="Cancel"
               theme={theme}

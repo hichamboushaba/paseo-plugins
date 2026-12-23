@@ -573,6 +573,7 @@ describe("metrics", () => {
       group: null,
       name: "Hidden App",
       iconRef: project.ref,
+      defaultRef: project.ref,
       hiddenKeys: [project.key],
     };
     const rows = [hiddenSection, hiddenProject];

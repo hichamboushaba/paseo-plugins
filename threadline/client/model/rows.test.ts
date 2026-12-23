@@ -8,7 +8,7 @@ import {
   makeThread,
   makeWorkspace,
 } from "./fixtures.js";
-import { buildRows, getHiddenProjects } from "./rows.js";
+import { buildRows, getHiddenKeysForWorkspace, getHiddenProjects } from "./rows.js";
 import type { PullRequest } from "./types.js";
 
 const pr: PullRequest = {
@@ -335,6 +335,7 @@ describe("hidden projects", () => {
         key: `${pAlpha.key}|${pAlphaMini.key}`,
         name: "Alpha",
         iconRef: pAlpha.ref,
+        defaultRef: pAlpha.ref,
         placementKeys: [pAlpha.key, pAlphaMini.key],
       },
     ]);
@@ -352,9 +353,16 @@ describe("hidden projects", () => {
         key: pRemote.key,
         name: "SharedApp",
         iconRef: pRemote.ref,
+        defaultRef: pRemote.ref,
         placementKeys: [pRemote.key, "offline-host:remote:shared-123"],
       },
     ]);
+    assert.deepEqual(getHiddenKeysForWorkspace(hidden, pRemote.key), [
+      pRemote.key,
+      "offline-host:remote:shared-123",
+    ]);
+    assert.deepEqual(getHiddenKeysForWorkspace(hidden, "h1:other"), []);
+    assert.deepEqual(getHiddenKeysForWorkspace(hidden, ""), []);
   });
 
   it("omits hidden_section when no projects are hidden, collapses by default, and emits flat quiet depth-1 rows when open", () => {
@@ -438,6 +446,7 @@ describe("hidden projects", () => {
     if (firstHidden.kind === "hidden_project") {
       assert.equal(firstHidden.name, "Alpha Hidden");
       assert.deepEqual(firstHidden.iconRef, pHidden1Online.ref);
+      assert.deepEqual(firstHidden.defaultRef, pHidden1Online.ref);
       assert.deepEqual(firstHidden.hiddenKeys, [pHidden1Online.key, pHidden1.key]);
     }
   });
@@ -1413,7 +1422,7 @@ describe("per-project empty workspace fold", () => {
 });
 
 describe("No project section for standalone chats", () => {
-  it("lists unpinned standalone chats and empty standalone workspaces between projects and hidden", () => {
+  it("lists unpinned standalone chats and empty standalone workspaces at the top below pinned", () => {
     const p = makeProject("p1", "h1", { name: "Alpha" });
     const wProj = makeWorkspace("wProj", p.key, "h1");
     const tProj = makeThread("tProj", wProj.key, "h1", { title: "Project task" });
@@ -1437,12 +1446,12 @@ describe("No project section for standalone chats", () => {
     assert.deepEqual(
       rows.map((r) => `${r.kind}:${r.key}@${r.depth}`),
       [
-        `project:project:${p.key}@0`,
-        `thread:${tProj.key}@1`,
         "no_project:no_project@0",
         `thread:${tSolo2.key}@1`,
         `thread:${tSolo1.key}@1`,
         `workspace:workspace:${wEmptySolo.key}@1`,
+        `project:project:${p.key}@0`,
+        `thread:${tProj.key}@1`,
         "hidden_section:hidden@0",
       ],
     );

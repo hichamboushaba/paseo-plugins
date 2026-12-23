@@ -112,7 +112,7 @@ import {
 } from "./model/layout.js";
 import { buildRemoveProjectInfo, type RemoveProjectInfo } from "./model/project-ops.js";
 import { pickAdjacentThread, pickNextAttentionThread } from "./model/navigation.js";
-import { buildRows, getHiddenProjects } from "./model/rows.js";
+import { buildRows, getHiddenKeysForWorkspace, getHiddenProjects } from "./model/rows.js";
 import { filterRowsForSearch } from "./model/search.js";
 import { nestThreads } from "./model/threads.js";
 import type { BuildRowsInput, HeldReadStatus, Project, Row, Thread, Workspace } from "./model/types.js";
@@ -138,6 +138,7 @@ import {
 const IS_WEB = Platform.OS === "web";
 const RENAME_TIMEOUT_MS = 10_000;
 const REMOVE_PROJECT_TIMEOUT_MS = 60_000;
+const THREAD_START_CLOCK_SKEW_MS = 2_000;
 
 function computeOffscreen(
   rowIndex: number,
@@ -365,6 +366,8 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const prevActiveKeyRef = useRef<string | null>(null);
   const revealedForActiveRef = useRef<string | null>(null);
   const prevShowSearchRef = useRef(layout.showSearch);
+  const mountedAtRef = useRef(Date.now());
+  const knownThreadKeysRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     if (prevShowSearchRef.current && !layout.showSearch) {
@@ -485,6 +488,32 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     }
     return keys;
   }, [hiddenProjects]);
+
+  useEffect(() => {
+    const known = knownThreadKeysRef.current;
+    if (known === null) {
+      knownThreadKeysRef.current = new Set(threads.map((thread) => thread.key));
+      return;
+    }
+    const workspaceByKey = new Map<string, Workspace>();
+    for (const workspace of workspaces) {
+      if (!workspace.background) workspaceByKey.set(workspace.key, workspace);
+    }
+    const keysToUnhide = new Set<string>();
+    for (const thread of threads) {
+      if (known.has(thread.key)) continue;
+      const workspace = workspaceByKey.get(thread.workspaceKey);
+      if (!workspace) continue;
+      known.add(thread.key);
+      if (thread.createdAt < mountedAtRef.current - THREAD_START_CLOCK_SKEW_MS) continue;
+      for (const key of getHiddenKeysForWorkspace(hiddenProjects, workspace.projectKey)) {
+        keysToUnhide.add(key);
+      }
+    }
+    if (keysToUnhide.size > 0) {
+      edit((current) => unhideProject(current, [...keysToUnhide]));
+    }
+  }, [threads, workspaces, hiddenProjects, edit]);
 
   const attentionCounts = useMemo(
     () => computeAttentionCounts(threads, workspaces, projects, projectKeys, layout, hosts),
@@ -1045,6 +1074,16 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const result = startNewThreadForProject({
           navigation,
           projectRef: row.placement.ref,
+          hosts: hostsRef.current,
+          dismiss,
+        });
+        if (!result.ok) toast.error(result.error);
+        return;
+      }
+      if (row.kind === "hidden_project") {
+        const result = startNewThreadForProject({
+          navigation,
+          projectRef: row.defaultRef,
           hosts: hostsRef.current,
           dismiss,
         });

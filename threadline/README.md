@@ -103,7 +103,10 @@ configured from either the sidebar's **Display** button or **Settings → Thread
 - Supports **Hide from sidebar** from the project menu, with a collapsible **Hidden**
   section at the bottom of the sidebar to restore individual projects (**Show**)
   or restore all at once (**Show all**). Pinned threads in a hidden project stay
-  in **Pinned**.
+  in **Pinned**. Hidden projects can still start new threads from their **+**
+  button, and starting a thread in a hidden project (including from Paseo's
+  composer) unhides the project automatically.
+- Lists **No project** standalone chats at the top, directly below **Pinned**.
 - Folds empty workspaces under a collapsible **empty workspaces** row within each
   project/host (expanded automatically while searching or filtering).
 - Supports **attention filter chips** below the search bar to filter threads
@@ -134,6 +137,8 @@ configured from either the sidebar's **Display** button or **Settings → Thread
     `uncommitted`, `unpushed`), preselection chips, cancellation, and
     skipped/failure summaries.
   - **Copy branch** and **Copy path** actions in thread and workspace menus.
+  - Prompts to archive the workspace when archiving its last thread, ignoring
+    hidden or orphaned threads.
   - **Collapse all / Expand all** toggle in the header (disabled while
     searching or filtering).
 

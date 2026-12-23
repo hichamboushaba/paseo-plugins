@@ -254,6 +254,7 @@ describe("getMenuItems", () => {
       group: null,
       name: "Hidden",
       iconRef: { kind: "project" as const, key: "h1:p1", hostId: "h1", id: "p1" },
+      defaultRef: { kind: "project" as const, key: "h1:p1", hostId: "h1", id: "p1" },
       hiddenKeys: ["h1:p1"],
     };
     assert.deepEqual(getMenuItems(pinned, { canDrag: false }), []);
@@ -284,16 +285,38 @@ describe("getArchiveDecision", () => {
   const worktree = makeWorkspace("wt1", "h1:p1", "h1", { kind: "worktree" });
   const otherWorktree = makeWorkspace("wt2", "h1:p1", "h1", { kind: "worktree" });
 
-  it("returns worktree_last for the only thread in a worktree", () => {
+  it("returns workspace_last for the only thread in a worktree", () => {
     const thread = makeThread("t1", worktree.key, "h1");
     assert.deepEqual(getArchiveDecision(thread, [thread], worktree), {
-      kind: "worktree_last",
+      kind: "workspace_last",
       running: false,
       sameWorkspaceSubagents: 0,
     });
   });
 
-  it("does not ask worktree question when another thread is in the worktree", () => {
+  it("returns workspace_last for the only thread in a no-project directory workspace", () => {
+    const directory = makeWorkspace("dir1", "", "h1", { kind: "directory" });
+    const thread = makeThread("t1", directory.key, "h1");
+    assert.deepEqual(getArchiveDecision(thread, [thread], directory), {
+      kind: "workspace_last",
+      running: false,
+      sameWorkspaceSubagents: 0,
+    });
+  });
+
+  it("ignores orphan threads in the workspace when deciding the last thread", () => {
+    const thread = makeThread("t1", worktree.key, "h1");
+    const orphan = makeThread("orphan", worktree.key, "h1", {
+      parentKey: "h1:missing-parent",
+    });
+    assert.deepEqual(getArchiveDecision(thread, [thread, orphan], worktree), {
+      kind: "workspace_last",
+      running: false,
+      sameWorkspaceSubagents: 0,
+    });
+  });
+
+  it("does not ask the workspace question when another thread is in the worktree", () => {
     const t1 = makeThread("t1", worktree.key, "h1");
     const t2 = makeThread("t2", worktree.key, "h1");
     assert.deepEqual(getArchiveDecision(t1, [t1, t2], worktree), { kind: "immediate" });
@@ -306,18 +329,18 @@ describe("getArchiveDecision", () => {
     });
   });
 
-  it("asks worktree_last when subagents at two levels are all archived with the parent", () => {
+  it("asks workspace_last when subagents at two levels are all archived with the parent", () => {
     const parent = makeThread("p", worktree.key, "h1");
     const child = makeThread("c", worktree.key, "h1", { parentKey: parent.key });
     const grandchild = makeThread("gc", worktree.key, "h1", { parentKey: child.key });
     assert.deepEqual(getArchiveDecision(parent, [parent, child, grandchild], worktree), {
-      kind: "worktree_last",
+      kind: "workspace_last",
       running: false,
       sameWorkspaceSubagents: 2,
     });
   });
 
-  it("does not ask worktree_last when a subagent in the worktree is open in a tab", () => {
+  it("does not ask workspace_last when a subagent in the worktree is open in a tab", () => {
     const parent = makeThread("p", worktree.key, "h1");
     const openChild = makeThread("c", worktree.key, "h1", {
       parentKey: parent.key,
@@ -344,7 +367,7 @@ describe("getArchiveDecision", () => {
       labels: { "paseo.open-agent-tab.desktop": "false" },
     });
     assert.deepEqual(getArchiveDecision(parent, [parent, child], worktree), {
-      kind: "worktree_last",
+      kind: "workspace_last",
       running: false,
       sameWorkspaceSubagents: 1,
     });
@@ -362,22 +385,26 @@ describe("getArchiveDecision", () => {
     );
   });
 
-  it("never asks worktree_last for local_checkout, checkout, or directory workspaces", () => {
+  it("asks workspace_last for local_checkout, checkout, and directory workspaces too", () => {
     for (const kind of ["local_checkout", "checkout", "directory"] as const) {
       const ws = makeWorkspace(`ws-${kind}`, "h1:p1", "h1", { kind });
       const idle = makeThread("t1", ws.key, "h1");
-      assert.deepEqual(getArchiveDecision(idle, [idle], ws), { kind: "immediate" });
+      assert.deepEqual(getArchiveDecision(idle, [idle], ws), {
+        kind: "workspace_last",
+        running: false,
+        sameWorkspaceSubagents: 0,
+      });
 
       const running = makeThread("t1", ws.key, "h1", { status: "running" });
       assert.deepEqual(getArchiveDecision(running, [running], ws), {
-        kind: "confirm",
+        kind: "workspace_last",
         running: true,
         sameWorkspaceSubagents: 0,
       });
 
       const sub = makeThread("s1", ws.key, "h1", { parentKey: idle.key });
       assert.deepEqual(getArchiveDecision(idle, [idle, sub], ws), {
-        kind: "confirm",
+        kind: "workspace_last",
         running: false,
         sameWorkspaceSubagents: 1,
       });

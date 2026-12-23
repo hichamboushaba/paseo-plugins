@@ -300,6 +300,7 @@ describe("resolveDrop", () => {
       group: null,
       name: "Hidden Alpha",
       iconRef: pA.ref,
+      defaultRef: pA.ref,
       hiddenKeys: [pA.key],
     };
     const rowsWithHidden = [...rows, hiddenSectionRow, hiddenProjectRow];
