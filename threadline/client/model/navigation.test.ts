@@ -24,6 +24,7 @@ function makeThreadRow(
     thread,
     workspace: ws,
     projectName: "Repo",
+    projectLabel: null,
     title: id,
     renameTarget: "thread",
     provider: "claude",
@@ -35,6 +36,7 @@ function makeThreadRow(
     pullRequest: null,
     ownsWorkspaceLine: false,
     subagents: null,
+    order: null,
   };
 }
 
@@ -51,6 +53,7 @@ function makeGroupRow(id: string): GroupRow {
     icon: null,
     count: 1,
     collapsed: false,
+    collapseKeys: [`group:${id}`],
     state: "none",
     selected: false,
   };

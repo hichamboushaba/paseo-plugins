@@ -5,7 +5,12 @@ import {
   type PluginSidebarViewProps,
   type ProjectRef,
 } from "@getpaseo/plugin/client";
-import { removeFoldedThreads, unpinThread, type LayoutEdit } from "./model/layout.js";
+import {
+  removeFoldedThreads,
+  removeFromOrder,
+  unpinThread,
+  type LayoutEdit,
+} from "./model/layout.js";
 import { pickProjectCommandWorkspaceId } from "./model/project-ops.js";
 import type { Host, Project, Thread, Workspace } from "./model/types.js";
 
@@ -107,8 +112,14 @@ export async function archiveThread(input: {
   try {
     await input.paseo.agents.ref(input.thread.ref).archive();
     const foldedKeys = input.foldedKeysToRemove ?? [input.thread.key];
+    const orderThreadKeys =
+      foldedKeys.includes(input.thread.key) ? foldedKeys : [input.thread.key, ...foldedKeys];
     input.editLayout((layout) =>
-      removeFoldedThreads(unpinThread(layout, input.thread.key), foldedKeys),
+      removeFromOrder(
+        removeFoldedThreads(unpinThread(layout, input.thread.key), foldedKeys),
+        [],
+        orderThreadKeys,
+      ),
     );
     return { ok: true };
   } catch (error) {
@@ -121,6 +132,7 @@ export async function archiveWorkspace(input: {
   workspace: Workspace;
   pinnedKeysToRemove: readonly string[];
   foldedKeysToRemove?: readonly string[];
+  threadKeysToRemove?: readonly string[];
   hosts: readonly Host[];
   editLayout: (edit: LayoutEdit) => void;
 }): Promise<ActionResult> {
@@ -132,16 +144,16 @@ export async function archiveWorkspace(input: {
       return { ok: false, error: result.error };
     }
     const foldedKeys = input.foldedKeysToRemove ?? [];
-    if (input.pinnedKeysToRemove.length > 0 || foldedKeys.length > 0) {
-      const toRemove = input.pinnedKeysToRemove;
-      input.editLayout((layout) => {
-        let next = layout;
-        for (const key of toRemove) {
-          next = unpinThread(next, key);
-        }
-        return removeFoldedThreads(next, foldedKeys);
-      });
-    }
+    const threadKeys = input.threadKeysToRemove ?? [];
+    const toRemove = input.pinnedKeysToRemove;
+    input.editLayout((layout) => {
+      let next = layout;
+      for (const key of toRemove) {
+        next = unpinThread(next, key);
+      }
+      next = removeFoldedThreads(next, foldedKeys);
+      return removeFromOrder(next, [input.workspace.key], threadKeys);
+    });
     return { ok: true };
   } catch (error) {
     return { ok: false, error: errorMessage(error) };

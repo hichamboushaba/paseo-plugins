@@ -1,8 +1,10 @@
 // Adapted from bb's thread list (https://github.com/get-bb/bb, MIT, Copyright (c) 2026 Michael Yong).
 import type { ProjectRef } from "@getpaseo/plugin/client";
-import type { GroupColor, Layout } from "../../shared/layout.js";
+import type { GroupColor, Layout, LayoutSort } from "../../shared/layout.js";
+import { collapseKey } from "./layout.js";
 import {
   compareKeys,
+  compareManualOrder,
   compareThreads,
   foldSubagents,
   mostUrgentState,
@@ -14,13 +16,41 @@ import {
 import type {
   BuildRowsInput,
   Host,
+  ManualOrderRef,
   Project,
   Row,
+  StatusBucket,
   SubagentSummary,
   Thread,
   ThreadState,
   Workspace,
 } from "./types.js";
+
+export const IDLE_VISIBLE_LIMIT = 10;
+
+const STATUS_BUCKETS: readonly { bucket: StatusBucket; label: string }[] = [
+  { bucket: "needs_you", label: "Needs you" },
+  { bucket: "running", label: "Running" },
+  { bucket: "waiting", label: "Waiting" },
+  { bucket: "unread", label: "Unread" },
+  { bucket: "idle", label: "Idle" },
+];
+
+function indexMap(keys: readonly string[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (let i = 0; i < keys.length; i += 1) {
+    if (!map.has(keys[i])) map.set(keys[i], i);
+  }
+  return map;
+}
+
+function statusBucketForState(state: ThreadState): StatusBucket {
+  if (state === "needs_input" || state === "failed") return "needs_you";
+  if (state === "running") return "running";
+  if (state === "waiting") return "waiting";
+  if (state === "unread") return "unread";
+  return "idle";
+}
 
 type PlacementItem =
   | { kind: "group"; workspace: Workspace; threads: Thread[] }
@@ -246,6 +276,13 @@ export function buildRows(input: BuildRowsInput): Row[] {
     held,
   } = input;
 
+  const mode = layout.groupBy;
+  const effectiveManual = layout.sort === "manual" && (mode === "project" || mode === "host");
+  const effectiveSort: LayoutSort = layout.sort === "manual" ? "updated" : layout.sort;
+  const effectiveUnreadFirst = mode === "status" || effectiveManual ? false : layout.unreadFirst;
+  const workspaceOrderIndex = indexMap(layout.workspaceOrder);
+  const threadOrderIndex = indexMap(layout.threadOrder);
+
   const hostById = new Map<string, { label: string; online: boolean }>();
   for (let i = 0; i < hosts.length; i += 1) {
     hostById.set(hosts[i].id, { label: hosts[i].label, online: hosts[i].online });
@@ -340,12 +377,26 @@ export function buildRows(input: BuildRowsInput): Row[] {
     compareThreads(
       left,
       right,
-      layout.sort,
-      layout.unreadFirst,
+      effectiveSort,
+      isTopLevel ? effectiveUnreadFirst : false,
       isTopLevel,
       held,
       (thread) => displayTitleForThread(thread, !isTopLevel).title,
     );
+
+  const compareStandalone = (left: Thread, right: Thread): number =>
+    effectiveManual
+      ? compareManualOrder(left.key, left.createdAt, right.key, right.createdAt, threadOrderIndex)
+      : compareSibling(left, right, true);
+
+  const hiddenProjects = getHiddenProjects(projects, hosts, projectKeys, layout);
+  const hiddenEntryKeys = new Set(hiddenProjects.map((entry) => entry.key));
+  const hiddenPlacementKeys = new Set<string>();
+  for (const summary of hiddenProjects) {
+    for (const key of summary.placementKeys) {
+      hiddenPlacementKeys.add(key);
+    }
+  }
 
   function collectSubtree(thread: Thread, isSubagent: boolean, states: ThreadState[], keys: Set<string>): void {
     states.push(threadState(thread, isSubagent));
@@ -396,10 +447,15 @@ export function buildRows(input: BuildRowsInput): Row[] {
     isSubagent: boolean,
     pinned: boolean,
     showPullRequest: boolean,
+    order: ManualOrderRef | null = null,
   ): void {
     const workspace = workspaceByKey.get(thread.workspaceKey);
     if (!workspace) return;
     const { title, renameTarget } = displayTitleForThread(thread, isSubagent);
+    const projectName = projectByKey.get(workspace.projectKey)?.name ?? "";
+    const showsProject = pinned || (!isSubagent && (mode === "status" || mode === "recent"));
+    const projectLabel =
+      mode === "project" ? projectName : projectName.slice(projectName.lastIndexOf("/") + 1);
 
     const rawChildren = childrenByParent.get(thread.key);
     if (!rawChildren || rawChildren.length === 0) {
@@ -411,7 +467,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
         group: groupId,
         thread,
         workspace,
-        projectName: projectByKey.get(workspace.projectKey)?.name ?? "",
+        projectName,
+        projectLabel: showsProject && projectLabel.length > 0 ? projectLabel : null,
         title,
         renameTarget,
         provider: thread.provider,
@@ -423,6 +480,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
         pullRequest: showPullRequest ? (pullRequests[workspace.key] ?? null) : null,
         ownsWorkspaceLine: showPullRequest,
         subagents: null,
+        order,
       });
       return;
     }
@@ -510,7 +568,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
       group: groupId,
       thread,
       workspace,
-      projectName: projectByKey.get(workspace.projectKey)?.name ?? "",
+      projectName,
+      projectLabel: showsProject && projectLabel.length > 0 ? projectLabel : null,
       title,
       renameTarget,
       provider: thread.provider,
@@ -522,6 +581,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
       pullRequest: showPullRequest ? (pullRequests[workspace.key] ?? null) : null,
       ownsWorkspaceLine: showPullRequest,
       subagents,
+      order,
     });
 
     if (visibleChildren.length > 0) {
@@ -543,7 +603,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
           emittedGroups.add(child.workspaceKey);
           const members = visibleChildren.filter((c) => c.workspaceKey === child.workspaceKey);
           const wsRowKey = `workspace:${childWorkspace.key}@${thread.key}`;
-          const wsCollapsed = collapsed.has(wsRowKey);
+          const wsCollapseKey = collapseKey(mode, wsRowKey);
+          const wsCollapsed = collapsed.has(wsCollapseKey);
           const wsStates: ThreadState[] = [];
           const wsKeys = new Set<string>();
           for (const member of members) {
@@ -560,16 +621,18 @@ export function buildRows(input: BuildRowsInput): Row[] {
             empty: false,
             pullRequest: pullRequests[childWorkspace.key] ?? null,
             collapsed: wsCollapsed,
+            collapseKeys: [wsCollapseKey],
             state: wsCollapsed ? mostUrgentState(wsStates) : "none",
             selected: wsCollapsed && active !== null && wsKeys.has(active),
+            order: null,
           });
           if (!wsCollapsed) {
             for (const member of members) {
-              emitThread(member, depth + 2, entryKey, groupId, true, false, false);
+              emitThread(member, depth + 2, entryKey, groupId, true, false, false, null);
             }
           }
         } else {
-          emitThread(child, depth + 1, entryKey, groupId, true, false, inOtherWorkspace);
+          emitThread(child, depth + 1, entryKey, groupId, true, false, inOtherWorkspace, null);
         }
       }
     }
@@ -595,8 +658,128 @@ export function buildRows(input: BuildRowsInput): Row[] {
     }
   }
 
+  function emitHiddenSection(): void {
+    if (hiddenProjects.length === 0) return;
+    const open = input.hiddenSectionOpen === true;
+    rows.push({
+      kind: "hidden_section",
+      key: "hidden",
+      depth: 0,
+      entry: null,
+      group: null,
+      collapsed: !open,
+      count: hiddenProjects.length,
+    });
+    if (open) {
+      for (const entry of hiddenProjects) {
+        rows.push({
+          kind: "hidden_project",
+          key: `hidden:${entry.key}`,
+          depth: 1,
+          entry: null,
+          group: null,
+          name: entry.name,
+          iconRef: entry.iconRef,
+          defaultRef: entry.defaultRef,
+          hiddenKeys: entry.placementKeys,
+        });
+      }
+    }
+  }
+
+  function collectStandaloneData(workspacesList: readonly Workspace[]) {
+    const standaloneThreads: Thread[] = [];
+    const standaloneEmpty: Workspace[] = [];
+    const standaloneStates: ThreadState[] = [];
+    const standaloneThreadKeys = new Set<string>();
+    const standaloneEmptyKeys = new Set<string>();
+
+    for (const workspace of workspacesList) {
+      const wsThreads = unpinnedTopLevelByWorkspace.get(workspace.key) ?? [];
+      if (wsThreads.length > 0) {
+        for (const thread of wsThreads) {
+          standaloneThreads.push(thread);
+          collectSubtree(thread, false, standaloneStates, standaloneThreadKeys);
+        }
+      } else if (!anyThreadInWorkspace.has(workspace.key)) {
+        standaloneEmpty.push(workspace);
+        standaloneEmptyKeys.add(workspace.key);
+      }
+    }
+
+    standaloneThreads.sort(compareStandalone);
+    standaloneEmpty.sort(
+      (a, b) => workspaceName(a).localeCompare(workspaceName(b)) || compareKeys(a.key, b.key),
+    );
+
+    return {
+      standaloneThreads,
+      standaloneEmpty,
+      standaloneStates,
+      standaloneThreadKeys,
+      standaloneEmptyKeys,
+      count: standaloneThreads.length + standaloneEmpty.length,
+    };
+  }
+
+  function emitStandaloneSection(
+    data: ReturnType<typeof collectStandaloneData>,
+    depth: number,
+    sectionKey: string,
+    threadScope: string,
+  ): void {
+    if (data.count === 0) return;
+    const sectionCollapseKey = collapseKey(mode, sectionKey);
+    const standaloneCollapsed = collapsed.has(sectionCollapseKey);
+    const standaloneSelected =
+      standaloneCollapsed &&
+      ((active !== null && data.standaloneThreadKeys.has(active)) ||
+        (activeWorkspace !== null && data.standaloneEmptyKeys.has(activeWorkspace)));
+
+    rows.push({
+      kind: "no_project",
+      key: sectionKey,
+      depth,
+      entry: null,
+      group: null,
+      collapsed: standaloneCollapsed,
+      collapseKeys: [sectionCollapseKey],
+      state: standaloneCollapsed ? mostUrgentState(data.standaloneStates) : "none",
+      selected: standaloneSelected,
+      count: data.count,
+    });
+
+    if (!standaloneCollapsed) {
+      for (const thread of data.standaloneThreads) {
+        const order: ManualOrderRef | null = effectiveManual
+          ? { list: "threads", scope: threadScope, key: thread.key }
+          : null;
+        emitThread(thread, depth + 1, null, null, false, false, true, order);
+      }
+      for (const workspace of data.standaloneEmpty) {
+        rows.push({
+          kind: "workspace",
+          key: `workspace:${workspace.key}`,
+          depth: depth + 1,
+          entry: null,
+          group: null,
+          workspace,
+          name: workspaceName(workspace),
+          empty: true,
+          pullRequest: pullRequests[workspace.key] ?? null,
+          collapsed: false,
+          collapseKeys: [],
+          state: "none",
+          selected: activeWorkspace !== null && activeWorkspace === workspace.key,
+          order: null,
+        });
+      }
+    }
+  }
+
   if (pinnedThreads.length > 0) {
-    const pinnedCollapsed = collapsed.has("pinned");
+    const pinnedCollapseKey = collapseKey(mode, "pinned");
+    const pinnedCollapsed = collapsed.has(pinnedCollapseKey);
     const pinnedStates: ThreadState[] = [];
     const pinnedSubtreeKeys = new Set<string>();
     for (const thread of pinnedThreads) {
@@ -609,6 +792,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
       entry: null,
       group: null,
       collapsed: pinnedCollapsed,
+      collapseKeys: [pinnedCollapseKey],
       state: pinnedCollapsed ? mostUrgentState(pinnedStates) : "none",
       selected: pinnedCollapsed && active !== null && pinnedSubtreeKeys.has(active),
       count: pinnedThreads.length,
@@ -623,78 +807,144 @@ export function buildRows(input: BuildRowsInput): Row[] {
         if (canShowPr) {
           shownPinnedPrWorkspaces.add(thread.workspaceKey);
         }
-        emitThread(thread, 1, null, null, false, true, canShowPr);
+        emitThread(thread, 1, null, null, false, true, canShowPr, null);
       }
     }
   }
 
-  const standaloneWorkspaces = workspacesByProject.get("") ?? [];
-  if (standaloneWorkspaces.length > 0) {
-    const standaloneThreads: Thread[] = [];
-    const standaloneEmpty: Workspace[] = [];
-    const standaloneStates: ThreadState[] = [];
-    const standaloneThreadKeys = new Set<string>();
-    const standaloneEmptyKeys = new Set<string>();
-
-    for (const workspace of standaloneWorkspaces) {
-      const wsThreads = unpinnedTopLevelByWorkspace.get(workspace.key) ?? [];
-      if (wsThreads.length > 0) {
-        for (const thread of wsThreads) {
-          standaloneThreads.push(thread);
-          collectSubtree(thread, false, standaloneStates, standaloneThreadKeys);
-        }
-      } else if (!anyThreadInWorkspace.has(workspace.key)) {
-        standaloneEmpty.push(workspace);
-        standaloneEmptyKeys.add(workspace.key);
+  if (mode === "status" || mode === "recent") {
+    const unpinnedThreads: Thread[] = [];
+    for (const thread of topLevel) {
+      if (pinnedKeys.has(thread.key)) continue;
+      const ws = workspaceByKey.get(thread.workspaceKey);
+      if (!ws) continue;
+      if (
+        ws.projectKey.length > 0 &&
+        (!projectByKey.has(ws.projectKey) || hiddenPlacementKeys.has(ws.projectKey))
+      ) {
+        continue;
       }
+      unpinnedThreads.push(thread);
     }
 
-    const standaloneCount = standaloneThreads.length + standaloneEmpty.length;
-    if (standaloneCount > 0) {
-      standaloneThreads.sort((a, b) => compareSibling(a, b, true));
-      standaloneEmpty.sort(
-        (a, b) => workspaceName(a).localeCompare(workspaceName(b)) || compareKeys(a.key, b.key),
-      );
-      const standaloneCollapsed = collapsed.has("no_project");
-      const standaloneSelected =
-        standaloneCollapsed &&
-        ((active !== null && standaloneThreadKeys.has(active)) ||
-          (activeWorkspace !== null && standaloneEmptyKeys.has(activeWorkspace)));
+    if (mode === "recent") {
+      unpinnedThreads.sort((a, b) => compareSibling(a, b, true));
+      if (pinnedThreads.length > 0 && unpinnedThreads.length > 0) {
+        rows.push({
+          kind: "divider",
+          key: "divider:pinned",
+          depth: 0,
+          entry: null,
+          group: null,
+        });
+      }
+      for (const thread of unpinnedThreads) {
+        emitThread(thread, 0, null, null, false, false, true, null);
+      }
+      emitHiddenSection();
+      return rows;
+    }
 
+    const bucketThreads = new Map<StatusBucket, Thread[]>();
+    const bucketSubtreeKeys = new Map<StatusBucket, Set<string>>();
+    for (const { bucket } of STATUS_BUCKETS) {
+      bucketThreads.set(bucket, []);
+      bucketSubtreeKeys.set(bucket, new Set());
+    }
+
+    for (const thread of unpinnedThreads) {
+      const states: ThreadState[] = [];
+      const keys = new Set<string>();
+      collectSubtree(thread, false, states, keys);
+      if (
+        held !== null &&
+        thread.key === held.key &&
+        states[0] === "none" &&
+        (held.state === "unread" || held.state === "failed")
+      ) {
+        states[0] = held.state;
+      }
+      const bucket = statusBucketForState(mostUrgentState(states));
+      bucketThreads.get(bucket)!.push(thread);
+      const targetKeys = bucketSubtreeKeys.get(bucket)!;
+      for (const key of keys) targetKeys.add(key);
+    }
+
+    for (const { bucket, label } of STATUS_BUCKETS) {
+      const list = bucketThreads.get(bucket)!;
+      if (list.length === 0) continue;
+      list.sort((a, b) => compareSibling(a, b, true));
+      const sectionKey = `status:${bucket}`;
+      const sectionCollapseKey = collapseKey(mode, sectionKey);
+      const sectionCollapsed = collapsed.has(sectionCollapseKey);
+      const keys = bucketSubtreeKeys.get(bucket)!;
       rows.push({
-        kind: "no_project",
-        key: "no_project",
+        kind: "status_section",
+        key: sectionKey,
         depth: 0,
         entry: null,
         group: null,
-        collapsed: standaloneCollapsed,
-        state: standaloneCollapsed ? mostUrgentState(standaloneStates) : "none",
-        selected: standaloneSelected,
-        count: standaloneCount,
+        bucket,
+        label,
+        count: list.length,
+        collapsed: sectionCollapsed,
+        collapseKeys: [sectionCollapseKey],
+        selected: sectionCollapsed && active !== null && keys.has(active),
       });
+      if (sectionCollapsed) continue;
 
-      if (!standaloneCollapsed) {
-        for (const thread of standaloneThreads) {
-          emitThread(thread, 1, null, null, false, false, true);
+      if (
+        bucket === "idle" &&
+        !input.showAllIdle &&
+        !expanded.has("status:idle") &&
+        list.length > IDLE_VISIBLE_LIMIT
+      ) {
+        const shownIdle = list.slice(0, IDLE_VISIBLE_LIMIT);
+        const hiddenIdle = list.slice(IDLE_VISIBLE_LIMIT);
+        for (const thread of shownIdle) {
+          emitThread(thread, 1, null, null, false, false, true, null);
         }
-        for (const workspace of standaloneEmpty) {
-          rows.push({
-            kind: "workspace",
-            key: `workspace:${workspace.key}`,
-            depth: 1,
-            entry: null,
-            group: null,
-            workspace,
-            name: workspaceName(workspace),
-            empty: true,
-            pullRequest: pullRequests[workspace.key] ?? null,
-            collapsed: false,
-            state: "none",
-            selected: activeWorkspace !== null && activeWorkspace === workspace.key,
-          });
+        const hiddenStates: ThreadState[] = [];
+        const hiddenKeys = new Set<string>();
+        for (const thread of hiddenIdle) {
+          collectSubtree(thread, false, hiddenStates, hiddenKeys);
+        }
+        rows.push({
+          kind: "fold",
+          key: "fold:status:idle",
+          depth: 1,
+          entry: null,
+          group: null,
+          parentKey: "status:idle",
+          expanded: false,
+          hiddenCount: hiddenIdle.length,
+          runningCount: 0,
+          label:
+            hiddenIdle.length === 1
+              ? "1 more idle thread"
+              : `${hiddenIdle.length} more idle threads`,
+          state: mostUrgentState(hiddenStates),
+          selected: active !== null && hiddenKeys.has(active),
+        });
+      } else {
+        for (const thread of list) {
+          emitThread(thread, 1, null, null, false, false, true, null);
         }
       }
     }
+
+    emitHiddenSection();
+    return rows;
+  }
+
+  const standaloneWorkspaces = workspacesByProject.get("") ?? [];
+  if (mode === "project" && standaloneWorkspaces.length > 0) {
+    emitStandaloneSection(
+      collectStandaloneData(standaloneWorkspaces),
+      0,
+      "no_project",
+      "no_project",
+    );
   }
 
   const { allEntries, entryByPlacementKey } = mergeProjectEntries(projects, hosts, projectKeys);
@@ -714,7 +964,11 @@ export function buildRows(input: BuildRowsInput): Row[] {
       const wsThreads = unpinnedTopLevelByWorkspace.get(workspace.key) ?? [];
       if (wsThreads.length >= 2) {
         nonEmptyWorkspaceCount += 1;
-        const sorted = [...wsThreads].sort((a, b) => compareSibling(a, b, true));
+        const sorted = [...wsThreads].sort((a, b) =>
+          effectiveManual
+            ? compareManualOrder(a.key, a.createdAt, b.key, b.createdAt, threadOrderIndex)
+            : compareSibling(a, b, true),
+        );
         items.push({ kind: "group", workspace, threads: sorted });
         topLevelCount += sorted.length;
         for (const thread of sorted) {
@@ -742,10 +996,27 @@ export function buildRows(input: BuildRowsInput): Row[] {
     }
 
     items.sort((a, b) => {
+      if (effectiveManual) {
+        const leftCreatedAt =
+          a.kind === "group"
+            ? Math.max(...a.threads.map((thread) => thread.createdAt))
+            : a.thread.createdAt;
+        const rightCreatedAt =
+          b.kind === "group"
+            ? Math.max(...b.threads.map((thread) => thread.createdAt))
+            : b.thread.createdAt;
+        return compareManualOrder(
+          a.workspace.key,
+          leftCreatedAt,
+          b.workspace.key,
+          rightCreatedAt,
+          workspaceOrderIndex,
+        );
+      }
       const left = a.kind === "group" ? a.threads[0] : a.thread;
       const right = b.kind === "group" ? b.threads[0] : b.thread;
-      if (layout.sort === "title") {
-        return compareThreads(left, right, layout.sort, layout.unreadFirst, true, held, (thread) => {
+      if (effectiveSort === "title") {
+        return compareThreads(left, right, effectiveSort, effectiveUnreadFirst, true, held, (thread) => {
           if (thread === left && a.kind === "group") return workspaceName(a.workspace);
           if (thread === right && b.kind === "group") return workspaceName(b.workspace);
           return displayTitleForThread(thread, false).title;
@@ -770,18 +1041,18 @@ export function buildRows(input: BuildRowsInput): Row[] {
     });
   }
 
-  const hiddenProjects = getHiddenProjects(projects, hosts, projectKeys, layout);
-  const hiddenEntryKeys = new Set(hiddenProjects.map((entry) => entry.key));
-
   function isEntryHidden(entry: ProjectEntry): boolean {
     return hiddenEntryKeys.has(entry.key);
   }
 
+  function isPlacementEmpty(data: PlacementData | undefined): boolean {
+    return !data || (data.items.length === 0 && data.emptyWorkspaces.length === 0);
+  }
+
   function isEntryEmpty(entry: ProjectEntry): boolean {
-    return entry.placements.every((placement) => {
-      const data = placementDataByKey.get(placement.key);
-      return !data || (data.items.length === 0 && data.emptyWorkspaces.length === 0);
-    });
+    return entry.placements.every((placement) =>
+      isPlacementEmpty(placementDataByKey.get(placement.key)),
+    );
   }
 
   function emitPlacementContents(
@@ -790,10 +1061,15 @@ export function buildRows(input: BuildRowsInput): Row[] {
     entryKey: string,
     groupId: string | null,
   ): void {
+    const wsScope = data.placement.key;
     for (const item of data.items) {
+      const wsOrder: ManualOrderRef | null = effectiveManual
+        ? { list: "workspaces", scope: wsScope, key: item.workspace.key }
+        : null;
       if (item.kind === "group") {
         const wsRowKey = `workspace:${item.workspace.key}`;
-        const wsCollapsed = collapsed.has(wsRowKey);
+        const wsCollapseKey = collapseKey(mode, wsRowKey);
+        const wsCollapsed = collapsed.has(wsCollapseKey);
         const wsStates: ThreadState[] = [];
         const wsKeys = new Set<string>();
         for (const thread of item.threads) {
@@ -810,16 +1086,21 @@ export function buildRows(input: BuildRowsInput): Row[] {
           empty: false,
           pullRequest: pullRequests[item.workspace.key] ?? null,
           collapsed: wsCollapsed,
+          collapseKeys: [wsCollapseKey],
           state: wsCollapsed ? mostUrgentState(wsStates) : "none",
           selected: wsCollapsed && active !== null && wsKeys.has(active),
+          order: wsOrder,
         });
         if (!wsCollapsed) {
           for (const thread of item.threads) {
-            emitThread(thread, depth + 1, entryKey, groupId, false, false, false);
+            const threadOrder: ManualOrderRef | null = effectiveManual
+              ? { list: "threads", scope: wsRowKey, key: thread.key }
+              : null;
+            emitThread(thread, depth + 1, entryKey, groupId, false, false, false, threadOrder);
           }
         }
       } else {
-        emitThread(item.thread, depth, entryKey, groupId, false, false, true);
+        emitThread(item.thread, depth, entryKey, groupId, false, false, true, wsOrder);
       }
     }
 
@@ -841,8 +1122,10 @@ export function buildRows(input: BuildRowsInput): Row[] {
         empty: true,
         pullRequest: pullRequests[workspace.key] ?? null,
         collapsed: false,
+        collapseKeys: [],
         state: "none",
         selected: activeWorkspace !== null && activeWorkspace === workspace.key,
+        order: null,
       });
     };
 
@@ -895,7 +1178,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
   }
 
   function emitEntry(entry: ProjectEntry, depth: number, groupId: string | null): void {
-    const projectCollapsed = entry.placements.some((p) => collapsed.has(p.key));
+    const projectCollapseKeys = entry.placements.map((p) => collapseKey(mode, p.key));
+    const projectCollapsed = projectCollapseKeys.some((key) => collapsed.has(key));
     const entryStates: ThreadState[] = [];
     let entrySelected = false;
     let entryCount = 0;
@@ -939,7 +1223,9 @@ export function buildRows(input: BuildRowsInput): Row[] {
       iconRef,
       count: entryCount,
       offline: entry.placements.length === 1 && !singleHostOnline,
+      hostScoped: false,
       collapsed: projectCollapsed,
+      collapseKeys: projectCollapseKeys,
       state: projectCollapsed ? mostUrgentState(entryStates) : "none",
       selected: projectCollapsed && entrySelected,
     });
@@ -955,7 +1241,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
           online: false,
         };
         const hostRowKey = `host:${placement.key}`;
-        const hostCollapsed = collapsed.has(hostRowKey);
+        const hostCollapseKey = collapseKey(mode, hostRowKey);
+        const hostCollapsed = collapsed.has(hostCollapseKey);
         const hostSelected =
           (active !== null && data.threadKeys.has(active)) ||
           (activeWorkspace !== null && data.emptyWorkspaceKeys.has(activeWorkspace));
@@ -970,6 +1257,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
           label: hostInfo.label,
           online: hostInfo.online,
           collapsed: hostCollapsed,
+          collapseKeys: [hostCollapseKey],
           state: hostCollapsed ? mostUrgentState(data.states) : "none",
           selected: hostCollapsed && hostSelected,
         });
@@ -1025,12 +1313,153 @@ export function buildRows(input: BuildRowsInput): Row[] {
     .sort((a, b) => a.name.localeCompare(b.name) || compareKeys(a.key, b.key));
   const ungroupedEntries = [...ungroupedSaved, ...ungroupedRest];
 
+  if (mode === "host") {
+    const placementsByHost = new Map<string, PlacementData[]>();
+    const standaloneByHost = new Map<string, Workspace[]>();
+    const seenHostIds = new Set<string>();
+
+    const projectSequence = [
+      ...groupedEntries.flatMap((group) => group.entries),
+      ...ungroupedEntries,
+    ];
+    for (const entry of projectSequence) {
+      if (isEntryHidden(entry)) continue;
+      for (const placement of entry.placements) {
+        const data = placementDataByKey.get(placement.key);
+        if (!data) continue;
+        if (layout.hideEmptyProjects && isPlacementEmpty(data)) continue;
+        seenHostIds.add(placement.hostId);
+        const list = placementsByHost.get(placement.hostId);
+        if (list) {
+          list.push(data);
+        } else {
+          placementsByHost.set(placement.hostId, [data]);
+        }
+      }
+    }
+
+    for (const workspace of standaloneWorkspaces) {
+      const list = standaloneByHost.get(workspace.hostId);
+      if (list) {
+        list.push(workspace);
+      } else {
+        standaloneByHost.set(workspace.hostId, [workspace]);
+      }
+    }
+
+    const standaloneDataByHost = new Map<string, ReturnType<typeof collectStandaloneData>>();
+    for (const [hostId, list] of standaloneByHost.entries()) {
+      const data = collectStandaloneData(list);
+      if (data.count > 0) {
+        standaloneDataByHost.set(hostId, data);
+        seenHostIds.add(hostId);
+      }
+    }
+
+    const orderedHostIds = [
+      ...new Set([...layout.hostOrder, ...hosts.map((host) => host.id), ...seenHostIds]),
+    ].filter((hostId) => seenHostIds.has(hostId));
+
+    for (const hostId of orderedHostIds) {
+      const hostInfo = hostById.get(hostId) ?? { label: hostId, online: false };
+      const hostPlacements = placementsByHost.get(hostId) ?? [];
+      const hostStandalone = standaloneDataByHost.get(hostId);
+
+      const hostStates: ThreadState[] = [];
+      let hostCount = hostStandalone?.count ?? 0;
+      let hostSelected =
+        hostStandalone !== undefined &&
+        ((active !== null && hostStandalone.standaloneThreadKeys.has(active)) ||
+          (activeWorkspace !== null && hostStandalone.standaloneEmptyKeys.has(activeWorkspace)));
+      if (hostStandalone) {
+        for (const state of hostStandalone.standaloneStates) hostStates.push(state);
+      }
+      for (const data of hostPlacements) {
+        hostCount += data.topLevelCount;
+        for (const state of data.states) hostStates.push(state);
+        if (
+          (active !== null && data.threadKeys.has(active)) ||
+          (activeWorkspace !== null && data.emptyWorkspaceKeys.has(activeWorkspace))
+        ) {
+          hostSelected = true;
+        }
+      }
+
+      const sectionKey = `host_section:${hostId}`;
+      const sectionCollapseKey = collapseKey(mode, sectionKey);
+      const sectionCollapsed = collapsed.has(sectionCollapseKey);
+
+      rows.push({
+        kind: "host_section",
+        key: sectionKey,
+        depth: 0,
+        entry: null,
+        group: null,
+        hostId,
+        label: hostInfo.label,
+        online: hostInfo.online,
+        count: hostCount,
+        collapsed: sectionCollapsed,
+        collapseKeys: [sectionCollapseKey],
+        state: sectionCollapsed ? mostUrgentState(hostStates) : "none",
+        selected: sectionCollapsed && hostSelected,
+        order: effectiveManual ? { list: "hosts", scope: "hosts", key: hostId } : null,
+      });
+
+      if (sectionCollapsed) continue;
+
+      if (hostStandalone) {
+        emitStandaloneSection(
+          hostStandalone,
+          1,
+          `no_project:${hostId}`,
+          `no_project:${hostId}`,
+        );
+      }
+
+      for (const data of hostPlacements) {
+        const placement = data.placement;
+        const projCollapseKey = collapseKey(mode, placement.key);
+        const projCollapsed = collapsed.has(projCollapseKey);
+        const projSelected =
+          (active !== null && data.threadKeys.has(active)) ||
+          (activeWorkspace !== null && data.emptyWorkspaceKeys.has(activeWorkspace));
+        rows.push({
+          kind: "project",
+          key: `project:${placement.key}`,
+          depth: 1,
+          entry: placement.key,
+          group: null,
+          name: placement.name,
+          projectKind: placement.kind,
+          placements: [placement],
+          defaultRef: placement.ref,
+          iconRef: resolveIconRef(placement, [placement]),
+          count: data.topLevelCount,
+          offline: false,
+          hostScoped: true,
+          collapsed: projCollapsed,
+          collapseKeys: [projCollapseKey],
+          state: projCollapsed ? mostUrgentState(data.states) : "none",
+          selected: projCollapsed && projSelected,
+        });
+        if (!projCollapsed) {
+          emitPlacementContents(data, 2, placement.key, null);
+        }
+      }
+    }
+
+    emitHiddenSection();
+    return rows;
+  }
+
   for (const group of groupedEntries) {
     const visibleEntries = group.entries.filter(
       (entry) => !isEntryHidden(entry) && (!layout.hideEmptyProjects || !isEntryEmpty(entry)),
     );
     const groupRowKey = `group:${group.id}`;
-    const groupCollapsed = collapsed.has(groupRowKey);
+    const groupCollapseKey = collapseKey(mode, groupRowKey);
+    const groupCollapsed = collapsed.has(groupCollapseKey);
     const groupStates: ThreadState[] = [];
     let groupSelected = false;
     let groupCount = 0;
@@ -1060,6 +1489,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
       icon: group.icon,
       count: groupCount,
       collapsed: groupCollapsed,
+      collapseKeys: [groupCollapseKey],
       state: groupCollapsed ? mostUrgentState(groupStates) : "none",
       selected: groupCollapsed && groupSelected,
     });
@@ -1077,33 +1507,6 @@ export function buildRows(input: BuildRowsInput): Row[] {
     emitEntry(entry, 0, null);
   }
 
-  if (hiddenProjects.length > 0) {
-    const open = input.hiddenSectionOpen === true;
-    rows.push({
-      kind: "hidden_section",
-      key: "hidden",
-      depth: 0,
-      entry: null,
-      group: null,
-      collapsed: !open,
-      count: hiddenProjects.length,
-    });
-    if (open) {
-      for (const entry of hiddenProjects) {
-        rows.push({
-          kind: "hidden_project",
-          key: `hidden:${entry.key}`,
-          depth: 1,
-          entry: null,
-          group: null,
-          name: entry.name,
-          iconRef: entry.iconRef,
-          defaultRef: entry.defaultRef,
-          hiddenKeys: entry.placementKeys,
-        });
-      }
-    }
-  }
-
+  emitHiddenSection();
   return rows;
 }

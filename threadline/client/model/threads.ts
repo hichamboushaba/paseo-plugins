@@ -20,6 +20,21 @@ export function compareKeys(left: string, right: string): number {
   return 0;
 }
 
+export function compareManualOrder(
+  leftKey: string,
+  leftCreatedAt: number,
+  rightKey: string,
+  rightCreatedAt: number,
+  savedIndex: ReadonlyMap<string, number>,
+): number {
+  const leftIdx = savedIndex.get(leftKey);
+  const rightIdx = savedIndex.get(rightKey);
+  if (leftIdx !== undefined && rightIdx !== undefined) return leftIdx - rightIdx;
+  if (leftIdx !== undefined) return 1;
+  if (rightIdx !== undefined) return -1;
+  return rightCreatedAt - leftCreatedAt || compareKeys(leftKey, rightKey);
+}
+
 export function threadTitle(thread: Thread): string {
   return thread.title !== null && thread.title.trim().length > 0
     ? thread.title

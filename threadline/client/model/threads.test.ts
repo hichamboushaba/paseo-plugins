@@ -195,7 +195,7 @@ describe("sorting", () => {
     });
 
     const withHeld = [read, running, opened, unread].sort((a, b) =>
-      compareThreads(a, b, "updated", true, true, { key: opened.key, unread: true }),
+      compareThreads(a, b, "updated", true, true, { key: opened.key, unread: true, state: "unread" }),
     );
     assert.deepEqual(
       withHeld.map((t) => t.id),
@@ -203,7 +203,7 @@ describe("sorting", () => {
     );
 
     const afterSwitch = [read, running, opened, unread].sort((a, b) =>
-      compareThreads(a, b, "updated", true, true, { key: read.key, unread: false }),
+      compareThreads(a, b, "updated", true, true, { key: read.key, unread: false, state: "none" }),
     );
     assert.deepEqual(
       afterSwitch.map((t) => t.id),

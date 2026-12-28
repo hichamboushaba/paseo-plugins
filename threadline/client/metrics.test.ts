@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildItemLayouts,
+  DIVIDER_HEIGHT_COMPACT,
+  DIVIDER_HEIGHT_DESKTOP,
   emptyFoldHeight,
   FOOTER_HEIGHT,
   getFontSizes,
@@ -68,6 +70,7 @@ function sampleRows(): Row[] {
       entry: null,
       group: null,
       collapsed: false,
+      collapseKeys: ["pinned"],
       state: "none",
       selected: false,
       count: 1,
@@ -84,6 +87,7 @@ function sampleRows(): Row[] {
       entry: null,
       group: "g1",
       collapsed: false,
+      collapseKeys: ["group:g1"],
       state: "none",
       selected: false,
     },
@@ -97,10 +101,12 @@ function sampleRows(): Row[] {
       iconRef: project.ref,
       count: 2,
       offline: false,
+      hostScoped: false,
       depth: 1,
       entry: project.key,
       group: "g1",
       collapsed: false,
+      collapseKeys: [project.key],
       state: "none",
       selected: false,
     },
@@ -115,6 +121,7 @@ function sampleRows(): Row[] {
       entry: project.key,
       group: "g1",
       collapsed: false,
+      collapseKeys: [`host:${project.key}`],
       state: "none",
       selected: false,
     },
@@ -129,8 +136,10 @@ function sampleRows(): Row[] {
       entry: project.key,
       group: "g1",
       collapsed: false,
+      collapseKeys: [`workspace:${ws.key}`],
       state: "none",
       selected: false,
+      order: null,
     },
     {
       key: t1.key,
@@ -138,6 +147,7 @@ function sampleRows(): Row[] {
       thread: t1,
       workspace: ws,
       projectName: "Alpha",
+      projectLabel: null,
       title: "First",
       renameTarget: "thread",
       provider: "claude",
@@ -149,6 +159,7 @@ function sampleRows(): Row[] {
       pullRequest: null,
       ownsWorkspaceLine: false,
       subagents: null,
+      order: null,
       depth: 3,
       entry: project.key,
       group: "g1",
@@ -159,6 +170,7 @@ function sampleRows(): Row[] {
       thread: t2,
       workspace: ws,
       projectName: "Alpha",
+      projectLabel: null,
       title: "Second",
       renameTarget: "thread",
       provider: "claude",
@@ -170,6 +182,7 @@ function sampleRows(): Row[] {
       pullRequest: SAMPLE_PR,
       ownsWorkspaceLine: true,
       subagents: null,
+      order: null,
       depth: 4,
       entry: project.key,
       group: "g1",
@@ -391,8 +404,10 @@ describe("metrics", () => {
       entry: project.key,
       group: null,
       collapsed: false,
+      collapseKeys: [`workspace:${wsWorktreeMain.key}`],
       state: "none",
       selected: false,
+      order: null,
     };
     const wsLocalRow: Row = {
       ...wsWorktreeRow,
@@ -406,6 +421,7 @@ describe("metrics", () => {
       thread: t,
       workspace: wsFeature,
       projectName: "Alpha",
+      projectLabel: null,
       title: "Implement UI",
       renameTarget: "thread",
       provider: "claude",
@@ -417,6 +433,7 @@ describe("metrics", () => {
       pullRequest: null,
       ownsWorkspaceLine: true,
       subagents: null,
+      order: null,
       depth: 1,
       entry: project.key,
       group: null,
@@ -478,8 +495,11 @@ describe("metrics", () => {
     assert.equal(baseThread.kind, "thread");
     if (baseThread.kind !== "thread") return;
 
-    const pinnedThread: Row = { ...baseThread, pinned: true };
+    const pinnedThread: Row = { ...baseThread, pinned: true, projectLabel: "App" };
     assert.equal(rowHeight(pinnedThread, false), ROW_HEIGHT_DESKTOP + PR_LINE_HEIGHT_DESKTOP);
+
+    const statusThread: Row = { ...baseThread, projectLabel: "App" };
+    assert.equal(rowHeight(statusThread, false), ROW_HEIGHT_DESKTOP + PR_LINE_HEIGHT_DESKTOP);
 
     const diffStats = { [baseThread.workspace.key]: { additions: 5, deletions: 2 } };
     assert.equal(
@@ -538,7 +558,7 @@ describe("metrics", () => {
     assert.equal(desktopLayouts.lengths[6], ROW_HEIGHT_DESKTOP);
 
     // Other secondary items still keep the 2-line height when PRs are hidden.
-    const pinnedPrThread: Row = { ...prThreadRow, pinned: true };
+    const pinnedPrThread: Row = { ...prThreadRow, pinned: true, projectLabel: "App" };
     assert.equal(
       rowHeight(pinnedPrThread, false, undefined, "default", { showPullRequests: false }),
       ROW_HEIGHT_DESKTOP + PR_LINE_HEIGHT_DESKTOP,
@@ -610,12 +630,94 @@ describe("metrics", () => {
       iconRef: priorProject.ref,
       count: 0,
       offline: false,
+      hostScoped: false,
       collapsed: true,
+      collapseKeys: [priorProject.key],
       state: "none",
       selected: false,
     };
     const layouts = buildItemLayouts([priorRow, ...rows], false);
     assert.deepEqual(layouts.lengths, [30, 28 + SECTION_TOP_GAP, 28]);
     assert.deepEqual(layouts.offsets, [4, 34, 74]);
+  });
+
+  it("gives status_section, host_section, and divider explicit heights and gaps across densities", () => {
+    const project = makeProject("p1", "h1", { name: "Alpha" });
+    const statusSection: Row = {
+      kind: "status_section",
+      key: "status:running",
+      depth: 0,
+      entry: null,
+      group: null,
+      bucket: "running",
+      label: "Running",
+      count: 2,
+      collapsed: false,
+      collapseKeys: ["status/status:running"],
+      selected: false,
+    };
+    const hostSection: Row = {
+      kind: "host_section",
+      key: "host_section:h1",
+      depth: 0,
+      entry: null,
+      group: null,
+      hostId: "h1",
+      label: "MacBook",
+      online: true,
+      count: 1,
+      collapsed: false,
+      collapseKeys: ["host/host_section:h1"],
+      state: "none",
+      selected: false,
+      order: null,
+    };
+    const divider: Row = {
+      kind: "divider",
+      key: "divider:pinned",
+      depth: 0,
+      entry: null,
+      group: null,
+    };
+    const hostProject: Row = {
+      kind: "project",
+      key: `project:${project.key}`,
+      depth: 1,
+      entry: project.key,
+      group: null,
+      name: "Alpha",
+      projectKind: "git",
+      placements: [project],
+      defaultRef: project.ref,
+      iconRef: project.ref,
+      count: 1,
+      offline: false,
+      hostScoped: true,
+      collapsed: false,
+      collapseKeys: [`host/${project.key}`],
+      state: "none",
+      selected: false,
+    };
+
+    assert.equal(rowHeight(statusSection, false, undefined, "compact"), 24);
+    assert.equal(rowHeight(statusSection, false), 28);
+    assert.equal(rowHeight(statusSection, false, undefined, "roomy"), 30);
+    assert.equal(rowHeight(statusSection, true), 38);
+
+    assert.equal(rowHeight(hostSection, false, undefined, "compact"), 26);
+    assert.equal(rowHeight(hostSection, false), 30);
+    assert.equal(rowHeight(hostSection, false, undefined, "roomy"), 34);
+    assert.equal(rowHeight(hostSection, true), 40);
+
+    assert.equal(rowHeight(divider, false), DIVIDER_HEIGHT_DESKTOP);
+    assert.equal(rowHeight(divider, true), DIVIDER_HEIGHT_COMPACT);
+
+    assert.equal(sectionTopGap(statusSection, 0), 0);
+    assert.equal(sectionTopGap(statusSection, 1, divider), SECTION_TOP_GAP);
+    assert.equal(sectionTopGap(hostSection, 0), 0);
+    assert.equal(sectionTopGap(hostSection, 1, statusSection), SECTION_TOP_GAP);
+    assert.equal(sectionTopGap(divider, 1, statusSection), 0);
+    assert.equal(sectionTopGap(hostProject, 1, hostSection), 0);
+    assert.equal(sectionTopGap(hostProject, 2, hostProject), PROJECT_TOP_GAP);
   });
 });

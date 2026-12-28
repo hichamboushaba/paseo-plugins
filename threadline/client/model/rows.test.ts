@@ -1522,3 +1522,454 @@ describe("No project section for standalone chats", () => {
     assert.deepEqual(rows, []);
   });
 });
+
+describe("groupBy modes", () => {
+  it("groups unpinned top-level threads by most urgent subtree state in Status mode with held state override", () => {
+    const p = makeProject("app", "h1", { name: "Alpha" });
+    const pHidden = makeProject("hid", "h1", { name: "Hidden" });
+    const wA = makeWorkspace("wa", p.key, "h1");
+    const wEmpty = makeWorkspace("we", p.key, "h1");
+    const wHidden = makeWorkspace("wh", pHidden.key, "h1");
+    const wNoProj = makeWorkspace("wnp", "", "h1", { kind: "directory" });
+
+    const tPinned = makeThread("pin", wA.key, "h1", { status: "idle", createdAt: 900 });
+    const tPerm = makeThread("perm", wA.key, "h1", { hasPendingPermission: true, createdAt: 100 });
+    const tSubFailParent = makeThread("parent-fail", wA.key, "h1", { status: "idle", lastActivityAt: 500 });
+    const tSubFail = makeThread("sub-fail", wA.key, "h1", {
+      parentKey: tSubFailParent.key,
+      status: "error",
+    });
+    const tRun = makeThread("run", wA.key, "h1", { status: "running", createdAt: 300 });
+    const tWait = makeThread("wait", wNoProj.key, "h1", { waitingOn: 2, lastActivityAt: 400 });
+    const tUnread = makeThread("unread", wA.key, "h1", {
+      requiresAttention: true,
+      attentionReason: "finished",
+      lastActivityAt: 100,
+    });
+    const tHeldUnread = makeThread("held-unread", wA.key, "h1", {
+      requiresAttention: false,
+      lastActivityAt: 50,
+    });
+    const tHeldFailed = makeThread("held-failed", wA.key, "h1", {
+      requiresAttention: false,
+      lastActivityAt: 40,
+    });
+    const tHidden = makeThread("hidden-t", wHidden.key, "h1", { status: "running" });
+
+    const rows = buildRows(
+      makeInput({
+        projects: [p, pHidden],
+        workspaces: [wA, wEmpty, wHidden, wNoProj],
+        threads: [
+          tPinned,
+          tPerm,
+          tSubFailParent,
+          tSubFail,
+          tRun,
+          tWait,
+          tUnread,
+          tHeldUnread,
+          tHeldFailed,
+          tHidden,
+        ],
+        layout: makeLayout({
+          groupBy: "status",
+          sort: "manual",
+          unreadFirst: true,
+          pins: [tPinned.key],
+          hiddenProjects: [pHidden.key],
+        }),
+        expanded: new Set([tSubFailParent.key]),
+        held: { key: tHeldUnread.key, unread: true, state: "unread" },
+      }),
+    );
+
+    assert.equal(rows.some((r) => r.key === tHidden.key), false);
+    assert.equal(rows.some((r) => r.kind === "workspace" && r.empty), false);
+    assert.equal(rows.some((r) => r.kind === "divider"), false);
+    assert.equal(rows.some((r) => r.kind === "hidden_section"), true);
+
+    assert.deepEqual(
+      rows.map((r) => `${r.kind}:${r.key}@${r.depth}`),
+      [
+        "pinned:pinned@0",
+        `thread:${tPinned.key}@1`,
+        "status_section:status:needs_you@0",
+        `thread:${tPerm.key}@1`,
+        `thread:${tSubFailParent.key}@1`,
+        `thread:${tSubFail.key}@2`,
+        "status_section:status:running@0",
+        `thread:${tRun.key}@1`,
+        "status_section:status:waiting@0",
+        `thread:${tWait.key}@1`,
+        "status_section:status:unread@0",
+        `thread:${tUnread.key}@1`,
+        `thread:${tHeldUnread.key}@1`,
+        "status_section:status:idle@0",
+        `thread:${tHeldFailed.key}@1`,
+        "hidden_section:hidden@0",
+      ],
+    );
+
+    const unreadThreadRow = rows.find((r) => r.key === tUnread.key);
+    assert.ok(unreadThreadRow?.kind === "thread");
+    assert.notEqual(unreadThreadRow.projectLabel, null);
+    assert.equal(unreadThreadRow.ownsWorkspaceLine, true);
+    assert.equal(unreadThreadRow.order, null);
+
+    const subFailRow = rows.find((r) => r.key === tSubFail.key);
+    assert.ok(subFailRow?.kind === "thread");
+    assert.equal(subFailRow.projectLabel, null);
+
+    // Held failed thread stays in Needs you while its own row state stays none.
+    const heldFailedRows = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [wA],
+        threads: [tHeldFailed],
+        layout: makeLayout({ groupBy: "status" }),
+        held: { key: tHeldFailed.key, unread: true, state: "failed" },
+      }),
+    );
+    assert.deepEqual(
+      heldFailedRows.map((r) => `${r.kind}:${r.key}`),
+      ["status_section:status:needs_you", `thread:${tHeldFailed.key}`],
+    );
+    const heldRow = heldFailedRows[1];
+    assert.ok(heldRow.kind === "thread");
+    assert.equal(heldRow.state, "none");
+  });
+
+  it("folds idle threads past 10 in Status mode with singular/plural labels and opens on expanded or showAllIdle", () => {
+    const p = makeProject("app", "h1", { name: "Alpha" });
+    const w = makeWorkspace("w1", p.key, "h1");
+    const threads = Array.from({ length: 12 }, (_, i) =>
+      makeThread(`t${i}`, w.key, "h1", { lastActivityAt: 1000 - i }),
+    );
+    const eleven = threads.slice(0, 11);
+
+    const foldedTwo = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w],
+        threads,
+        active: threads[11].key,
+        layout: makeLayout({ groupBy: "status" }),
+      }),
+    );
+    const foldTwo = foldedTwo.find((r) => r.kind === "fold");
+    assert.ok(foldTwo?.kind === "fold");
+    assert.equal(foldTwo.parentKey, "status:idle");
+    assert.equal(foldTwo.label, "2 more idle threads");
+    assert.equal(foldTwo.selected, true);
+
+    const foldedOne = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w],
+        threads: eleven,
+        layout: makeLayout({ groupBy: "status" }),
+      }),
+    );
+    const foldOne = foldedOne.find((r) => r.kind === "fold");
+    assert.ok(foldOne?.kind === "fold");
+    assert.equal(foldOne.label, "1 more idle thread");
+
+    const expandedByKey = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w],
+        threads,
+        expanded: new Set(["status:idle"]),
+        layout: makeLayout({ groupBy: "status" }),
+      }),
+    );
+    assert.equal(expandedByKey.some((r) => r.kind === "fold"), false);
+    assert.equal(expandedByKey.filter((r) => r.kind === "thread").length, 12);
+
+    const expandedByFlag = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w],
+        threads,
+        showAllIdle: true,
+        layout: makeLayout({ groupBy: "status" }),
+      }),
+    );
+    assert.equal(expandedByFlag.some((r) => r.kind === "fold"), false);
+    assert.equal(expandedByFlag.filter((r) => r.kind === "thread").length, 12);
+  });
+
+  it("shows divider only when pinned and unpinned exist in Recent mode and applies unreadFirst even with saved Manual sort", () => {
+    const p = makeProject("app", "h1", { name: "org/alpha" });
+    const pHidden = makeProject("hid", "h1", { name: "Hidden" });
+    const w = makeWorkspace("w1", p.key, "h1");
+    const wHidden = makeWorkspace("wh", pHidden.key, "h1");
+    const wEmpty = makeWorkspace("we", p.key, "h1");
+    const wOrphan = makeWorkspace("wo", "h1:gone", "h1");
+    const tOrphan = makeThread("orphan", wOrphan.key, "h1");
+    const tPin = makeThread("pin", w.key, "h1", { lastActivityAt: 100 });
+    const tReadNew = makeThread("read-new", w.key, "h1", { lastActivityAt: 500 });
+    const tUnreadOld = makeThread("unread-old", w.key, "h1", {
+      lastActivityAt: 50,
+      requiresAttention: true,
+      attentionReason: "finished",
+    });
+    const tHidden = makeThread("hid-t", wHidden.key, "h1", { lastActivityAt: 999 });
+
+    const withPins = buildRows(
+      makeInput({
+        projects: [p, pHidden],
+        workspaces: [w, wHidden, wEmpty, wOrphan],
+        threads: [tPin, tReadNew, tUnreadOld, tHidden, tOrphan],
+        layout: makeLayout({
+          groupBy: "recent",
+          sort: "manual",
+          unreadFirst: true,
+          pins: [tPin.key],
+          hiddenProjects: [pHidden.key],
+          threadOrder: [tReadNew.key, tUnreadOld.key],
+        }),
+      }),
+    );
+    assert.deepEqual(
+      withPins.map((r) => `${r.kind}:${r.key}@${r.depth}`),
+      [
+        "pinned:pinned@0",
+        `thread:${tPin.key}@1`,
+        "divider:divider:pinned@0",
+        `thread:${tUnreadOld.key}@0`,
+        `thread:${tReadNew.key}@0`,
+        "hidden_section:hidden@0",
+      ],
+    );
+    const recentRow = withPins[3];
+    assert.ok(recentRow.kind === "thread");
+    assert.equal(recentRow.projectLabel, "alpha");
+    assert.equal(recentRow.ownsWorkspaceLine, true);
+    assert.equal(recentRow.order, null);
+
+    const pinnedInProject = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w],
+        threads: [tPin],
+        layout: makeLayout({ pins: [tPin.key] }),
+      }),
+    )[1];
+    assert.ok(pinnedInProject.kind === "thread");
+    assert.equal(pinnedInProject.projectLabel, "org/alpha");
+
+    const noPins = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w],
+        threads: [tReadNew, tUnreadOld],
+        layout: makeLayout({ groupBy: "recent" }),
+      }),
+    );
+    assert.equal(noPins.some((r) => r.kind === "divider"), false);
+  });
+
+  it("groups by host in hostOrder, falls back for missing hosts, scopes hideEmptyProjects per placement, and puts No project per host", () => {
+    const h1 = makeHost("h1", { label: "MacBook", online: true });
+    const h2 = makeHost("h2", { label: "Mini", online: false });
+    const hEmpty = makeHost("hEmpty", { label: "Empty", online: true });
+    const pA1 = makeProject("shared-a", "h1", { name: "Alpha" });
+    const pA2 = makeProject("shared-a", "h2", { name: "Alpha" });
+    const pB1 = makeProject("beta", "h1", { name: "Beta" });
+    const pGhost = makeProject("ghost", "hMissing", { name: "Ghost" });
+    const wA1 = makeWorkspace("wa1", pA1.key, "h1");
+    const wB1 = makeWorkspace("wb1", pB1.key, "h1");
+    const wGhost = makeWorkspace("wg", pGhost.key, "hMissing");
+    const wNoProjH1 = makeWorkspace("wnp1", "", "h1", { kind: "directory" });
+    const tA1 = makeThread("ta1", wA1.key, "h1");
+    const tB1 = makeThread("tb1", wB1.key, "h1");
+    const tGhost = makeThread("tg", wGhost.key, "hMissing");
+    const tNoProjH1 = makeThread("tnp1", wNoProjH1.key, "h1");
+
+    const rows = buildRows(
+      makeInput({
+        hosts: [h1, h2, hEmpty],
+        projects: [pA1, pA2, pB1, pGhost],
+        projectKeys: { [pA1.key]: "remote:alpha", [pA2.key]: "remote:alpha" },
+        workspaces: [wA1, wB1, wGhost, wNoProjH1],
+        threads: [tA1, tB1, tGhost, tNoProjH1],
+        layout: makeLayout({
+          groupBy: "host",
+          hideEmptyProjects: true,
+          groups: [{ id: "g1", name: "Work", projects: [pB1.key] }],
+        }),
+      }),
+    );
+
+    // h2 has only empty pA2 (hideEmptyProjects is per placement) and hEmpty has nothing.
+    assert.deepEqual(
+      rows.map((r) => `${r.kind}:${r.key}@${r.depth}`),
+      [
+        "host_section:host_section:h1@0",
+        "no_project:no_project:h1@1",
+        `thread:${tNoProjH1.key}@2`,
+        `project:project:${pB1.key}@1`,
+        `thread:${tB1.key}@2`,
+        `project:project:${pA1.key}@1`,
+        `thread:${tA1.key}@2`,
+        "host_section:host_section:hMissing@0",
+        `project:project:${pGhost.key}@1`,
+        `thread:${tGhost.key}@2`,
+      ],
+    );
+
+    const ghostHost = rows.find((r) => r.key === "host_section:hMissing");
+    assert.ok(ghostHost?.kind === "host_section");
+    assert.equal(ghostHost.label, "hMissing");
+    assert.equal(ghostHost.online, false);
+
+    const projRow = rows.find((r) => r.key === `project:${pB1.key}`);
+    assert.ok(projRow?.kind === "project");
+    assert.equal(projRow.hostScoped, true);
+    assert.deepEqual(projRow.collapseKeys, [`host/${pB1.key}`]);
+
+    const reordered = buildRows(
+      makeInput({
+        hosts: [h1, h2],
+        projects: [pA1, pA2, pB1, pGhost],
+        projectKeys: { [pA1.key]: "remote:alpha", [pA2.key]: "remote:alpha" },
+        workspaces: [wA1, wB1, wGhost, wNoProjH1],
+        threads: [tA1, tB1, tGhost, tNoProjH1],
+        layout: makeLayout({
+          groupBy: "host",
+          sort: "manual",
+          hostOrder: ["hMissing", "h2", "h1"],
+        }),
+      }),
+    );
+    const hostSections = reordered.filter((r) => r.kind === "host_section");
+    assert.deepEqual(
+      hostSections.map((r) => r.hostId),
+      ["hMissing", "h2", "h1"],
+    );
+    assert.deepEqual(hostSections[0].order, {
+      list: "hosts",
+      scope: "hosts",
+      key: "hMissing",
+    });
+  });
+
+  it("keeps separate collapse state per mode including subagent workspace groups", () => {
+    const p = makeProject("app", "h1", { name: "Alpha" });
+    const wMain = makeWorkspace("main", p.key, "h1");
+    const wSub = makeWorkspace("subws", p.key, "h1", { kind: "worktree" });
+    const parent = makeThread("parent", wMain.key, "h1");
+    const s1 = makeThread("s1", wSub.key, "h1", { parentKey: parent.key, status: "running", createdAt: 2 });
+    const s2 = makeThread("s2", wSub.key, "h1", { parentKey: parent.key, status: "running", createdAt: 1 });
+    const subWsKey = `workspace:${wSub.key}@${parent.key}`;
+
+    const layout = makeLayout({
+      groupBy: "project",
+      collapsed: [`status/${subWsKey}`, `host/${p.key}`],
+    });
+
+    const projectRows = buildRows(
+      makeInput({ projects: [p], workspaces: [wMain, wSub], threads: [parent, s1, s2], layout }),
+    );
+    assert.equal(projectRows.some((r) => r.key === s1.key), true);
+
+    const statusRows = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [wMain, wSub],
+        threads: [parent, s1, s2],
+        layout: { ...layout, groupBy: "status" },
+      }),
+    );
+    assert.equal(statusRows.some((r) => r.key === subWsKey), true);
+    assert.equal(statusRows.some((r) => r.key === s1.key), false);
+
+    const hostRows = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [wMain, wSub],
+        threads: [parent, s1, s2],
+        layout: { ...layout, groupBy: "host" },
+      }),
+    );
+    const hostProj = hostRows.find((r) => r.kind === "project");
+    assert.ok(hostProj?.kind === "project");
+    assert.equal(hostProj.collapsed, true);
+  });
+
+  it("orders workspaces and threads by manual order, keeps unsaved newest first, preserves place when gaining a thread, and ignores unreadFirst", () => {
+    const p = makeProject("app", "h1", { name: "Alpha" });
+    const w1 = makeWorkspace("w1", p.key, "h1");
+    const w2 = makeWorkspace("w2", p.key, "h1");
+    const w3 = makeWorkspace("w3", p.key, "h1");
+    const t1 = makeThread("t1", w1.key, "h1", { createdAt: 100 });
+    const t2 = makeThread("t2", w2.key, "h1", { createdAt: 200 });
+    const t3 = makeThread("t3", w3.key, "h1", {
+      createdAt: 300,
+      requiresAttention: true,
+      attentionReason: "finished",
+    });
+
+    const single = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w1, w2, w3],
+        threads: [t1, t2, t3],
+        layout: makeLayout({
+          sort: "manual",
+          unreadFirst: true,
+          workspaceOrder: [w2.key, w1.key],
+        }),
+      }),
+    );
+    // Unsaved w3 comes first (newest createdAt), then saved w2, then saved w1. unreadFirst ignored.
+    assert.deepEqual(
+      single.filter((r) => r.kind === "thread").map((r) => r.key),
+      [t3.key, t2.key, t1.key],
+    );
+    const t2Row = single.find((r) => r.key === t2.key);
+    assert.ok(t2Row?.kind === "thread");
+    assert.deepEqual(t2Row.order, { list: "workspaces", scope: p.key, key: w2.key });
+
+    // Workspace w1 gains a second thread: keeps its position after w2!
+    const t1b = makeThread("t1b", w1.key, "h1", { createdAt: 500 });
+    const subOld = makeThread("sub-old", w1.key, "h1", {
+      parentKey: t1.key,
+      status: "running",
+      createdAt: 10,
+      lastActivityAt: 10,
+    });
+    const subNew = makeThread("sub-new", w1.key, "h1", {
+      parentKey: t1.key,
+      status: "running",
+      createdAt: 20,
+      lastActivityAt: 20,
+    });
+    const gained = buildRows(
+      makeInput({
+        projects: [p],
+        workspaces: [w1, w2, w3],
+        threads: [t1, t1b, t2, t3, subOld, subNew],
+        layout: makeLayout({
+          sort: "manual",
+          workspaceOrder: [w2.key, w1.key],
+          threadOrder: [t1.key, t1b.key],
+        }),
+      }),
+    );
+    assert.deepEqual(
+      gained.filter((r) => r.depth === 1).map((r) => r.key),
+      [t3.key, t2.key, `workspace:${w1.key}`],
+    );
+    // Threads inside w1 fold respect threadOrder; subagents fall back to Updated (running newest createdAt first) and have order: null.
+    const w1FoldThreads = gained.filter((r) => r.depth === 2).map((r) => r.key);
+    assert.deepEqual(w1FoldThreads, [t1.key, t1b.key]);
+    const subRows = gained.filter(
+      (r): r is Extract<typeof r, { kind: "thread" }> => r.kind === "thread" && r.isSubagent,
+    );
+    assert.deepEqual(subRows.map((r) => r.key), [subNew.key, subOld.key]);
+    assert.equal(subRows[0].order, null);
+  });
+});

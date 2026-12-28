@@ -4,6 +4,13 @@ Versions match the npm package and the `threadline/v<version>` tags.
 
 ## Unreleased
 
+### Added
+
+- **Group by** in **Display**: list threads by project (the default), status, host, or most recent.
+  Each view keeps its own collapsed headings, and project groups and order stay as they were.
+- **Manual** sort in the Project and Host views. Drag threads, workspaces, and hosts into your own
+  order on desktop, or use the move actions in their menus on touch devices.
+
 ### Changed
 
 - Moved standalone **No project** chats directly below **Pinned**.

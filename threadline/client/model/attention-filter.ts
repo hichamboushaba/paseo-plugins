@@ -101,6 +101,7 @@ export function filterRowsForAttention(
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
     if (
+      row.kind === "divider" ||
       row.kind === "fold" ||
       row.kind === "empty_fold" ||
       row.kind === "hidden_section" ||

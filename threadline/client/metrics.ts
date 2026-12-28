@@ -48,6 +48,9 @@ const DENSITY_EMPTY_FOLD_HEIGHTS: Record<LayoutDensity, { desktop: number; compa
   roomy: { desktop: 30, compact: 40 },
 };
 
+export const DIVIDER_HEIGHT_DESKTOP = 17;
+export const DIVIDER_HEIGHT_COMPACT = 21;
+
 export const HEADER_HEIGHT_DESKTOP = 36;
 export const HEADER_HEIGHT_COMPACT = 44;
 export const LIST_PADDING_TOP = 4;
@@ -116,11 +119,18 @@ export function sectionTopGap(row: Row, index: number, prevRow?: Row): number {
     (row.kind === "group" ||
       row.kind === "project" ||
       row.kind === "no_project" ||
-      row.kind === "hidden_section")
+      row.kind === "hidden_section" ||
+      row.kind === "status_section" ||
+      row.kind === "host_section")
   ) {
     return SECTION_TOP_GAP;
   }
-  if (row.depth === 1 && row.kind === "project" && prevRow?.kind !== "group") {
+  if (
+    row.depth === 1 &&
+    row.kind === "project" &&
+    prevRow?.kind !== "group" &&
+    prevRow?.kind !== "host_section"
+  ) {
     return PROJECT_TOP_GAP;
   }
   return 0;
@@ -156,6 +166,10 @@ export function emptyFoldHeight(compact: boolean, density: LayoutDensity = "defa
   return compact ? heights.compact : heights.desktop;
 }
 
+export function dividerHeight(compact: boolean): number {
+  return compact ? DIVIDER_HEIGHT_COMPACT : DIVIDER_HEIGHT_DESKTOP;
+}
+
 export function isHeadingRow(row: Row): boolean {
   return (
     row.kind === "pinned" ||
@@ -163,6 +177,8 @@ export function isHeadingRow(row: Row): boolean {
     row.kind === "project" ||
     row.kind === "host" ||
     row.kind === "no_project" ||
+    row.kind === "status_section" ||
+    row.kind === "host_section" ||
     row.kind === "hidden_section"
   );
 }
@@ -200,7 +216,7 @@ export function rowDiffStat(row: Row, options?: RowHeightOptions): DiffStat | nu
 
 export function hasSecondaryLine(row: Row, options?: RowHeightOptions): boolean {
   if ((options?.showPullRequests ?? true) && hasPullRequestLine(row)) return true;
-  if (row.kind === "thread" && row.pinned && row.projectName.length > 0) return true;
+  if (row.kind === "thread" && row.projectLabel !== null) return true;
   if (rowBranch(row, options) !== null) return true;
   if (rowDiffStat(row, options) !== null) return true;
   return false;
@@ -217,11 +233,15 @@ export function rowHeight(
     case "group":
       return groupHeadingHeight(compact, density);
     case "project":
+    case "host_section":
       return projectHeadingHeight(compact, density);
     case "host":
       return hostHeadingHeight(compact, density);
+    case "divider":
+      return dividerHeight(compact);
     case "pinned":
     case "no_project":
+    case "status_section":
     case "hidden_section":
       return headingHeight(compact, density);
     case "empty_fold":

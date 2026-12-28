@@ -573,8 +573,9 @@ export function RowMenu({
         return;
       }
       case "remove_project_host": {
-        if (row.kind !== "host") return;
-        const info = getRemoveProjectInfo([row.placement], row.placement.name, "host", row.placement.ref);
+        if (row.kind !== "host" && row.kind !== "project") return;
+        const placement = row.kind === "host" ? row.placement : row.placements[0];
+        const info = getRemoveProjectInfo([placement], placement.name, "host", placement.ref);
         if (compact) {
           setRemoveProjectInfo(info);
           setPage("remove_project");

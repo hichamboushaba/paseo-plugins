@@ -17,8 +17,12 @@ export type GroupColor = (typeof GROUP_COLORS)[number];
 export const LAYOUT_DENSITIES = ["compact", "default", "roomy"] as const;
 export type LayoutDensity = (typeof LAYOUT_DENSITIES)[number];
 
+export const GROUP_BY_MODES = ["project", "status", "host", "recent"] as const;
+export type GroupBy = (typeof GROUP_BY_MODES)[number];
+
 export const layoutSchema = z.object({
-  sort: z.enum(["updated", "created", "title"]).default("updated"),
+  groupBy: z.enum(GROUP_BY_MODES).default("project"),
+  sort: z.enum(["updated", "created", "title", "manual"]).default("updated"),
   unreadFirst: z.boolean().default(false),
   hideEmptyProjects: z.boolean().default(false),
   density: z.enum(LAYOUT_DENSITIES).default("default"),
@@ -52,6 +56,9 @@ export const layoutSchema = z.object({
   collapsed: z.array(z.string()).default([]),
   foldedThreads: z.array(z.string()).default([]),
   hiddenProjects: z.array(z.string()).default([]),
+  workspaceOrder: z.array(z.string()).default([]),
+  threadOrder: z.array(z.string()).default([]),
+  hostOrder: z.array(z.string()).default([]),
 });
 
 export const layoutSettings = defineSettings({
@@ -66,6 +73,7 @@ export type LayoutSort = Layout["sort"];
 export type ProjectGroup = Layout["groups"][number];
 
 export const DEFAULT_LAYOUT: Layout = {
+  groupBy: "project",
   sort: "updated",
   unreadFirst: false,
   hideEmptyProjects: false,
@@ -90,4 +98,7 @@ export const DEFAULT_LAYOUT: Layout = {
   collapsed: [],
   foldedThreads: [],
   hiddenProjects: [],
+  workspaceOrder: [],
+  threadOrder: [],
+  hostOrder: [],
 };

@@ -15,6 +15,7 @@ import type { GroupColor, LayoutDensity } from "../shared/layout.js";
 import { groupColorValue, isLucideGroupIcon } from "./group-appearance.js";
 import {
   CHEVRON_SLOT_WIDTH,
+  dividerHeight,
   emptyFoldHeight,
   groupHeadingHeight,
   guideLineLeft,
@@ -35,7 +36,7 @@ import { splitBranchForMiddleTruncation } from "./model/branch.js";
 import { isDraggableRow } from "./model/drop.js";
 import { attachRowHover } from "./web.js";
 import { formatRelativeTime } from "./model/time.js";
-import type { PullRequest, Row, ThreadState, Workspace } from "./model/types.js";
+import type { PullRequest, Row, StatusBucket, ThreadState, Workspace } from "./model/types.js";
 import {
   diffStatColors,
   HollowStatusRing,
@@ -568,7 +569,7 @@ const SubagentCapsule = memo(function SubagentCapsule({
 });
 
 const SecondaryLine = memo(function SecondaryLine({
-  pinnedProjectName,
+  projectName,
   branchName,
   prNumber,
   prUrl,
@@ -588,7 +589,7 @@ const SecondaryLine = memo(function SecondaryLine({
   fontSizes,
   onOpenPullRequest,
 }: {
-  pinnedProjectName: string | null;
+  projectName: string | null;
   branchName: string | null;
   prNumber: number | null;
   prUrl: string | null;
@@ -616,7 +617,7 @@ const SecondaryLine = memo(function SecondaryLine({
     [onOpenPullRequest, prUrl],
   );
 
-  const hasProject = pinnedProjectName !== null && pinnedProjectName.length > 0;
+  const hasProject = projectName !== null && projectName.length > 0;
   const hasBranch = branchName !== null && branchName.length > 0;
   const hasPr = prNumber !== null && prUrl !== null && prState !== null;
   const hasDiff = diffAdditions > 0 || diffDeletions > 0;
@@ -649,7 +650,7 @@ const SecondaryLine = memo(function SecondaryLine({
   }
 
   const prLabel = prState === "merged" ? `#${prNumber} Merged` : `#${prNumber}`;
-  const segments: { key: string; shrink: "none" | "low" | "high"; node: ReactNode }[] = [];
+  const segments: { key: string; shrink: "none" | "low" | "high" | "first"; node: ReactNode }[] = [];
 
   if (hasProject) {
     segments.push({
@@ -657,7 +658,7 @@ const SecondaryLine = memo(function SecondaryLine({
       shrink: "low",
       node: (
         <Text numberOfLines={1} style={[mutedTextStyle, styles.secondaryShrink]}>
-          {pinnedProjectName}
+          {projectName}
         </Text>
       ),
     });
@@ -667,7 +668,7 @@ const SecondaryLine = memo(function SecondaryLine({
     const split = splitBranchForMiddleTruncation(branchName, 12);
     segments.push({
       key: "branch",
-      shrink: "high",
+      shrink: hasProject ? "first" : "high",
       node: (
         <View style={[styles.branchSegment, styles.secondaryShrink]}>
           <View style={styles.secondaryFixed}>
@@ -848,11 +849,13 @@ const SecondaryLine = memo(function SecondaryLine({
           key={segment.key}
           style={[
             styles.secondarySegment,
-            segment.shrink === "high"
-              ? styles.secondaryShrinkHigh
-              : segment.shrink === "low"
-                ? styles.secondaryShrink
-                : styles.secondaryFixed,
+            segment.shrink === "first"
+              ? styles.secondaryShrinkFirst
+              : segment.shrink === "high"
+                ? styles.secondaryShrinkHigh
+                : segment.shrink === "low"
+                  ? styles.secondaryShrink
+                  : styles.secondaryFixed,
           ]}
         >
           {segment.node}
@@ -1144,6 +1147,103 @@ const NoProjectRowView = memo(function NoProjectRowView({
         <View style={styles.headingSpacer} />
         <View style={[styles.trailing, compact ? styles.trailingCompact : undefined]}>
           {collapsed ? <StateMark state={state} theme={theme} /> : null}
+          <Chevron collapsed={collapsed} color={theme.colors.foregroundMuted} />
+        </View>
+      </View>
+    </RowFrame>
+  );
+});
+
+const BUCKET_STATES: Record<StatusBucket, ThreadState> = {
+  needs_you: "needs_input",
+  running: "running",
+  waiting: "waiting",
+  unread: "unread",
+  idle: "none",
+};
+
+const StatusSectionRowView = memo(function StatusSectionRowView({
+  rowKey,
+  depth,
+  showIndentGuides,
+  indentGuideWidths,
+  showHeadingCounts,
+  bucket,
+  label,
+  collapsed,
+  selected,
+  count,
+  compact,
+  density,
+  dropPosition,
+  theme,
+  fontSizes,
+  onPress,
+  onRegisterRow,
+}: {
+  rowKey: string;
+  depth: number;
+  showIndentGuides: boolean;
+  indentGuideWidths: number[];
+  showHeadingCounts: boolean;
+  bucket: StatusBucket;
+  label: string;
+  collapsed: boolean;
+  selected: boolean;
+  count: number;
+  compact: boolean;
+  density: LayoutDensity;
+  dropPosition: DropPosition;
+  theme: PluginTheme;
+  fontSizes: FontSizes;
+  onPress: (rowKey: string) => void;
+  onRegisterRow?: (node: unknown, key: string, draggable: boolean) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const height = headingHeight(compact, density);
+  return (
+    <RowFrame
+      rowKey={rowKey}
+      draggable={false}
+      depth={depth}
+      showIndentGuides={showIndentGuides}
+      indentGuideWidths={indentGuideWidths}
+      height={height}
+      selected={selected}
+      compact={compact}
+      dropPosition={dropPosition}
+      theme={theme}
+      accessibilityLabel={`${label}, ${count} ${count === 1 ? "thread" : "threads"}`}
+      onPress={onPress}
+      onRegisterRow={onRegisterRow}
+      hovered={hovered}
+      onHoverChange={IS_WEB && !compact ? setHovered : undefined}
+    >
+      <View style={[styles.mainLine, compact ? styles.mainLineCompact : undefined]}>
+        {bucket === "idle" ? (
+          <View style={styles.iconSlot}>
+            <View style={[styles.idleRing, { borderColor: theme.colors.foregroundMuted }]} />
+          </View>
+        ) : (
+          <StateMark state={BUCKET_STATES[bucket]} theme={theme} />
+        )}
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[
+            styles.headingLabelInline,
+            styles.headingText,
+            {
+              color: theme.colors.foregroundMuted,
+              fontSize: compact ? Math.round(13 * (fontSizes.base / 14)) : fontSizes.sm,
+            },
+          ]}
+        >
+          {label}
+        </Text>
+        {showHeadingCounts && count > 0 ? <CountChip count={count} theme={theme} /> : null}
+        <View style={styles.headingSpacer} />
+        <View style={[styles.trailing, compact ? styles.trailingCompact : undefined]}>
           <Chevron collapsed={collapsed} color={theme.colors.foregroundMuted} />
         </View>
       </View>
@@ -1526,6 +1626,135 @@ const ProjectRowView = memo(function ProjectRowView({
   );
 });
 
+const HostSectionRowView = memo(function HostSectionRowView({
+  rowKey,
+  draggable,
+  depth,
+  showIndentGuides,
+  indentGuideWidths,
+  showHeadingCounts,
+  label,
+  online,
+  count,
+  collapsed,
+  state,
+  selected,
+  compact,
+  density,
+  dropPosition,
+  theme,
+  fontSizes,
+  onPress,
+  onLongPress,
+  onOpenMenu,
+  onRegisterRow,
+}: {
+  rowKey: string;
+  draggable: boolean;
+  depth: number;
+  showIndentGuides: boolean;
+  indentGuideWidths: number[];
+  showHeadingCounts: boolean;
+  label: string;
+  online: boolean;
+  count: number;
+  collapsed: boolean;
+  state: ThreadState;
+  selected: boolean;
+  compact: boolean;
+  density: LayoutDensity;
+  dropPosition: DropPosition;
+  theme: PluginTheme;
+  fontSizes: FontSizes;
+  onPress: (rowKey: string) => void;
+  onLongPress?: (rowKey: string, x?: number, y?: number) => void;
+  onOpenMenu?: (rowKey: string, x?: number, y?: number) => void;
+  onRegisterRow?: (node: unknown, key: string, draggable: boolean) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const height = projectHeadingHeight(compact, density);
+  const showMenuBtn = Boolean(onOpenMenu) && IS_WEB && compact;
+  const handleMenu = useCallback(
+    (x?: number, y?: number) => {
+      onOpenMenu?.(rowKey, x, y);
+    },
+    [onOpenMenu, rowKey],
+  );
+
+  return (
+    <RowFrame
+      rowKey={rowKey}
+      draggable={draggable}
+      depth={depth}
+      showIndentGuides={showIndentGuides}
+      indentGuideWidths={indentGuideWidths}
+      height={height}
+      selected={selected}
+      compact={compact}
+      dropPosition={dropPosition}
+      theme={theme}
+      accessibilityLabel={online ? `Host ${label}` : `Host ${label} (offline)`}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onRegisterRow={onRegisterRow}
+      hovered={hovered}
+      onHoverChange={IS_WEB && !compact ? setHovered : undefined}
+    >
+      <View style={[styles.mainLine, compact ? styles.mainLineCompact : undefined]}>
+        <View
+          style={[
+            compact ? styles.projectIconSlotCompact : styles.projectIconSlotDesktop,
+            {
+              borderRadius: compact ? 6 : 5,
+              backgroundColor: theme.colors.surface2,
+              opacity: online ? 1 : 0.65,
+            },
+          ]}
+        >
+          <Icon name="Server" size={compact ? 13 : 11} color={theme.colors.foregroundMuted} />
+        </View>
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[
+            styles.headingLabelInline,
+            {
+              color: online ? theme.colors.foreground : subordinateInkColor(theme),
+              fontSize: compact ? Math.round(15.5 * (fontSizes.base / 14)) : fontSizes.md,
+              fontWeight: online ? "600" : "500",
+            },
+          ]}
+        >
+          {label}
+        </Text>
+        {showHeadingCounts && count > 0 ? <CountChip count={count} theme={theme} /> : null}
+        <View style={styles.headingSpacer} />
+        <View style={[styles.trailing, compact ? styles.trailingCompact : undefined]}>
+          {collapsed ? <StateMark state={state} theme={theme} /> : null}
+          {online ? (
+            <View accessibilityLabel="Online" style={styles.iconSlot}>
+              <View style={[styles.onlineDot, { backgroundColor: theme.colors.statusSuccess }]} />
+            </View>
+          ) : (
+            <OfflineBadge theme={theme} fontSizes={fontSizes} />
+          )}
+          {showMenuBtn ? (
+            <ActionIconButton
+              iconName="MoreHorizontal"
+              label={`Actions for host ${label}`}
+              color={theme.colors.foregroundMuted}
+              hoverBg={theme.colors.surface2}
+              compact={compact}
+              onPress={handleMenu}
+            />
+          ) : null}
+          <Chevron collapsed={collapsed} color={theme.colors.foregroundMuted} />
+        </View>
+      </View>
+    </RowFrame>
+  );
+});
+
 const HostRowView = memo(function HostRowView({
   rowKey,
   depth,
@@ -1681,6 +1910,7 @@ const HostRowView = memo(function HostRowView({
 
 const WorkspaceRowView = memo(function WorkspaceRowView({
   rowKey,
+  draggable,
   depth,
   showIndentGuides,
   indentGuideWidths,
@@ -1719,6 +1949,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
   onRegisterRow,
 }: {
   rowKey: string;
+  draggable: boolean;
   depth: number;
   showIndentGuides: boolean;
   indentGuideWidths: number[];
@@ -1796,7 +2027,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
   return (
     <RowFrame
       rowKey={rowKey}
-      draggable={false}
+      draggable={draggable && !isEditing}
       depth={depth}
       showIndentGuides={showIndentGuides}
       indentGuideWidths={indentGuideWidths}
@@ -1888,7 +2119,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
         </View>
         {hasSecondary ? (
           <SecondaryLine
-            pinnedProjectName={null}
+            projectName={null}
             branchName={branchName}
             prNumber={prNumber}
             prUrl={prUrl}
@@ -1925,7 +2156,7 @@ const ThreadRowView = memo(function ThreadRowView({
   colorProviderIcons,
   title,
   pendingTitle,
-  pinnedProjectName,
+  projectName,
   branchName,
   state,
   selected,
@@ -1977,7 +2208,7 @@ const ThreadRowView = memo(function ThreadRowView({
   colorProviderIcons: boolean;
   title: string;
   pendingTitle: string | null;
-  pinnedProjectName: string | null;
+  projectName: string | null;
   branchName: string | null;
   state: ThreadState;
   selected: boolean;
@@ -2028,7 +2259,7 @@ const ThreadRowView = memo(function ThreadRowView({
   const baseHeight = rowBaseHeight(compact, density);
   const titleFontSize = compact ? Math.round(15 * (fontSizes.base / 14)) : fontSizes.md;
   const rowGap = compact ? 8 : ROW_GAP;
-  const hasProject = pinnedProjectName !== null && pinnedProjectName.length > 0;
+  const hasProject = projectName !== null && projectName.length > 0;
   const hasBranch = branchName !== null && branchName.length > 0;
   const hasPr = prNumber !== null && prUrl !== null && prState !== null;
   const hasDiff = diffAdditions > 0 || diffDeletions > 0;
@@ -2246,7 +2477,7 @@ const ThreadRowView = memo(function ThreadRowView({
         </View>
         {hasSecondary ? (
           <SecondaryLine
-            pinnedProjectName={pinnedProjectName}
+            projectName={projectName}
             branchName={branchName}
             prNumber={prNumber}
             prUrl={prUrl}
@@ -2750,6 +2981,30 @@ const HiddenProjectRowView = memo(function HiddenProjectRowView({
   );
 });
 
+const DividerRowView = memo(function DividerRowView({
+  rowKey,
+  compact,
+  theme,
+  onRegisterRow,
+}: {
+  rowKey: string;
+  compact: boolean;
+  theme: PluginTheme;
+  onRegisterRow?: (node: unknown, key: string, draggable: boolean) => void;
+}) {
+  const registerRef = useCallback(
+    (node: unknown) => {
+      onRegisterRow?.(node, rowKey, false);
+    },
+    [onRegisterRow, rowKey],
+  );
+  return (
+    <View ref={registerRef} style={[styles.dividerRow, { height: dividerHeight(compact) }]}>
+      <View style={[styles.dividerLine, { backgroundColor: theme.colors.border }]} />
+    </View>
+  );
+});
+
 export interface SidebarRowItemProps {
   row: Row;
   topGap?: number;
@@ -2877,6 +3132,63 @@ export function SidebarRowItem({
           onRegisterRow={onRegisterRow}
         />,
       );
+    case "status_section":
+      return wrapTopGap(
+        <StatusSectionRowView
+          rowKey={row.key}
+          depth={row.depth}
+          showIndentGuides={showIndentGuides}
+          indentGuideWidths={indentGuideWidths}
+          showHeadingCounts={showHeadingCounts}
+          bucket={row.bucket}
+          label={row.label}
+          collapsed={row.collapsed}
+          selected={row.selected}
+          count={row.count}
+          compact={compact}
+          density={density}
+          dropPosition={dropPosition}
+          theme={theme}
+          fontSizes={fontSizes}
+          onPress={onPress}
+          onRegisterRow={onRegisterRow}
+        />,
+      );
+    case "host_section":
+      return wrapTopGap(
+        <HostSectionRowView
+          rowKey={row.key}
+          draggable={draggable}
+          depth={row.depth}
+          showIndentGuides={showIndentGuides}
+          indentGuideWidths={indentGuideWidths}
+          showHeadingCounts={showHeadingCounts}
+          label={row.label}
+          online={row.online}
+          count={row.count}
+          collapsed={row.collapsed}
+          state={row.state}
+          selected={row.selected}
+          compact={compact}
+          density={density}
+          dropPosition={dropPosition}
+          theme={theme}
+          fontSizes={fontSizes}
+          onPress={onPress}
+          onLongPress={onLongPress}
+          onOpenMenu={onOpenMenu}
+          onRegisterRow={onRegisterRow}
+        />,
+      );
+    case "divider":
+      return (
+        <DividerRowView
+          rowKey={row.key}
+          compact={compact}
+          theme={theme}
+          onRegisterRow={onRegisterRow}
+        />
+      );
     case "group":
       return wrapTopGap(
         <GroupRowView
@@ -2971,6 +3283,7 @@ export function SidebarRowItem({
       return (
         <WorkspaceRowView
           rowKey={row.key}
+          draggable={draggable}
           depth={row.depth}
           showIndentGuides={showIndentGuides}
           indentGuideWidths={indentGuideWidths}
@@ -3022,7 +3335,7 @@ export function SidebarRowItem({
           colorProviderIcons={colorProviderIcons}
           title={row.title}
           pendingTitle={pendingTitle}
-          pinnedProjectName={row.pinned && row.projectName.length > 0 ? row.projectName : null}
+          projectName={row.projectLabel}
           branchName={branchName}
           state={row.state}
           selected={row.selected}
@@ -3256,6 +3569,24 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontWeight: "600",
   },
+  idleRing: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1.5,
+  },
+  onlineDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  dividerRow: {
+    marginHorizontal: 12,
+    justifyContent: "center",
+  },
+  dividerLine: {
+    height: 1,
+  },
   groupEmoji: {
     fontSize: 10,
     lineHeight: 14,
@@ -3380,6 +3711,10 @@ const styles = StyleSheet.create({
   },
   secondaryShrinkHigh: {
     flexShrink: 4,
+    minWidth: 0,
+  },
+  secondaryShrinkFirst: {
+    flexShrink: 10000,
     minWidth: 0,
   },
   secondaryFixed: {

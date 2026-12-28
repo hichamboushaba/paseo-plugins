@@ -359,4 +359,134 @@ describe("resolveDrop", () => {
       ["g2", "g1"],
     );
   });
+
+  it("handles manual drops for threads, workspaces, host sections, descendants, cross-scope, self, and divider", () => {
+    const h1 = makeHost("h1", { label: "Mac" });
+    const h2 = makeHost("h2", { label: "Mini" });
+    const p1 = makeProject("p1", "h1", { name: "Alpha" });
+    const p2 = makeProject("p2", "h1", { name: "Beta" });
+    const p3 = makeProject("p3", "h2", { name: "Gamma" });
+    const w1 = makeWorkspace("w1", p1.key, "h1");
+    const w2 = makeWorkspace("w2", p1.key, "h1");
+    const wOther = makeWorkspace("wOther", p2.key, "h1");
+    const wH2 = makeWorkspace("wH2", p3.key, "h2");
+    const t1 = makeThread("t1", w1.key, "h1", { createdAt: 300 });
+    const t1Sub = makeThread("t1Sub", w1.key, "h1", { parentKey: t1.key, status: "running", createdAt: 250 });
+    const t2 = makeThread("t2", w1.key, "h1", { createdAt: 200 });
+    const tW2 = makeThread("tW2", w2.key, "h1", { createdAt: 100 });
+    const tOther = makeThread("tOther", wOther.key, "h1", { createdAt: 50 });
+    const tH2 = makeThread("tH2", wH2.key, "h2", { createdAt: 40 });
+
+    const manualProjectLayout = makeLayout({ sort: "manual" });
+    const projRows = buildRows(
+      makeInput({
+        hosts: [h1, h2],
+        projects: [p1, p2],
+        workspaces: [w1, w2, wOther],
+        threads: [t1, t1Sub, t2, tW2, tOther],
+        layout: manualProjectLayout,
+      }),
+    );
+
+    const ws1Row = findRow(projRows, "workspace", (r) => r.workspace.key === w1.key);
+    assert.equal(isDraggableRow(ws1Row), true);
+
+    // Thread before sibling thread in same workspace fold
+    const threadBefore = resolveDrop(projRows, t2.key, t1.key, false);
+    assert.ok(threadBefore);
+    assert.deepEqual(threadBefore.indicator, { targetKey: t1.key, position: "before" });
+    assert.deepEqual(threadBefore.edit(manualProjectLayout).threadOrder, [t2.key, t1.key]);
+
+    // Thread over descendant of sibling thread -> after that sibling, indicator on last subtree row
+    const threadOverSub = resolveDrop(projRows, t2.key, t1Sub.key, false);
+    assert.ok(threadOverSub);
+    assert.deepEqual(threadOverSub.indicator, { targetKey: t1Sub.key, position: "after" });
+    assert.deepEqual(threadOverSub.edit(manualProjectLayout).threadOrder, [t1.key, t2.key]);
+
+    // Thread dropped across different scope (different project/workspace) -> null
+    assert.equal(resolveDrop(projRows, t2.key, tOther.key, false), null);
+    assert.equal(resolveDrop(projRows, t2.key, tW2.key, false), null);
+
+    // Drop on self or own descendant -> null
+    assert.equal(resolveDrop(projRows, t1.key, t1.key, false), null);
+    assert.equal(resolveDrop(projRows, t1.key, t1Sub.key, false), null);
+
+    // Workspace over descendant of another workspace (w1's subagent) -> after w1, indicator on last row of w1 subtree (t2)
+    const wsAfter = resolveDrop(projRows, tW2.key, t1Sub.key, false);
+    assert.ok(wsAfter);
+    assert.deepEqual(wsAfter.indicator, { targetKey: t2.key, position: "after" });
+    assert.deepEqual(wsAfter.edit(manualProjectLayout).workspaceOrder, [w1.key, w2.key]);
+
+    // Workspace before w1
+    const wsBefore = resolveDrop(projRows, tW2.key, ws1Row.key, false);
+    assert.ok(wsBefore);
+    assert.deepEqual(wsBefore.indicator, { targetKey: ws1Row.key, position: "before" });
+    assert.deepEqual(wsBefore.edit(manualProjectLayout).workspaceOrder, [w2.key, w1.key]);
+
+    // Host mode: hostScoped project is NOT draggable; host_section IS draggable
+    const hostLayout = makeLayout({ groupBy: "host", sort: "manual" });
+    const hostRows = buildRows(
+      makeInput({
+        hosts: [h1, h2],
+        projects: [p1, p2, p3],
+        workspaces: [w1, w2, wOther, wH2],
+        threads: [t1, t1Sub, t2, tW2, tOther, tH2],
+        layout: hostLayout,
+      }),
+    );
+    const hostProj = findRow(hostRows, "project", (r) => r.entry === p1.key);
+    assert.equal(hostProj.hostScoped, true);
+    assert.equal(isDraggableRow(hostProj), false);
+    const host1 = findRow(hostRows, "host_section", (r) => r.hostId === "h1");
+    assert.equal(isDraggableRow(host1), true);
+
+    // Dropping host2 over a descendant inside host1 respects upper/lower half
+    const hostBefore = resolveDrop(hostRows, "host_section:h2", t1Sub.key, false);
+    assert.ok(hostBefore);
+    assert.deepEqual(hostBefore.indicator, { targetKey: "host_section:h1", position: "before" });
+    assert.deepEqual(hostBefore.edit(hostLayout).hostOrder, ["h2", "h1"]);
+
+    const hostAfter = resolveDrop(hostRows, "host_section:h1", tH2.key, true);
+    assert.ok(hostAfter);
+    assert.deepEqual(hostAfter.indicator, { targetKey: tH2.key, position: "after" });
+    assert.deepEqual(hostAfter.edit(hostLayout).hostOrder, ["h2", "h1"]);
+
+    // Recent mode: divider refuses drops, pin & unpin still work
+    const recentLayout = makeLayout({ groupBy: "recent", pins: [t1.key] });
+    const recentRows = buildRows(
+      makeInput({
+        hosts: [h1],
+        projects: [p1],
+        workspaces: [w1, w2],
+        threads: [t1, t2, tW2],
+        layout: recentLayout,
+      }),
+    );
+    const divider = findRow(recentRows, "divider");
+    assert.equal(isDraggableRow(divider), false);
+    assert.equal(resolveDrop(recentRows, t1.key, divider.key, false), null);
+    assert.equal(resolveDrop(recentRows, t2.key, divider.key, false), null);
+
+    const pinDrop = resolveDrop(recentRows, t2.key, t1.key, true);
+    assert.ok(pinDrop);
+    assert.deepEqual(pinDrop.edit(recentLayout).pins, [t1.key, t2.key]);
+
+    const statusLayout = makeLayout({ groupBy: "status", pins: [t1.key] });
+    const statusRows = buildRows(
+      makeInput({
+        hosts: [h1],
+        projects: [p1],
+        workspaces: [w1],
+        threads: [t1, t2],
+        layout: statusLayout,
+      }),
+    );
+    const unpinOnHeading = resolveDrop(statusRows, t1.key, "status:idle", false);
+    assert.ok(unpinOnHeading);
+    assert.deepEqual(unpinOnHeading.edit(statusLayout).pins, []);
+
+    const unpinDrop = resolveDrop(recentRows, t1.key, tW2.key, false);
+    assert.ok(unpinDrop);
+    assert.deepEqual(unpinDrop.edit(recentLayout).pins, []);
+  });
 });

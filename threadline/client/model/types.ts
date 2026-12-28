@@ -83,9 +83,18 @@ export interface WorkspaceGitStatus {
   aheadOfOrigin: number;
 }
 
+export type StatusBucket = "needs_you" | "running" | "waiting" | "unread" | "idle";
+
+export interface ManualOrderRef {
+  list: "workspaces" | "threads" | "hosts";
+  scope: string;
+  key: string;
+}
+
 export interface HeldReadStatus {
   key: string;
   unread: boolean;
+  state: ThreadState;
 }
 
 export interface SubagentSummary {
@@ -112,6 +121,7 @@ export interface BuildRowsInput {
   revealed?: ReadonlySet<string>;
   expandedEmptyScopes?: ReadonlySet<string>;
   disableEmptyFold?: boolean;
+  showAllIdle?: boolean;
   hiddenSectionOpen?: boolean;
   active: string | null;
   activeWorkspace: string | null;
@@ -128,6 +138,7 @@ interface BaseRow {
 export interface PinnedRow extends BaseRow {
   kind: "pinned";
   collapsed: boolean;
+  collapseKeys: string[];
   state: ThreadState;
   selected: boolean;
   count: number;
@@ -141,6 +152,7 @@ export interface GroupRow extends BaseRow {
   icon: string | null;
   count: number;
   collapsed: boolean;
+  collapseKeys: string[];
   state: ThreadState;
   selected: boolean;
 }
@@ -154,7 +166,9 @@ export interface ProjectRow extends BaseRow {
   iconRef: ProjectRef;
   count: number;
   offline: boolean;
+  hostScoped: boolean;
   collapsed: boolean;
+  collapseKeys: string[];
   state: ThreadState;
   selected: boolean;
 }
@@ -166,6 +180,7 @@ export interface HostRow extends BaseRow {
   label: string;
   online: boolean;
   collapsed: boolean;
+  collapseKeys: string[];
   state: ThreadState;
   selected: boolean;
 }
@@ -177,8 +192,10 @@ export interface WorkspaceRow extends BaseRow {
   empty: boolean;
   pullRequest: PullRequest | null;
   collapsed: boolean;
+  collapseKeys: string[];
   state: ThreadState;
   selected: boolean;
+  order: ManualOrderRef | null;
 }
 
 export interface ThreadRow extends BaseRow {
@@ -186,6 +203,7 @@ export interface ThreadRow extends BaseRow {
   thread: Thread;
   workspace: Workspace;
   projectName: string;
+  projectLabel: string | null;
   title: string;
   renameTarget: "thread" | "workspace";
   provider: string;
@@ -197,6 +215,7 @@ export interface ThreadRow extends BaseRow {
   pullRequest: PullRequest | null;
   ownsWorkspaceLine: boolean;
   subagents: SubagentSummary | null;
+  order: ManualOrderRef | null;
 }
 
 export interface FoldRow extends BaseRow {
@@ -223,12 +242,41 @@ export interface EmptyFoldRow {
 
 export interface NoProjectRow extends BaseRow {
   kind: "no_project";
-  key: "no_project";
-  depth: 0;
+  key: string;
+  depth: number;
   collapsed: boolean;
+  collapseKeys: string[];
   state: ThreadState;
   selected: boolean;
   count: number;
+}
+
+export interface StatusSectionRow extends BaseRow {
+  kind: "status_section";
+  bucket: StatusBucket;
+  label: string;
+  count: number;
+  collapsed: boolean;
+  collapseKeys: string[];
+  selected: boolean;
+}
+
+export interface HostSectionRow extends BaseRow {
+  kind: "host_section";
+  hostId: string;
+  label: string;
+  online: boolean;
+  count: number;
+  collapsed: boolean;
+  collapseKeys: string[];
+  state: ThreadState;
+  selected: boolean;
+  order: ManualOrderRef | null;
+}
+
+export interface DividerRow extends BaseRow {
+  kind: "divider";
+  depth: 0;
 }
 
 export interface HiddenSectionRow extends BaseRow {
@@ -258,5 +306,8 @@ export type Row =
   | FoldRow
   | EmptyFoldRow
   | NoProjectRow
+  | StatusSectionRow
+  | HostSectionRow
+  | DividerRow
   | HiddenSectionRow
   | HiddenProjectRow;

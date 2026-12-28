@@ -186,4 +186,78 @@ describe("filterRowsForSearch", () => {
     assert.equal(found.some((r) => r.kind === "empty_fold"), false);
     assert.deepEqual(filterRowsForSearch(input, "empty workspace"), []);
   });
+
+  it("searches Status idle threads past limit, drops Recent divider, and keeps all rows under a matched host_section", () => {
+    const h1 = makeHost("h1", { label: "MacBook" });
+    const h2 = makeHost("h2", { label: "HomeLab" });
+    const p1 = makeProject("p1", "h1", { name: "Alpha" });
+    const p2 = makeProject("p2", "h2", { name: "Beta" });
+    const w1 = makeWorkspace("w1", p1.key, "h1");
+    const w2 = makeWorkspace("w2", p2.key, "h2");
+    const idleThreads = Array.from({ length: 12 }, (_, i) =>
+      makeThread(`idle-${i}`, w1.key, "h1", {
+        title: i === 11 ? "HiddenNeedle" : `Task ${i}`,
+        lastActivityAt: 1000 - i,
+      }),
+    );
+    const t2 = makeThread("t2", w2.key, "h2", { title: "Other" });
+
+    // Status mode: finds idle thread past limit of 10, status_section itself never matches.
+    const statusFound = filterRowsForSearch(
+      makeInput({
+        hosts: [h1, h2],
+        projects: [p1, p2],
+        workspaces: [w1, w2],
+        threads: [...idleThreads, t2],
+        layout: makeLayout({ groupBy: "status" }),
+      }),
+      "hiddenneedle",
+    );
+    assert.deepEqual(
+      statusFound.map((r) => r.key),
+      ["status:idle", idleThreads[11].key],
+    );
+    assert.deepEqual(
+      filterRowsForSearch(
+        makeInput({
+          hosts: [h1],
+          projects: [p1],
+          workspaces: [w1],
+          threads: idleThreads,
+          layout: makeLayout({ groupBy: "status" }),
+        }),
+        "idle",
+      ),
+      [],
+    );
+
+    // Recent mode: divider is dropped while searching.
+    const recentFound = filterRowsForSearch(
+      makeInput({
+        hosts: [h1, h2],
+        projects: [p1, p2],
+        workspaces: [w1, w2],
+        threads: [idleThreads[0], t2],
+        layout: makeLayout({ groupBy: "recent", pins: [idleThreads[0].key] }),
+      }),
+      "alpha",
+    );
+    assert.equal(recentFound.some((r) => r.kind === "divider"), false);
+
+    // Host mode: matching host_section keeps everything under it.
+    const hostFound = filterRowsForSearch(
+      makeInput({
+        hosts: [h1, h2],
+        projects: [p1, p2],
+        workspaces: [w1, w2],
+        threads: [idleThreads[0], t2],
+        layout: makeLayout({ groupBy: "host", collapsed: ["host/host_section:h2"] }),
+      }),
+      "homelab",
+    );
+    assert.deepEqual(
+      hostFound.map((r) => r.key),
+      ["host_section:h2", `project:${p2.key}`, t2.key],
+    );
+  });
 });
