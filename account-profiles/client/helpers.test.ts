@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { REQUESTED_PROFILE_METADATA_KEY, requestedProfileIdOf } from "../shared/providers.js";
 import { profileRemoveBlockReason, type ProfileDto, type ProviderAuthStatus } from "../shared/types.js";
 import {
+  advanceSwitchNotice,
   authStatusTone,
   changedAccountFrom,
   describeHostLoginsChange,
@@ -311,4 +312,11 @@ test("when Auto depends on the project, each profile says where it applies", () 
     describeProfilesByProject([preview("Work", "a"), preview("Work", "b"), preview("Work", "b"), preview("Personal", "blog")]),
     "Personal in blog. Work in 2 projects.",
   );
+});
+
+test("advanceSwitchNotice announces the first notice after load, but not one that was already there", () => {
+  assert.deepEqual(advanceSwitchNotice(null, 4), { seen: 4, isNew: false });
+  assert.deepEqual(advanceSwitchNotice(null, null), { seen: 0, isNew: false });
+  assert.deepEqual(advanceSwitchNotice(0, 1), { seen: 1, isNew: true });
+  assert.deepEqual(advanceSwitchNotice(1, 1), { seen: 1, isNew: false });
 });

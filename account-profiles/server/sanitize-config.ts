@@ -414,46 +414,73 @@ export function codexMcpCredentialReasons(statements: readonly string[]): string
     }
     const match = KEY_LINE_PATTERN.exec(first);
     if (match === null) continue;
-    const keyPath = splitKeyPath(match[1] ?? "");
-    const full = [...tablePath, ...keyPath];
+    const full = [...tablePath, ...splitKeyPath(match[1] ?? "")];
     if (full[0] !== "mcp_servers") continue;
-    const rel = full.slice(2);
-    const label = rel[0] === "env" && rel[1] ? `env (${rel[1]})` : rel.join(".") || "key";
-    if (isCodexKeyDropped(tablePath, keyPath)) {
-      reasons.add(label);
-      continue;
-    }
     const joined = statement.join("\n");
-    const rhs = joined.slice(joined.indexOf("=") + 1);
-    if (inlineTableIsDropped(tablePath, keyPath, rhs.trim())) {
-      reasons.add(label);
-      continue;
-    }
-    // env_http_headers only names variables, so its values are never credentials themselves.
-    if (rel[0] === "env_http_headers") continue;
-    const lastKey = rel.at(-1) ?? "";
-    const values = tomlStringValues(rhs);
-    if (lastKey === "url") {
-      if (values.some((value) => urlHasCredential(value))) reasons.add("url");
-    } else if (lastKey === "args") {
-      if (values.some((value) => argLooksCredential(value))) reasons.add("args");
-    } else if (rel[0] === "env") {
-      for (const value of values) {
-        if (
-          looksLikeKeyValue(value) ||
-          valueHasAddressCredentials(value) ||
-          (isCredentialName(rel[1] ?? "") && !isReferenceOnlyValue(value))
-        ) {
-          reasons.add(label);
-        }
-      }
-    } else {
-      for (const value of values) {
-        if (looksLikeKeyValue(value) || valueHasAddressCredentials(value)) reasons.add(label);
-      }
-    }
+    addCodexCredentialReasons(full, joined.slice(joined.indexOf("=") + 1), reasons);
   }
   return [...reasons];
+}
+
+/** Checks one setting, given its full key path. An inline table is checked entry by entry, as if each were its own line. */
+function addCodexCredentialReasons(full: readonly string[], rhs: string, reasons: Set<string>): void {
+  const rel = full.slice(2);
+  const label = rel[0] === "env" && rel[1] ? `env (${rel[1]})` : rel.join(".") || "key";
+  if (isCodexKeyDropped([], full)) {
+    reasons.add(label);
+    return;
+  }
+  // env_http_headers only names variables, so its values are never credentials themselves.
+  if (rel[0] === "env_http_headers") return;
+  const entries = inlineTableEntries(rhs);
+  if (entries !== null) {
+    const before = reasons.size;
+    for (const [key, value] of entries) addCodexCredentialReasons([...full, ...splitKeyPath(key)], value, reasons);
+    if (reasons.size === before && inlineTableIsDropped([], full, rhs.trim())) reasons.add(label);
+    return;
+  }
+  const lastKey = rel.at(-1) ?? "";
+  for (const value of tomlStringValues(rhs)) {
+    const found =
+      lastKey === "url"
+        ? urlHasCredential(value)
+        : lastKey === "args"
+          ? argLooksCredential(value)
+          : looksLikeKeyValue(value) ||
+            valueHasAddressCredentials(value) ||
+            (rel[0] === "env" && isCredentialName(rel[1] ?? "") && !isReferenceOnlyValue(value));
+    if (found) reasons.add(label);
+  }
+}
+
+/** Splits `{ a = 1, b = { c = 2 } }` into its top-level keys and raw values, or returns null for any other value. */
+function inlineTableEntries(value: string): Array<[string, string]> | null {
+  const text = value.trim();
+  if (!text.startsWith("{")) return null;
+  const entries: Array<[string, string]> = [];
+  let depth = 0;
+  let quote = "";
+  let start = 1;
+  let equals = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index] ?? "";
+    if (quote !== "") {
+      if (char === "\\" && quote === '"') index += 1;
+      else if (char === quote) quote = "";
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "=" && depth === 1 && equals < 0) equals = index;
+    else if (char === "{" || char === "[") depth += 1;
+    else if (char === "}" || char === "]") depth -= 1;
+    if ((char === "," && depth === 1) || (char === "}" && depth === 0)) {
+      if (equals >= 0) entries.push([text.slice(start, equals).trim(), text.slice(equals + 1, index)]);
+      start = index + 1;
+      equals = -1;
+      if (depth === 0) break;
+    }
+  }
+  return entries;
 }
 
 interface CodexMcpEntry {
@@ -484,9 +511,14 @@ function extractCodexMcpEntries(rawToml: string): Map<string, CodexMcpEntry> {
       continue;
     }
     const match = KEY_LINE_PATTERN.exec(first);
-    if (match === null || tablePath.length !== 0) continue;
+    if (match === null) continue;
     const keyPath = splitKeyPath(match[1] ?? "");
-    if (keyPath[0] !== "mcp_servers" || !keyPath[1]) continue;
+    if (tablePath.length === 1 && tablePath[0] === "mcp_servers" && keyPath[0]) {
+      // Written under a bare [mcp_servers] header: kept as the same key spelled from the root.
+      entryFor(keyPath[0]).dotted.push(`mcp_servers.${first.trimStart()}`, ...statement.slice(1));
+      continue;
+    }
+    if (tablePath.length !== 0 || keyPath[0] !== "mcp_servers" || !keyPath[1]) continue;
     entryFor(keyPath[1]).dotted.push(...statement);
   }
   return result;

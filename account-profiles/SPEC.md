@@ -163,8 +163,12 @@ and cross-vendor review. Do not "simplify" them away.
   reseed state or fall back to another account.
 - **Scrub, then apply.** Before every launch, managed environment variables
   (`CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, `CODEX_HOME`,
-  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, `PASEO_PROFILE_*`) are removed, and only
-  what the chosen profile requires is applied. The `agy` shim directory is
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, `PASEO_PROFILE_*`) are removed from the
+  launch request, and only what the chosen profile requires is applied. A hook
+  cannot unset what the daemon itself inherited, and Paseo finds chat history
+  through the same variables, so an inherited `CLAUDE_CONFIG_DIR` or
+  `CODEX_HOME` defines where the existing CLI logins live: launches, probes,
+  login commands, and session copies all follow it, with a warning. The `agy` shim directory is
   stripped from `PATH` before the real binary is resolved.
 - **Sanitize once, never overwrite.** Config copied into a fresh isolated
   profile is sanitized one time (Claude strips credentials, login overrides,
@@ -181,7 +185,12 @@ and cross-vendor review. Do not "simplify" them away.
   archived. Archived and deleted chats do not count (user decision); archived
   chats of a deleted profile must not quietly reopen under a different account
   if the ID is later recreated. **Reset data** wipes an isolated profile's
-  sign-ins and history but keeps the profile, its rules, and its routing.
+  sign-ins and history but keeps the profile, its rules, and its routing. On
+  macOS that includes its Claude Keychain entry, removed first so a failure
+  resets nothing.
+- **Switch only to a confirmed sign-in.** Switching or continuing a chat is
+  refused unless the target's sign-in is confirmed; a failed check or a
+  missing CLI counts as unconfirmed.
 - **Conflicts are surfaced, not hidden.** Warnings appear for: the `zerosub`
   plugin also managing provider logins (`enabled` in Paseo config), provider
   API-key/config env vars already set on the daemon, and the same account

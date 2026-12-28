@@ -366,3 +366,10 @@ export function changedAccountFrom(
 ): string | null {
   return changes.find((change) => change.profileId === profileId && change.providerId === providerId)?.from ?? null;
 }
+
+/** Which queued-switch notice a chat has shown. The first call sets the baseline, even when there is no notice yet. */
+export function advanceSwitchNotice(seen: number | null, seq: number | null): { seen: number; isNew: boolean } {
+  if (seen === null) return { seen: seq ?? 0, isNew: false };
+  if (seq === null || seq === seen) return { seen, isNew: false };
+  return { seen: seq, isNew: true };
+}

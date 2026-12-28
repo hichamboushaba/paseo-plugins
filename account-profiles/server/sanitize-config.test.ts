@@ -261,3 +261,20 @@ test("normalizeClaudeConfigDir returns null when the override is the default ~/.
   assert.equal(normalizeClaudeConfigDir("/Users/ANA/.CLAUDE", home, realpath, true), null);
   assert.equal(normalizeClaudeConfigDir("~/work-claude/", home, realpath, false), "/Users/ana/work-claude");
 });
+
+test("Codex reconciliation keeps servers written under a bare [mcp_servers] header", () => {
+  const profile = '[mcp_servers]\nlocal = { command = "npx", args = [\n  "-y",\n] }\n"my docs".url = "https://docs.example"\n[mcp_servers.other]\ncommand = "node"\n';
+  const { config } = reconcileCodexConfig(profile, "", [], true, false);
+  assert.match(config, /^mcp_servers\.local = \{ command = "npx", args = \[\n  "-y",\n\] \}$/mu);
+  assert.match(config, /^mcp_servers\."my docs"\.url = "https:\/\/docs\.example"$/mu);
+  assert.match(config, /^\[mcp_servers\.other\]\ncommand = "node"$/mu);
+  assert.equal(reconcileCodexConfig(config, "", [], true, false).config, config);
+});
+
+test("a Codex server written as one inline table is checked for keys field by field", () => {
+  const reasons = (value: string) => codexMcpCredentialReasons([`mcp_servers.x = ${value}`]);
+  assert.deepEqual(reasons('{ command = "npx", args = ["-y", "a=b, {c}"], env = { REGION = "eu" } }'), []);
+  assert.deepEqual(reasons('{ command = "npx", args = ["--token", "abc123"] }'), ["args"]);
+  assert.deepEqual(reasons('{ command = "npx", env = { REGION = "eu", MY_PASS = "hunter2" } }'), ["env (MY_PASS)"]);
+  assert.deepEqual(reasons('{ url = "https://x.example/mcp?token=abc123" }'), ["url"]);
+});

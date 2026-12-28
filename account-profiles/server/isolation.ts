@@ -22,6 +22,20 @@ export interface ProfilePathInput {
   readonly agyDirOverride: string | null;
 }
 
+/** Where the existing CLI logins live when the daemon's own environment moves them away from `~/.claude` or `~/.codex`. */
+export interface HostDirs {
+  readonly claudeDir: string | null;
+  readonly codexDir: string | null;
+}
+
+const DEFAULT_HOST_DIRS: HostDirs = { claudeDir: null, codexDir: null };
+
+/** Launches on the existing CLI logins inherit these variables and cannot unset them, so every other step follows them too. */
+export function hostDirsFromEnv(env: NodeJS.ProcessEnv): HostDirs {
+  const dirOf = (value: string | undefined) => (value === undefined || value === "" ? null : path.resolve(value));
+  return { claudeDir: dirOf(env.CLAUDE_CONFIG_DIR), codexDir: dirOf(env.CODEX_HOME) };
+}
+
 interface ProfileLayout {
   readonly paths: ResolvedProfilePaths;
   readonly normalizedOverrides: {
@@ -118,6 +132,7 @@ export function resolveLayout(
   homeDir: string,
   dataDir: string,
   platform: NodeJS.Platform,
+  hostDirs: HostDirs = DEFAULT_HOST_DIRS,
 ): ProfileLayout {
   const claudeOverride =
     input.claudeDirOverride === null || input.claudeDirOverride.trim() === ""
@@ -132,8 +147,8 @@ export function resolveLayout(
   );
 
   const base = path.join(dataDir, "profiles", input.profileId);
-  const claudeDir = claudeOverride ?? (input.usesHostDefaults ? path.join(homeDir, ".claude") : path.join(base, "claude"));
-  const codexDir = codexDirOverride ?? (input.usesHostDefaults ? path.join(homeDir, ".codex") : path.join(base, "codex"));
+  const claudeDir = claudeOverride ?? (input.usesHostDefaults ? (hostDirs.claudeDir ?? path.join(homeDir, ".claude")) : path.join(base, "claude"));
+  const codexDir = codexDirOverride ?? (input.usesHostDefaults ? (hostDirs.codexDir ?? path.join(homeDir, ".codex")) : path.join(base, "codex"));
 
   const sharesHostAntigravity = input.usesHostDefaults && agyDirOverride === null;
   const agyHomeDir = sharesHostAntigravity ? homeDir : path.join(base, "antigravity-home");
@@ -323,7 +338,7 @@ async function prepareIsolatedAntigravity(
 /** Creates or refreshes a profile's folders. Throws when a folder cannot be prepared. */
 export async function ensureProfilePrepared(
   input: ProfilePathInput,
-  deps: { homeDir: string; dataDir: string; platform: NodeJS.Platform },
+  deps: { homeDir: string; dataDir: string; platform: NodeJS.Platform; hostDirs?: HostDirs },
   options: {
     shareMcpServers?: boolean;
     shareCodexMcpSignIns?: boolean;
@@ -331,7 +346,7 @@ export async function ensureProfilePrepared(
     allowedMcpServers?: { claude?: readonly string[]; codex?: readonly string[] };
   } = {},
 ): Promise<PreparedProfile & { mirroredClaudeKeys: string[]; mirroredCodexKeys: string[] }> {
-  const { paths, normalizedOverrides } = resolveLayout(input, deps.homeDir, deps.dataDir, deps.platform);
+  const { paths, normalizedOverrides } = resolveLayout(input, deps.homeDir, deps.dataDir, deps.platform, deps.hostDirs);
   const { shimPath, wrapPath } = await ensureAgyScripts(deps.dataDir);
   // Decided by the same rule the launch uses, on the normalized overrides, so a path that differs only in Unicode form is not mistaken for an isolated one.
   const effective: ProfilePathInput = { ...input, ...normalizedOverrides };

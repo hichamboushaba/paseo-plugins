@@ -26,7 +26,9 @@ export const CONFLICT_ENV_VARS = [
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CONFIG_DIR",
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  "CODEX_HOME",
 ] as const;
 
 /** Env keys this plugin owns. Every launch removes them from the request, then sets only the ones it needs. */
