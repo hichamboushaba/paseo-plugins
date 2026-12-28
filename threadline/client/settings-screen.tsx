@@ -129,6 +129,7 @@ export function ThreadlineSettingsScreen(props: PluginSurfaceProps) {
             fontSizes={fontSizes}
             compact={compact}
             variant="page"
+            hostLabel={props.host.label}
             onSelectGroupBy={handleSelectGroupBy}
             onSelectSort={handleSelectSort}
             onSelectDensity={handleSelectDensity}

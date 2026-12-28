@@ -382,6 +382,9 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const canDrag = IS_WEB && !compact && !isFiltering;
   const [displayAnchor, setDisplayAnchor] = useState<{ x: number; y: number } | null>(null);
   const displayOpen = displayAnchor !== null;
+  const [ownHost, setOwnHost] = useState<{ serverId: string; label: string } | null>(null);
+  const ownHostLabel =
+    hosts.find((host) => host.id === ownHost?.serverId)?.label ?? ownHost?.label ?? null;
   const [displaySentinel, setDisplaySentinel] = useState<unknown>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [bulkArchiveScope, setBulkArchiveScope] = useState<{
@@ -977,6 +980,20 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       }
     }
   }, [threads, pendingTitles, clearPendingTitle]);
+
+  useEffect(() => {
+    if (!displayOpen || ownHost !== null) return;
+    let active = true;
+    paseo.hosts.list().then(
+      ({ self }) => {
+        if (active) setOwnHost(self);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [displayOpen, ownHost, paseo]);
 
   useEffect(() => {
     if (!displayOpen || compact) return;
@@ -2638,6 +2655,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
                 fontSizes={fontSizes}
                 compact
                 variant="popover"
+                hostLabel={ownHostLabel}
                 onSelectGroupBy={handleSelectGroupBy}
                 onSelectSort={handleSelectSort}
                 onSelectDensity={handleSelectDensity}
@@ -2701,6 +2719,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
                       fontSizes={fontSizes}
                       compact={false}
                       variant="popover"
+                      hostLabel={ownHostLabel}
                       onSelectGroupBy={handleSelectGroupBy}
                       onSelectSort={handleSelectSort}
                       onSelectDensity={handleSelectDensity}

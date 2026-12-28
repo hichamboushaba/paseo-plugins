@@ -263,6 +263,7 @@ export interface DisplayOptionsBodyProps {
   fontSizes: FontSizes;
   compact: boolean;
   variant?: "popover" | "page";
+  hostLabel: string | null;
   onSelectGroupBy: (groupBy: GroupBy) => void;
   onSelectSort: (sort: LayoutSort) => void;
   onSelectDensity: (density: LayoutDensity) => void;
@@ -284,6 +285,7 @@ export function DisplayOptionsBody({
   fontSizes,
   compact,
   variant = "popover",
+  hostLabel,
   onSelectGroupBy,
   onSelectSort,
   onSelectDensity,
@@ -609,6 +611,17 @@ export function DisplayOptionsBody({
             Reset display defaults
           </Text>
         </Pressable>
+        {hostLabel !== null ? (
+          <Text
+            style={[
+              styles.savedOn,
+              { color: theme.colors.foregroundMuted, fontSize: fontSizes.xs },
+              isPage ? undefined : styles.savedOnPopover,
+            ]}
+          >
+            Settings saved on {hostLabel}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
@@ -717,6 +730,12 @@ const styles = StyleSheet.create({
   pageFooter: {
     alignItems: "flex-start",
     paddingTop: 2,
+  },
+  savedOn: {
+    paddingTop: 8,
+  },
+  savedOnPopover: {
+    textAlign: "center",
   },
   resetButton: {
     borderWidth: 1,

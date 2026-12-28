@@ -10,6 +10,7 @@ Versions match the npm package and the `threadline/v<version>` tags.
   Each view keeps its own collapsed headings, and project groups and order stay as they were.
 - **Manual** sort in the Project and Host views. Drag threads, workspaces, and hosts into your own
   order on desktop, or use the move actions in their menus on touch devices.
+- **Display** and **Settings → Threadline** show which host your settings are saved on.
 
 ### Changed
 

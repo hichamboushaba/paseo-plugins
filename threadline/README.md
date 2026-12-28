@@ -48,8 +48,13 @@ apps load the sidebar view from that host:
 
 - If that host is offline when an app starts, Paseo cannot load this plugin and
   falls back to its built-in sidebar.
-- If the plugin is installed on multiple hosts, each app uses the first host it
-  loads, and each host keeps a separate layout.
+- If the plugin is installed on several hosts, each host keeps a separate layout.
+  Paseo lists Threadline once and picks one of those hosts itself, so connecting
+  another host that has Threadline can make your groups and pins look reset.
+  They are still saved on the original host. To get them back, turn Threadline
+  off on the other hosts in **Settings → Plugins**.
+- **Display** and **Settings → Threadline** show which host the current layout is
+  saved on.
 
 After installing, enable it in **Settings → Sidebar → Sidebar view**.
 
