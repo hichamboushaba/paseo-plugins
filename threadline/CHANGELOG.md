@@ -14,6 +14,7 @@ Versions match the npm package and the `threadline/v<version>` tags.
 
 ### Changed
 
+- **No project** chats get a heading per host when they are on more than one host.
 - Moved standalone **No project** chats directly below **Pinned**.
 - Hidden projects can now start new threads from their **+** button, and starting a thread in a
   hidden project (including from Paseo's composer) unhides it automatically.

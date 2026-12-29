@@ -175,7 +175,8 @@ export interface ProjectRow extends BaseRow {
 
 export interface HostRow extends BaseRow {
   kind: "host";
-  placement: Project;
+  /** Null for a host heading inside the No project section. */
+  placement: Project | null;
   hostId: string;
   label: string;
   online: boolean;

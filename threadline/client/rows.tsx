@@ -3274,7 +3274,7 @@ export function SidebarRowItem({
           fontSizes={fontSizes}
           onPress={onPress}
           onLongPress={onLongPress}
-          onNewThread={onNewThread}
+          onNewThread={row.placement === null ? undefined : onNewThread}
           onOpenMenu={onOpenMenu}
           onRegisterRow={onRegisterRow}
         />

@@ -126,7 +126,8 @@ Threadline**.
   in **Pinned**. Hidden projects can still start new threads from their **+**
   button, and starting a thread in a hidden project (including from Paseo's
   composer) unhides the project automatically.
-- Lists **No project** standalone chats at the top, directly below **Pinned**.
+- Lists **No project** standalone chats at the top, directly below **Pinned**,
+  with a heading per host when they are on more than one host.
 - Folds empty workspaces under a collapsible **empty workspaces** row within each
   project/host (expanded automatically while searching or filtering).
 - Supports **attention filter chips** below the search bar to filter threads

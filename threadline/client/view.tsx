@@ -1172,6 +1172,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         return;
       }
       if (row.kind === "host") {
+        if (row.placement === null) return;
         const result = startNewThreadForProject({
           navigation,
           projectRef: row.placement.ref,
@@ -2278,10 +2279,13 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         partiallyRemoving =
           !removing &&
           item.placements.some((placement) => Boolean(removingProjects[placement.key]));
-      } else if (item.kind === "host") {
+      } else if (item.kind === "host" && item.placement !== null) {
         removing = Boolean(removingProjects[item.placement.key]);
       }
-      const hasMenu = item.kind !== "host_section" || (item.order !== null && !isFiltering);
+      const hasMenu =
+        item.kind === "host"
+          ? item.placement !== null
+          : item.kind !== "host_section" || (item.order !== null && !isFiltering);
       return (
         <SidebarRowItem
           row={item}

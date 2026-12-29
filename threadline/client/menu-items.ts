@@ -166,6 +166,7 @@ export function getMenuItems(row: Row, options: GetMenuItemsOptions): MenuItem[]
       ];
     }
     case "host":
+      if (row.placement === null) return [];
       return [
         { id: "new_thread_on_host", label: "New thread on this host", icon: "Plus" },
         {

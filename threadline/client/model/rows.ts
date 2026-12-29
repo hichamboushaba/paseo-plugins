@@ -727,6 +727,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
     depth: number,
     sectionKey: string,
     threadScope: string,
+    dataByHost?: ReadonlyMap<string, ReturnType<typeof collectStandaloneData>>,
   ): void {
     if (data.count === 0) return;
     const sectionCollapseKey = collapseKey(mode, sectionKey);
@@ -749,31 +750,70 @@ export function buildRows(input: BuildRowsInput): Row[] {
       count: data.count,
     });
 
-    if (!standaloneCollapsed) {
-      for (const thread of data.standaloneThreads) {
-        const order: ManualOrderRef | null = effectiveManual
-          ? { list: "threads", scope: threadScope, key: thread.key }
-          : null;
-        emitThread(thread, depth + 1, null, null, false, false, true, order);
-      }
-      for (const workspace of data.standaloneEmpty) {
-        rows.push({
-          kind: "workspace",
-          key: `workspace:${workspace.key}`,
-          depth: depth + 1,
-          entry: null,
-          group: null,
-          workspace,
-          name: workspaceName(workspace),
-          empty: true,
-          pullRequest: pullRequests[workspace.key] ?? null,
-          collapsed: false,
-          collapseKeys: [],
-          state: "none",
-          selected: activeWorkspace !== null && activeWorkspace === workspace.key,
-          order: null,
-        });
-      }
+    if (standaloneCollapsed) return;
+    if (dataByHost === undefined || dataByHost.size < 2) {
+      emitStandaloneContents(data, depth + 1, threadScope);
+      return;
+    }
+
+    const orderedHostIds = new Set([...hosts.map((host) => host.id), ...dataByHost.keys()]);
+    for (const hostId of orderedHostIds) {
+      const hostData = dataByHost.get(hostId);
+      if (!hostData) continue;
+      const hostInfo = hostById.get(hostId) ?? { label: hostId, online: false };
+      const hostRowKey = `${sectionKey}:${hostId}`;
+      const hostCollapseKey = collapseKey(mode, hostRowKey);
+      const hostCollapsed = collapsed.has(hostCollapseKey);
+      rows.push({
+        kind: "host",
+        key: hostRowKey,
+        depth: depth + 1,
+        entry: null,
+        group: null,
+        placement: null,
+        hostId,
+        label: hostInfo.label,
+        online: hostInfo.online,
+        collapsed: hostCollapsed,
+        collapseKeys: [hostCollapseKey],
+        state: hostCollapsed ? mostUrgentState(hostData.standaloneStates) : "none",
+        selected:
+          hostCollapsed &&
+          ((active !== null && hostData.standaloneThreadKeys.has(active)) ||
+            (activeWorkspace !== null && hostData.standaloneEmptyKeys.has(activeWorkspace))),
+      });
+      if (!hostCollapsed) emitStandaloneContents(hostData, depth + 2, hostRowKey);
+    }
+  }
+
+  function emitStandaloneContents(
+    data: ReturnType<typeof collectStandaloneData>,
+    depth: number,
+    threadScope: string,
+  ): void {
+    for (const thread of data.standaloneThreads) {
+      const order: ManualOrderRef | null = effectiveManual
+        ? { list: "threads", scope: threadScope, key: thread.key }
+        : null;
+      emitThread(thread, depth, null, null, false, false, true, order);
+    }
+    for (const workspace of data.standaloneEmpty) {
+      rows.push({
+        kind: "workspace",
+        key: `workspace:${workspace.key}`,
+        depth,
+        entry: null,
+        group: null,
+        workspace,
+        name: workspaceName(workspace),
+        empty: true,
+        pullRequest: pullRequests[workspace.key] ?? null,
+        collapsed: false,
+        collapseKeys: [],
+        state: "none",
+        selected: activeWorkspace !== null && activeWorkspace === workspace.key,
+        order: null,
+      });
     }
   }
 
@@ -938,12 +978,27 @@ export function buildRows(input: BuildRowsInput): Row[] {
   }
 
   const standaloneWorkspaces = workspacesByProject.get("") ?? [];
+  const standaloneByHost = new Map<string, Workspace[]>();
+  for (const workspace of standaloneWorkspaces) {
+    const list = standaloneByHost.get(workspace.hostId);
+    if (list) {
+      list.push(workspace);
+    } else {
+      standaloneByHost.set(workspace.hostId, [workspace]);
+    }
+  }
+  const standaloneDataByHost = new Map<string, ReturnType<typeof collectStandaloneData>>();
+  for (const [hostId, list] of standaloneByHost.entries()) {
+    const data = collectStandaloneData(list);
+    if (data.count > 0) standaloneDataByHost.set(hostId, data);
+  }
   if (mode === "project" && standaloneWorkspaces.length > 0) {
     emitStandaloneSection(
       collectStandaloneData(standaloneWorkspaces),
       0,
       "no_project",
       "no_project",
+      standaloneDataByHost,
     );
   }
 
@@ -1315,7 +1370,6 @@ export function buildRows(input: BuildRowsInput): Row[] {
 
   if (mode === "host") {
     const placementsByHost = new Map<string, PlacementData[]>();
-    const standaloneByHost = new Map<string, Workspace[]>();
     const seenHostIds = new Set<string>();
 
     const projectSequence = [
@@ -1338,23 +1392,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
       }
     }
 
-    for (const workspace of standaloneWorkspaces) {
-      const list = standaloneByHost.get(workspace.hostId);
-      if (list) {
-        list.push(workspace);
-      } else {
-        standaloneByHost.set(workspace.hostId, [workspace]);
-      }
-    }
-
-    const standaloneDataByHost = new Map<string, ReturnType<typeof collectStandaloneData>>();
-    for (const [hostId, list] of standaloneByHost.entries()) {
-      const data = collectStandaloneData(list);
-      if (data.count > 0) {
-        standaloneDataByHost.set(hostId, data);
-        seenHostIds.add(hostId);
-      }
-    }
+    for (const hostId of standaloneDataByHost.keys()) seenHostIds.add(hostId);
 
     const orderedHostIds = [
       ...new Set([...layout.hostOrder, ...hosts.map((host) => host.id), ...seenHostIds]),

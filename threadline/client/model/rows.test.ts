@@ -1507,6 +1507,57 @@ describe("No project section for standalone chats", () => {
     }
   });
 
+  it("splits standalone chats under a heading per host when they span several hosts", () => {
+    const h1 = makeHost("h1", { label: "MacBook", online: true });
+    const h2 = makeHost("h2", { label: "Mini", online: false });
+    const w1 = makeWorkspace("w1", "", "h1", { kind: "directory" });
+    const w2 = makeWorkspace("w2", "", "h2", { kind: "directory" });
+    const wEmpty2 = makeWorkspace("we2", "", "h2", { kind: "directory", name: "Empty chat" });
+    const t1 = makeThread("t1", w1.key, "h1", { createdAt: 100 });
+    const t2 = makeThread("t2", w2.key, "h2", { createdAt: 200, status: "running" });
+    const base = { hosts: [h1, h2], workspaces: [w2, wEmpty2, w1], threads: [t2, t1] };
+
+    const rows = buildRows(makeInput({ ...base, layout: makeLayout({ sort: "manual" }) }));
+    assert.deepEqual(
+      rows.map((r) => `${r.kind}:${r.key}@${r.depth}`),
+      [
+        "no_project:no_project@0",
+        "host:no_project:h1@1",
+        `thread:${t1.key}@2`,
+        "host:no_project:h2@1",
+        `thread:${t2.key}@2`,
+        `workspace:workspace:${wEmpty2.key}@2`,
+      ],
+    );
+    const heading = rows[0];
+    assert.ok(heading.kind === "no_project");
+    assert.equal(heading.count, 3);
+    const mini = rows[3];
+    assert.ok(mini.kind === "host");
+    assert.equal(mini.label, "Mini");
+    assert.equal(mini.online, false);
+    assert.equal(mini.placement, null);
+    const thread = rows[4];
+    assert.ok(thread.kind === "thread");
+    assert.deepEqual(thread.order, { list: "threads", scope: "no_project:h2", key: t2.key });
+
+    const collapsedRows = buildRows(
+      makeInput({
+        ...base,
+        active: t2.key,
+        layout: makeLayout({ collapsed: ["no_project:h2"] }),
+      }),
+    );
+    assert.deepEqual(
+      collapsedRows.map((r) => r.key),
+      ["no_project", "no_project:h1", t1.key, "no_project:h2"],
+    );
+    const collapsedMini = collapsedRows[3];
+    assert.ok(collapsedMini.kind === "host");
+    assert.equal(collapsedMini.state, "running");
+    assert.equal(collapsedMini.selected, true);
+  });
+
   it("does not place workspaces from missing non-empty project keys under No project", () => {
     const wMissingProject = makeWorkspace("wOrphan", '["h1","p_offline"]', "h1");
     const tOrphan = makeThread("tOrphan", wMissingProject.key, "h1", { title: "Orphan" });
