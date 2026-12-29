@@ -1,0 +1,39 @@
+{
+  "name": "paseo-repo-guard",
+  "version": "0.1.0",
+  "description": "Limits which Git repositories other agents can start a provider's agents in.",
+  "keywords": [
+    "paseo",
+    "paseo-plugin",
+    "repo-guard"
+  ],
+  "author": "Hicham Boushaba",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hichamboushaba/paseo-plugins.git",
+    "directory": "repo-guard"
+  },
+  "type": "module",
+  "files": [
+    "paseo-plugin.json",
+    "index.server.ts",
+    "server/",
+    "!**/*.test.ts",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "OVERVIEW.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test server/*.test.ts"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.22.4",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}

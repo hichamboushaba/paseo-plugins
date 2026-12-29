@@ -1,0 +1,6 @@
+{
+  "id": "repo-guard",
+  "name": "Repo Guard",
+  "description": "Limits which Git repositories other agents can start a provider's agents in.",
+  "requirements": { "paseo": ">=0.22.4" }
+}
