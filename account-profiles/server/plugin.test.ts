@@ -271,10 +271,10 @@ async function harness(t: TestContext, scenario: Scenario = {}) {
       if (hook === undefined) throw new Error("agent.open.before is not registered");
       return Promise.resolve(hook({ request }, { ...ctx, signal: new AbortController().signal }) as OpenOutcome);
     },
-    rpc: (name: string, input: unknown) => {
+    rpc: (name: string, input: unknown, context: object = ctx) => {
       const handler = fake.rpcs.get(name);
       if (handler === undefined) throw new Error(`RPC ${name} is not registered`);
-      return Promise.resolve(handler(input, ctx));
+      return Promise.resolve(handler(input, context));
     },
   };
 }
@@ -878,12 +878,26 @@ test("agent profile view shows a pin, the profile an unpinned Codex agent would 
 test("login commands run in the profile's folders, and a terminal opens in the chosen workspace only when asked", async (t) => {
   const h = await harness(t);
   const command = (await h.rpc("login.command", { profileId: "work", providerId: "codex" })) as { argv: string[]; commandPreview: string };
-  assert.deepEqual(command.argv, ["env", `CODEX_HOME=${profileDir(h, "work", "codex")}`, "codex", "login"]);
+  assert.deepEqual(command.argv, ["env", `CODEX_HOME=${profileDir(h, "work", "codex")}`, "codex", "login", "--device-auth"]);
   assert.equal(h.terminalCreates.length, 0);
   const opened = await h.rpc("login.open-terminal", { profileId: "work", providerId: "codex", workspaceId: "ws-1" });
   assert.deepEqual(opened, { terminalId: "terminal-1" });
   assert.equal(h.terminalCreates[0]!.workspaceId, "ws-1");
   assert.equal(h.terminalCreates[0]!.command, "env");
+});
+
+test("a sign-in terminal uses the browser only when Paseo says the caller is on the same computer", async (t) => {
+  const h = await harness(t);
+  const usesCode = async (extra: object) => {
+    await h.rpc("login.open-terminal", { profileId: "work", providerId: "codex", workspaceId: "ws-1" }, { paseo: { ...h.paseo, ...extra }, origin: { sessionId: "me" } });
+    return (h.terminalCreates.at(-1)!.args as string[]).includes("--device-auth");
+  };
+  const sessions = (transport: string) => ({ access: { sessions: { list: async () => [{ sessionId: "other", transport: "local" }, { sessionId: "me", transport }] } } });
+  assert.equal(await usesCode(sessions("local")), false);
+  assert.equal(await usesCode(sessions("local_ipc")), false);
+  assert.equal(await usesCode(sessions("tailscale")), true);
+  assert.equal(await usesCode({}), true);
+  assert.equal(await usesCode({ access: { sessions: { list: async () => { throw new Error("forbidden"); } } } }), true);
 });
 
 test("all three usage sources are registered, exclude host-default and unprepared profiles, and cache Antigravity auth", async (t) => {

@@ -87,11 +87,14 @@ test("shellQuote leaves simple words alone and single-quotes anything else", () 
 
 test("loginArgv runs isolated sign-ins under the profile's folder and host sign-ins plainly", () => {
   const paths = resolveLayout(profile(), HOME, DATA, "linux").paths;
-  assert.deepEqual(loginArgv(profile(), paths, "claude"), ["env", `CLAUDE_CONFIG_DIR=${paths.claudeDir}`, "claude", "auth", "login"]);
-  assert.deepEqual(loginArgv(profile(), paths, "codex"), ["env", `CODEX_HOME=${paths.codexDir}`, "codex", "login"]);
-  assert.deepEqual(loginArgv(profile(), paths, "antigravity"), ["env", `HOME=${paths.agyHomeDir}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy", "login"]);
+  assert.deepEqual(loginArgv(profile(), paths, "claude", false), ["env", `CLAUDE_CONFIG_DIR=${paths.claudeDir}`, "claude", "auth", "login"]);
+  assert.deepEqual(loginArgv(profile(), paths, "codex", false), ["env", `CODEX_HOME=${paths.codexDir}`, "codex", "login"]);
+  assert.deepEqual(loginArgv(profile(), paths, "antigravity", false), ["env", `HOME=${paths.agyHomeDir}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy", "login"]);
   const hostPaths = resolveLayout(profile({ usesHostDefaults: true }), HOME, DATA, "linux").paths;
-  assert.deepEqual(loginArgv(profile({ usesHostDefaults: true }), hostPaths, "antigravity"), ["agy", "login"]);
+  assert.deepEqual(loginArgv(profile({ usesHostDefaults: true }), hostPaths, "antigravity", false), ["agy", "login"]);
+  assert.deepEqual(loginArgv(profile(), paths, "claude", true), loginArgv(profile(), paths, "claude", false));
+  assert.deepEqual(loginArgv(profile(), paths, "codex", true), [...loginArgv(profile(), paths, "codex", false), "--device-auth"]);
+  assert.deepEqual(loginArgv(profile(), paths, "antigravity", true), [...loginArgv(profile(), paths, "antigravity", false), "--no-browser"]);
 });
 
 test("ensureProfilePrepared creates isolated folders, writes the agy scripts, and links host config", (t) => {

@@ -302,6 +302,26 @@ function compareAccounts(
   return { accountChanges, updates };
 }
 
+/** What Paseo 0.23.0 added to the handler context. Older versions leave both out. */
+interface CallerSessionContext {
+  origin?: { sessionId?: string };
+  paseo: { access?: { sessions: { list(): Promise<ReadonlyArray<{ sessionId: string; transport: string }>> } } };
+}
+
+/** Whether the app that made this call runs on the Paseo computer. False when Paseo cannot tell. */
+async function isCallerOnThisComputer(context: PluginHandlerContext): Promise<boolean> {
+  const { origin, paseo } = context as unknown as CallerSessionContext;
+  if (origin?.sessionId === undefined || paseo.access === undefined) return false;
+  try {
+    const sessions = await paseo.access.sessions.list();
+    const transport = sessions.find((session) => session.sessionId === origin.sessionId)?.transport;
+    return transport === "local" || transport === "local_ipc";
+  } catch {
+    // Listing sessions needs a permission that a restricted caller does not have.
+    return false;
+  }
+}
+
 /** Creates the Account Profiles server plugin. Every dependency is injectable so tests can drive it without the daemon. */
 export function createServerPlugin(server: PluginServerContext, overrides: Partial<AccountProfilesDeps> = {}): PluginCleanup {
   const deps = resolveDeps(overrides);
@@ -855,12 +875,12 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     return launchOverrides(request, input, prepared.paths, prepared.wrapPath, provider);
   }
 
-  async function loginFor(profileId: string, providerId: ManagedProviderId) {
+  async function loginFor(profileId: string, providerId: ManagedProviderId, withCode: boolean) {
     const store = await getStore();
     const paths = await pathsFor(requireProfile(store.snapshot(), profileId));
     // Read again after preparing, so the folders match what the prepare stored.
     const profile = requireProfile(store.snapshot(), profileId);
-    const argv = loginArgv(effectiveInputOf(profile), paths, providerId);
+    const argv = loginArgv(effectiveInputOf(profile), paths, providerId, withCode);
     return { profile, argv, commandPreview: argv.map(shellQuote).join(" ") };
   }
 
@@ -1486,12 +1506,13 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   });
 
   server.handle(getLoginCommandRpc, async (input) => {
-    const { argv, commandPreview } = await loginFor(input.profileId, input.providerId);
+    // The command can be pasted on any computer, so it always uses the flow that works everywhere.
+    const { argv, commandPreview } = await loginFor(input.profileId, input.providerId, true);
     return { argv, commandPreview };
   });
 
   server.handle(openLoginTerminalRpc, async (input, context: PluginHandlerContext) => {
-    const { profile, argv } = await loginFor(input.profileId, input.providerId);
+    const { profile, argv } = await loginFor(input.profileId, input.providerId, !(await isCallerOnThisComputer(context)));
     const terminal = await context.paseo.workspaces.ref(input.workspaceId).terminals.create({
       name: `Sign in: ${profile.name} · ${PROVIDER_DISPLAY_NAMES[input.providerId]}`,
       command: argv[0],

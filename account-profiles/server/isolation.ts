@@ -350,11 +350,15 @@ export async function cleanupProfileData(
   return { removed: existed, path: target };
 }
 
-/** The command that signs a profile into a provider, run in the profile's folders. */
+/**
+ * The command that signs a profile into a provider, run in the profile's folders. `withCode` picks the flow that works
+ * from a browser on another device; Claude Code always offers one.
+ */
 export function loginArgv(
   profile: ProfilePathInput,
   paths: ResolvedProfilePaths,
   providerId: ManagedProviderId,
+  withCode: boolean,
 ): string[] {
   const isolated = needsIsolation(profile, providerId);
   switch (providerId) {
@@ -362,12 +366,14 @@ export function loginArgv(
       return isolated
         ? ["env", `CLAUDE_CONFIG_DIR=${paths.claudeDir}`, "claude", "auth", "login"]
         : ["claude", "auth", "login"];
-    case "codex":
-      return isolated ? ["env", `CODEX_HOME=${paths.codexDir}`, "codex", "login"] : ["codex", "login"];
-    case "antigravity":
-      return isolated
-        ? ["env", `HOME=${paths.agyHomeDir}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy", "login"]
-        : ["agy", "login"];
+    case "codex": {
+      const login = ["codex", "login", ...(withCode ? ["--device-auth"] : [])];
+      return isolated ? ["env", `CODEX_HOME=${paths.codexDir}`, ...login] : login;
+    }
+    case "antigravity": {
+      const login = ["agy", "login", ...(withCode ? ["--no-browser"] : [])];
+      return isolated ? ["env", `HOME=${paths.agyHomeDir}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", ...login] : login;
+    }
   }
 }
 

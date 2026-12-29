@@ -192,7 +192,8 @@ and cross-vendor review. Do not "simplify" them away.
 
 - **Settings → Plugins → Account Profiles**, by tab: **Profiles** (existing
   CLI logins and default profile pickers, per-provider sign-in status with
-  sign-in/copy-command actions, expandable folders, create/edit/delete/reset),
+  sign-in/copy-command actions, with code-based sign-in unless Paseo reports the
+  app is on the same computer, expandable folders, create/edit/delete/reset),
   **Routing** (project assignments, folder and Git remote rules, a test-routing
   checker), **Display** (show-the-default-profile toggles, usage explanation,
   diagnostics, optional strict-mode command). Suggested folder rules appear at
