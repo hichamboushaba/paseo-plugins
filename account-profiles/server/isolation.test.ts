@@ -89,9 +89,9 @@ test("loginArgv runs isolated sign-ins under the profile's folder and host sign-
   const paths = resolveLayout(profile(), HOME, DATA, "linux").paths;
   assert.deepEqual(loginArgv(profile(), paths, "claude"), ["env", `CLAUDE_CONFIG_DIR=${paths.claudeDir}`, "claude", "auth", "login"]);
   assert.deepEqual(loginArgv(profile(), paths, "codex"), ["env", `CODEX_HOME=${paths.codexDir}`, "codex", "login"]);
-  assert.deepEqual(loginArgv(profile(), paths, "antigravity").slice(0, 3), ["env", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy"]);
+  assert.deepEqual(loginArgv(profile(), paths, "antigravity"), ["env", `HOME=${paths.agyHomeDir}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy", "login"]);
   const hostPaths = resolveLayout(profile({ usesHostDefaults: true }), HOME, DATA, "linux").paths;
-  assert.deepEqual(loginArgv(profile({ usesHostDefaults: true }), hostPaths, "antigravity"), ["agy", "acp", "--login"]);
+  assert.deepEqual(loginArgv(profile({ usesHostDefaults: true }), hostPaths, "antigravity"), ["agy", "login"]);
 });
 
 test("ensureProfilePrepared creates isolated folders, writes the agy scripts, and links host config", (t) => {

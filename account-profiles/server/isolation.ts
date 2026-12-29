@@ -366,18 +366,8 @@ export function loginArgv(
       return isolated ? ["env", `CODEX_HOME=${paths.codexDir}`, "codex", "login"] : ["codex", "login"];
     case "antigravity":
       return isolated
-        ? [
-            "env",
-            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1",
-            "agy",
-            "acp",
-            "--login",
-            "--gemini-dir",
-            paths.agyGeminiDir,
-            "--app-data-dir",
-            "antigravity-cli",
-          ]
-        : ["agy", "acp", "--login"];
+        ? ["env", `HOME=${paths.agyHomeDir}`, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "agy", "login"]
+        : ["agy", "login"];
   }
 }
 
