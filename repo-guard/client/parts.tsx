@@ -90,7 +90,7 @@ export function RadioRow({
     <Pressable
       accessibilityRole="radio"
       accessibilityLabel={hint === undefined ? title : `${title}. ${hint}`}
-      accessibilityState={{ checked, disabled }}
+      aria-checked={checked}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({

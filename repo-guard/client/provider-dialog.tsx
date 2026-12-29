@@ -204,7 +204,7 @@ export function ProviderDialog({
                     key={repo}
                     accessibilityRole="checkbox"
                     accessibilityLabel={repo}
-                    accessibilityState={{ checked: selected.includes(repo), disabled: everywhere }}
+                    aria-checked={selected.includes(repo)}
                     disabled={everywhere}
                     onPress={() => toggle(repo)}
                     style={({ pressed }) => listRowStyle(theme, compact, pressed)}
