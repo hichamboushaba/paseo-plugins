@@ -1,3 +1,4 @@
+import type { PluginTheme } from "@getpaseo/plugin";
 import {
   openExternalUrl,
   useActionHandler,
@@ -26,6 +27,7 @@ import {
   View,
 } from "react-native";
 import {
+  type GroupBy,
   type LayoutDensity,
   type LayoutSort,
 } from "../shared/layout.js";
@@ -46,7 +48,7 @@ import {
   type ArchivePromptDecision,
   type DialogState,
 } from "./dialogs.js";
-import { DisplayOptionsBody } from "./display-options.js";
+import { DisplayOptionsBody, GROUP_BY_LABELS } from "./display-options.js";
 import type { GroupEditorValue } from "./group-editor.js";
 import { useHostData } from "./host-data.js";
 import { JumpToActivePill, type JumpDirection } from "./jump-to-active.js";
@@ -80,6 +82,7 @@ import {
 import { buildBulkArchiveItems } from "./model/bulk-archive.js";
 import {
   FOOTER_TARGET,
+  getOrderScopeKeys,
   PIN_BAR_TARGET,
   resolveDrop,
   type DropIndicator,
@@ -98,10 +101,12 @@ import {
   setCollapsed,
   setDensity,
   setDisplayOption,
+  setGroupBy,
   setShowSearch,
   setSort,
   setThreadFolded,
   stepGroup,
+  stepInOrder,
   stepPin,
   stepProject,
   unhideAllProjects,
@@ -114,8 +119,16 @@ import { buildRemoveProjectInfo, type RemoveProjectInfo } from "./model/project-
 import { pickAdjacentThread, pickNextAttentionThread } from "./model/navigation.js";
 import { buildRows, getHiddenKeysForWorkspace, getHiddenProjects } from "./model/rows.js";
 import { filterRowsForSearch } from "./model/search.js";
-import { nestThreads } from "./model/threads.js";
-import type { BuildRowsInput, HeldReadStatus, Project, Row, Thread, Workspace } from "./model/types.js";
+import { nestThreads, threadState } from "./model/threads.js";
+import type {
+  BuildRowsInput,
+  HeldReadStatus,
+  Project,
+  Row,
+  Thread,
+  ThreadState,
+  Workspace,
+} from "./model/types.js";
 import { SidebarRowItem } from "./rows.js";
 import { SearchBox } from "./search-box.js";
 import {
@@ -223,6 +236,11 @@ function getRowLabel(
       return "Pinned";
     case "no_project":
       return "No project";
+    case "status_section":
+    case "host_section":
+      return row.label;
+    case "divider":
+      return "";
     case "fold":
       return row.label;
     case "empty_fold":
@@ -280,6 +298,48 @@ function HeaderIconButton({
   );
 }
 
+function GroupByPill({
+  label,
+  compact,
+  theme,
+  fontSizes,
+  onPress,
+}: {
+  label: string;
+  compact: boolean;
+  theme: PluginTheme;
+  fontSizes: FontSizes;
+  onPress: (x?: number, y?: number) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Grouped by ${label}. Open display options`}
+      hitSlop={compact ? 10 : 2}
+      onPress={(event) => onPress(event.nativeEvent?.pageX, event.nativeEvent?.pageY)}
+      onHoverIn={IS_WEB && !compact ? () => setHovered(true) : undefined}
+      onHoverOut={IS_WEB && !compact ? () => setHovered(false) : undefined}
+      style={[
+        styles.groupByPill,
+        compact ? styles.groupByPillCompact : undefined,
+        { borderColor: theme.colors.border, backgroundColor: theme.colors.surface2 },
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        style={{
+          color: hovered ? theme.colors.foreground : theme.colors.foregroundMuted,
+          fontSize: compact ? Math.round(12 * (fontSizes.base / 14)) : fontSizes.xs,
+          fontWeight: "500",
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function ThreadlineView(view: PluginSidebarViewProps) {
   const { navigation, dismiss } = view;
   const themeKey = JSON.stringify(view.theme);
@@ -322,6 +382,9 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const canDrag = IS_WEB && !compact && !isFiltering;
   const [displayAnchor, setDisplayAnchor] = useState<{ x: number; y: number } | null>(null);
   const displayOpen = displayAnchor !== null;
+  const [ownHost, setOwnHost] = useState<{ serverId: string; label: string } | null>(null);
+  const ownHostLabel =
+    hosts.find((host) => host.id === ownHost?.serverId)?.label ?? ownHost?.label ?? null;
   const [displaySentinel, setDisplaySentinel] = useState<unknown>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [bulkArchiveScope, setBulkArchiveScope] = useState<{
@@ -379,32 +442,46 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     }
   }, [layout.showSearch, searchQuery.length]);
 
+  const showAttentionFilters = layout.showAttentionFilters && layout.groupBy !== "status";
   useEffect(() => {
-    if (!layout.showAttentionFilters && attentionFilter !== null) {
+    if (!showAttentionFilters && attentionFilter !== null) {
       setAttentionFilter(null);
     }
-  }, [layout.showAttentionFilters, attentionFilter]);
+  }, [showAttentionFilters, attentionFilter]);
 
   const activeKey = view.active.agent?.key ?? null;
   const activeWorkspaceKey = view.active.workspace?.key ?? null;
 
   const heldRef = useRef<HeldReadStatus | null>(null);
   const unreadRef = useRef<Map<string, boolean>>(new Map());
+  const stateRef = useRef<Map<string, ThreadState>>(new Map());
   if (activeKey === null) {
     heldRef.current = null;
   } else if (heldRef.current?.key !== activeKey) {
     const current = threads.find((thread) => thread.key === activeKey);
     const unread = unreadRef.current.get(activeKey) ?? current?.requiresAttention ?? false;
-    heldRef.current = { key: activeKey, unread };
+    const state =
+      stateRef.current.get(activeKey) ??
+      (current ? threadState(current, current.parentKey !== null) : "none");
+    heldRef.current = { key: activeKey, unread, state };
+  } else if (heldRef.current.state === "unread" || heldRef.current.state === "failed") {
+    const current = threads.find((thread) => thread.key === activeKey);
+    const live = current ? threadState(current, current.parentKey !== null) : "none";
+    if (live === "running" || live === "waiting" || live === "needs_input") {
+      heldRef.current = { ...heldRef.current, state: "none" };
+    }
   }
   const held = heldRef.current;
 
   useEffect(() => {
-    const next = new Map<string, boolean>();
+    const nextUnread = new Map<string, boolean>();
+    const nextState = new Map<string, ThreadState>();
     for (const thread of threads) {
-      next.set(thread.key, thread.requiresAttention);
+      nextUnread.set(thread.key, thread.requiresAttention);
+      nextState.set(thread.key, threadState(thread, thread.parentKey !== null));
     }
-    unreadRef.current = next;
+    unreadRef.current = nextUnread;
+    stateRef.current = nextState;
   }, [threads]);
 
   useEffect(() => {
@@ -533,6 +610,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         layout: { ...buildRowsInput.layout, collapsed: [], foldedThreads: [] },
         expanded: new Set(threads.map((thread) => thread.key)),
         disableEmptyFold: true,
+        showAllIdle: true,
       });
       return filterRowsForAttention(expandedRows, attentionFilter);
     }
@@ -548,19 +626,10 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const allCollapsibleKeys = useMemo(() => {
     const keys: string[] = [];
     for (const row of rows) {
-      if (
-        row.kind === "pinned" ||
-        row.kind === "no_project" ||
-        row.kind === "group" ||
-        row.kind === "host"
-      ) {
-        keys.push(row.key);
-      } else if (row.kind === "project") {
-        for (const placement of row.placements) {
-          keys.push(placement.key);
+      if ("collapseKeys" in row && row.collapseKeys.length > 0) {
+        for (const key of row.collapseKeys) {
+          keys.push(key);
         }
-      } else if (row.kind === "workspace" && !row.empty) {
-        keys.push(row.key);
       }
     }
     return keys;
@@ -644,6 +713,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       return presentProjectKeys.has(rootWs.projectKey) && !hiddenPlacementKeys.has(rootWs.projectKey);
     }
     if (activeWorkspaceKey !== null) {
+      if (layout.groupBy === "status" || layout.groupBy === "recent") return false;
       const wsByKey = new Map<string, Workspace>();
       for (const entry of workspaces) {
         if (!entry.background) wsByKey.set(entry.key, entry);
@@ -661,7 +731,16 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       return !visible.some((t) => t.workspaceKey === activeWorkspaceKey);
     }
     return false;
-  }, [activeKey, activeWorkspaceKey, threads, workspaces, projects, layout.pins, hiddenPlacementKeys]);
+  }, [
+    activeKey,
+    activeWorkspaceKey,
+    threads,
+    workspaces,
+    projects,
+    layout.groupBy,
+    layout.pins,
+    hiddenPlacementKeys,
+  ]);
 
   const jumpDirection: JumpDirection =
     activeRowIndex >= 0
@@ -903,6 +982,20 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   }, [threads, pendingTitles, clearPendingTitle]);
 
   useEffect(() => {
+    if (!displayOpen || ownHost !== null) return;
+    let active = true;
+    paseo.hosts.list().then(
+      ({ self }) => {
+        if (active) setOwnHost(self);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [displayOpen, ownHost, paseo]);
+
+  useEffect(() => {
     if (!displayOpen || compact) return;
     return attachEscapeListener(() => setDisplayAnchor(null));
   }, [displayOpen, compact]);
@@ -940,6 +1033,17 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
           groups,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < visiblePinnedKeys.length - 1,
+        };
+      }
+      if ("order" in row && row.order !== null) {
+        const siblingKeys = getOrderScopeKeys(rowsListRef.current, row.order);
+        const idx = siblingKeys.indexOf(row.order.key);
+        return {
+          canDrag,
+          isSearching: isFiltering,
+          groups,
+          canMoveUp: idx > 0,
+          canMoveDown: idx !== -1 && idx < siblingKeys.length - 1,
         };
       }
       if (row.kind === "group") {
@@ -1043,15 +1147,12 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         setHiddenSectionOpen((prev) => !prev);
         return;
       }
-      if (row.kind === "hidden_project") return;
+      if (row.kind === "hidden_project" || row.kind === "divider") return;
       if (isFiltering) return;
-      const nextCollapsed = !row.collapsed;
-      if (row.kind === "project") {
-        const keys = row.placements.map((placement) => placement.key);
-        edit((current) => setCollapsed(current, keys, nextCollapsed));
-        return;
+      if ("collapseKeys" in row && row.collapseKeys.length > 0) {
+        const nextCollapsed = !row.collapsed;
+        edit((current) => setCollapsed(current, row.collapseKeys, nextCollapsed));
       }
-      edit((current) => setCollapsed(current, [row.key], nextCollapsed));
     },
     [navigation, dismiss, compact, edit, toggleExpand, isFiltering],
   );
@@ -1385,20 +1486,32 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     const inWorkspace = threadsRef.current.filter(
       (thread) => thread.workspaceKey === workspace.key && !thread.background,
     );
-    const inWorkspaceKeys = new Set(inWorkspace.map((thread) => thread.key));
+    const threadKeys = inWorkspace.map((thread) => thread.key);
+    const inWorkspaceKeys = new Set(threadKeys);
     const pinnedKeys = layoutRef.current.pins.filter((key) => inWorkspaceKeys.has(key));
     const foldedKeys = layoutRef.current.foldedThreads.filter((key) => inWorkspaceKeys.has(key));
-    return { threadCount: inWorkspace.length, pinnedKeys, foldedKeys };
+    return { threadCount: inWorkspace.length, pinnedKeys, foldedKeys, threadKeys };
   }, []);
 
   const handleArchiveWorkspaceConfirm = useCallback(
-    (workspace: Workspace, pinnedKeys: readonly string[], foldedKeys?: readonly string[]) => {
-      const resolvedFoldedKeys = foldedKeys ?? getWorkspaceArchiveInfo(workspace).foldedKeys;
+    (
+      workspace: Workspace,
+      pinnedKeys: readonly string[],
+      foldedKeys?: readonly string[],
+      threadKeys?: readonly string[],
+    ) => {
+      const info =
+        foldedKeys === undefined || threadKeys === undefined
+          ? getWorkspaceArchiveInfo(workspace)
+          : null;
+      const resolvedFoldedKeys = foldedKeys ?? info!.foldedKeys;
+      const resolvedThreadKeys = threadKeys ?? info!.threadKeys;
       void archiveWorkspace({
         paseo,
         workspace,
         pinnedKeysToRemove: pinnedKeys,
         foldedKeysToRemove: resolvedFoldedKeys,
+        threadKeysToRemove: resolvedThreadKeys,
         hosts: hostsRef.current,
         editLayout: edit,
       }).then((result) => {
@@ -1410,8 +1523,8 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
 
   const handleArchiveThreadAndWorkspace = useCallback(
     (workspace: Workspace) => {
-      const { pinnedKeys, foldedKeys } = getWorkspaceArchiveInfo(workspace);
-      handleArchiveWorkspaceConfirm(workspace, pinnedKeys, foldedKeys);
+      const { pinnedKeys, foldedKeys, threadKeys } = getWorkspaceArchiveInfo(workspace);
+      handleArchiveWorkspaceConfirm(workspace, pinnedKeys, foldedKeys, threadKeys);
     },
     [getWorkspaceArchiveInfo, handleArchiveWorkspaceConfirm],
   );
@@ -1545,12 +1658,13 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
 
   const handleBulkArchiveWorkspace = useCallback(
     (workspace: Workspace) => {
-      const { pinnedKeys, foldedKeys } = getWorkspaceArchiveInfo(workspace);
+      const { pinnedKeys, foldedKeys, threadKeys } = getWorkspaceArchiveInfo(workspace);
       return archiveWorkspace({
         paseo,
         workspace,
         pinnedKeysToRemove: pinnedKeys,
         foldedKeysToRemove: foldedKeys,
+        threadKeysToRemove: threadKeys,
         hosts: hostsRef.current,
         editLayout: edit,
       });
@@ -1729,6 +1843,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         ...currentInput,
         layout: { ...currentLayout, collapsed: [] },
         expanded: new Set(currentThreads.map((thread) => thread.key)),
+        showAllIdle: true,
       });
       const targetIdx = findActiveRowIndex(uncollapsedRows, targetKey, targetWorkspaceKey);
       if (targetIdx < 0) return false;
@@ -1739,17 +1854,9 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const candidate = uncollapsedRows[i];
         if (candidate.depth >= depth) continue;
         depth = candidate.depth;
-        if (
-          candidate.kind === "pinned" ||
-          candidate.kind === "no_project" ||
-          candidate.kind === "group" ||
-          candidate.kind === "host" ||
-          (candidate.kind === "workspace" && !candidate.empty)
-        ) {
-          uncollapseKeys.push(candidate.key);
-        } else if (candidate.kind === "project") {
-          for (const placement of candidate.placements) {
-            uncollapseKeys.push(placement.key);
+        if ("collapseKeys" in candidate && candidate.collapseKeys.length > 0) {
+          for (const key of candidate.collapseKeys) {
+            uncollapseKeys.push(key);
           }
         }
       }
@@ -1775,6 +1882,13 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               for (const key of parentKeys) next.add(key);
               return next;
             });
+          }
+          const rootKey = parentKeys[parentKeys.length - 1] ?? targetKey;
+          if (
+            currentLayout.groupBy === "status" &&
+            findActiveRowIndex(afterUncollapse, rootKey, null) < 0
+          ) {
+            setExpanded((prev) => new Set(prev).add("status:idle"));
           }
         }
       }
@@ -1824,6 +1938,12 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
           )
           .map((candidate) => candidate.thread.key);
         edit((current) => stepPin(current, row.thread.key, direction, visiblePinnedKeys));
+        return;
+      }
+      if ("order" in row && row.order !== null) {
+        const { list, key } = row.order;
+        const siblingKeys = getOrderScopeKeys(rowsListRef.current, row.order);
+        edit((current) => stepInOrder(current, list, key, direction, siblingKeys));
         return;
       }
       if (row.kind === "group") {
@@ -1886,6 +2006,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         layout: { ...currentInput.layout, collapsed: [], foldedThreads: [] },
         expanded: new Set(threadsRef.current.map((thread) => thread.key)),
         disableEmptyFold: true,
+        showAllIdle: true,
       });
       const target = pickNextAttentionThread(expandedRows, activeKeyRef.current);
       if (!target) {
@@ -2032,6 +2153,13 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     registerRowElement(node, FOOTER_TARGET, false);
   }, []);
 
+  const handleSelectGroupBy = useCallback(
+    (nextGroupBy: GroupBy) => {
+      edit((current) => setGroupBy(current, nextGroupBy));
+    },
+    [edit],
+  );
+
   const handleSelectSort = useCallback(
     (nextSort: LayoutSort) => {
       edit((current) => setSort(current, nextSort));
@@ -2132,6 +2260,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         if (ancestor?.kind === "project") {
           return layout.showProjectIcons ? (compact ? 22 : 18) : 0;
         }
+        if (ancestor?.kind === "host_section") return compact ? 22 : 18;
         return ICON_SLOT_WIDTH;
       });
       let pendingProjectName: string | null = null;
@@ -2152,6 +2281,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       } else if (item.kind === "host") {
         removing = Boolean(removingProjects[item.placement.key]);
       }
+      const hasMenu = item.kind !== "host_section" || (item.order !== null && !isFiltering);
       return (
         <SidebarRowItem
           row={item}
@@ -2183,10 +2313,10 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
           removing={removing}
           partiallyRemoving={partiallyRemoving}
           onPress={handleRowPress}
-          onLongPress={IS_WEB ? undefined : handleLongPress}
+          onLongPress={IS_WEB || !hasMenu ? undefined : handleLongPress}
           onQuickArchive={handleQuickArchive}
           onNewThread={handleNewThread}
-          onOpenMenu={handleOpenMenu}
+          onOpenMenu={hasMenu ? handleOpenMenu : undefined}
           onOpenPullRequest={handleOpenPullRequest}
           onToggleThreadFold={isFiltering ? undefined : handleToggleThreadFold}
           onEditCommit={handleEditCommit}
@@ -2240,6 +2370,12 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const footerHighlighted = dropIndicator?.targetKey === FOOTER_TARGET;
   const showPinHint = draggingThread && !hasPinnedSection;
 
+  const openDisplayOptions = (x?: number, y?: number) =>
+    setDisplayAnchor({
+      x: typeof x === "number" && Number.isFinite(x) ? x : 240,
+      y: typeof y === "number" && Number.isFinite(y) ? y : topHeight + 48,
+    });
+
   const listFooter = useMemo(
     () => (
       <View
@@ -2284,30 +2420,43 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
           },
         ]}
       >
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.headerTitle,
-            {
-              color: showPinHint
-                ? theme.colors.accent
-                : theme.colors.foreground,
-              fontSize: Math.round((compact ? 20 : 16) * (fontSizes.base / 14)),
-            },
-          ]}
-        >
-          {showPinHint ? "Drop here to pin" : "Threads"}
-        </Text>
+        <View style={styles.headerLead}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.headerTitle,
+              {
+                color: showPinHint
+                  ? theme.colors.accent
+                  : theme.colors.foreground,
+                fontSize: Math.round((compact ? 20 : 16) * (fontSizes.base / 14)),
+              },
+            ]}
+          >
+            {showPinHint ? "Drop here to pin" : "Threads"}
+          </Text>
+          {layout.groupBy !== "project" && !showPinHint ? (
+            <GroupByPill
+              label={GROUP_BY_LABELS[layout.groupBy]}
+              compact={compact}
+              theme={theme}
+              fontSizes={fontSizes}
+              onPress={openDisplayOptions}
+            />
+          ) : null}
+        </View>
         <View style={styles.headerActions}>
-          <HeaderIconButton
-            iconName={hasExpandedSection ? "ChevronsDownUp" : "ChevronsUpDown"}
-            label={hasExpandedSection ? "Collapse all" : "Expand all"}
-            color={theme.colors.foregroundMuted}
-            hoverBg={theme.colors.surface2}
-            disabled={isFiltering}
-            compact={compact}
-            onPress={handleToggleCollapseAll}
-          />
+          {layout.groupBy !== "recent" ? (
+            <HeaderIconButton
+              iconName={hasExpandedSection ? "ChevronsDownUp" : "ChevronsUpDown"}
+              label={hasExpandedSection ? "Collapse all" : "Expand all"}
+              color={theme.colors.foregroundMuted}
+              hoverBg={theme.colors.surface2}
+              disabled={isFiltering}
+              compact={compact}
+              onPress={handleToggleCollapseAll}
+            />
+          ) : null}
           <HeaderIconButton
             iconName="ListChecks"
             label="Bulk archive"
@@ -2317,15 +2466,17 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
             compact={compact}
             onPress={() => setBulkArchiveScope({ title: "Bulk archive" })}
           />
-          <HeaderIconButton
-            iconName="FolderPlus"
-            label="New group"
-            color={theme.colors.foregroundMuted}
-            hoverBg={theme.colors.surface2}
-            active={dialog?.kind === "new_group"}
-            compact={compact}
-            onPress={() => setDialog({ kind: "new_group" })}
-          />
+          {layout.groupBy === "project" ? (
+            <HeaderIconButton
+              iconName="FolderPlus"
+              label="New group"
+              color={theme.colors.foregroundMuted}
+              hoverBg={theme.colors.surface2}
+              active={dialog?.kind === "new_group"}
+              compact={compact}
+              onPress={() => setDialog({ kind: "new_group" })}
+            />
+          ) : null}
           <HeaderIconButton
             iconName="SlidersHorizontal"
             label="Display options"
@@ -2333,12 +2484,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
             hoverBg={theme.colors.surface2}
             active={displayOpen}
             compact={compact}
-            onPress={(x, y) =>
-              setDisplayAnchor({
-                x: typeof x === "number" && Number.isFinite(x) ? x : 240,
-                y: typeof y === "number" && Number.isFinite(y) ? y : topHeight + 48,
-              })
-            }
+            onPress={openDisplayOptions}
           />
         </View>
       </View>
@@ -2354,7 +2500,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         />
       ) : null}
 
-      {layout.showAttentionFilters ? (
+      {showAttentionFilters ? (
         <AttentionFilterBar
           counts={attentionCounts}
           activeFilter={attentionFilter}
@@ -2509,6 +2655,8 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
                 fontSizes={fontSizes}
                 compact
                 variant="popover"
+                hostLabel={ownHostLabel}
+                onSelectGroupBy={handleSelectGroupBy}
                 onSelectSort={handleSelectSort}
                 onSelectDensity={handleSelectDensity}
                 onToggleOption={handleToggleDisplayOption}
@@ -2538,7 +2686,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
             {(() => {
               const win = Dimensions.get("window");
               const anchor = displayAnchor ?? { x: 240, y: topHeight + 48 };
-              const popoverWidth = 236;
+              const popoverWidth = Math.max(296, fontSizes.base * 21);
               const maxPopoverHeight = Math.min(540, Math.max(160, win.height - 80));
               const estimatedPopoverHeight = Math.min(maxPopoverHeight, 520);
               const popoverLeft = Math.max(
@@ -2571,6 +2719,8 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
                       fontSizes={fontSizes}
                       compact={false}
                       variant="popover"
+                      hostLabel={ownHostLabel}
+                      onSelectGroupBy={handleSelectGroupBy}
                       onSelectSort={handleSelectSort}
                       onSelectDensity={handleSelectDensity}
                       onToggleOption={handleToggleDisplayOption}
@@ -2683,10 +2833,30 @@ const styles = StyleSheet.create({
     paddingLeft: 12,
     paddingRight: ROW_PADDING_RIGHT,
   },
+  headerLead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    flexShrink: 1,
+    minWidth: 0,
+  },
   headerTitle: {
     fontWeight: "600",
     letterSpacing: -0.2,
     flexShrink: 1,
+  },
+  groupByPill: {
+    height: 20,
+    paddingHorizontal: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  groupByPillCompact: {
+    height: 24,
+    paddingHorizontal: 9,
+    borderRadius: 12,
   },
   headerActions: {
     flexDirection: "row",
@@ -2765,7 +2935,6 @@ const styles = StyleSheet.create({
   },
   popoverCard: {
     position: "absolute",
-    width: 236,
     borderRadius: ROW_BORDER_RADIUS + 2,
     borderWidth: 1,
     paddingVertical: 6,

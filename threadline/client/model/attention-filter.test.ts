@@ -185,4 +185,40 @@ describe("attention-filter", () => {
 
     assert.deepEqual(filterRowsForAttention(expandedRows, "needs_you"), []);
   });
+
+  it("drops divider in Recent mode and keeps host_section ancestors", () => {
+    const h1 = makeHost("h1", { label: "Mac" });
+    const p1 = makeProject("p1", "h1", { name: "Alpha" });
+    const w1 = makeWorkspace("w1", p1.key, "h1");
+    const tPin = makeThread("pin", w1.key, "h1", { status: "idle" });
+    const tRun = makeThread("run", w1.key, "h1", { status: "running" });
+
+    const recentRows = buildRows(
+      makeInput({
+        hosts: [h1],
+        projects: [p1],
+        workspaces: [w1],
+        threads: [tPin, tRun],
+        layout: makeLayout({ groupBy: "recent", pins: [tPin.key] }),
+      }),
+    );
+    assert.equal(recentRows.some((r) => r.kind === "divider"), true);
+    const filteredRecent = filterRowsForAttention(recentRows, "running");
+    assert.equal(filteredRecent.some((r) => r.kind === "divider"), false);
+    assert.deepEqual(filteredRecent.map((r) => r.key), [tRun.key]);
+
+    const hostRows = buildRows(
+      makeInput({
+        hosts: [h1],
+        projects: [p1],
+        workspaces: [w1],
+        threads: [tPin, tRun],
+        layout: makeLayout({ groupBy: "host" }),
+      }),
+    );
+    assert.deepEqual(
+      filterRowsForAttention(hostRows, "running").map((r) => r.key),
+      ["host_section:h1", `project:${p1.key}`, `workspace:${w1.key}`, tRun.key],
+    );
+  });
 });

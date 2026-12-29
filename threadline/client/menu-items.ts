@@ -99,19 +99,38 @@ export function getMenuItems(row: Row, options: GetMenuItemsOptions): MenuItem[]
         ...copyItems(row.workspace),
         { id: "archive", label: "Archive", icon: "Archive", danger: true },
       ];
-      if (row.pinned) {
+      if (row.pinned || row.order !== null) {
         items.push(...moveItems(options));
       }
       return items;
     }
-    case "workspace":
-      return [
+    case "workspace": {
+      const items: MenuItem[] = [
         { id: "rename", label: "Rename workspace", icon: "Pencil" },
         { id: "new_thread", label: "New thread", icon: "Plus" },
         ...copyItems(row.workspace),
         { id: "archive_workspace", label: "Archive workspace", icon: "Archive", danger: true },
       ];
+      if (row.order !== null) {
+        items.push(...moveItems(options));
+      }
+      return items;
+    }
     case "project": {
+      if (row.hostScoped) {
+        return [
+          { id: "new_thread", label: "New thread", icon: "Plus" },
+          { id: "hide_project", label: "Hide from sidebar", icon: "EyeOff" },
+          { id: "bulk_archive", label: "Bulk archive…", icon: "ListChecks" },
+          {
+            id: "remove_project_host",
+            label: "Remove from this host…",
+            icon: "Trash2",
+            danger: true,
+            dividerBefore: true,
+          },
+        ];
+      }
       const groupChoices: MenuItem[] = [];
       for (const group of options.groups ?? []) {
         groupChoices.push({
@@ -165,8 +184,12 @@ export function getMenuItems(row: Row, options: GetMenuItemsOptions): MenuItem[]
         { id: "delete", label: "Delete", icon: "Trash2", danger: true },
         ...moveItems(options),
       ];
+    case "host_section":
+      return row.order !== null ? moveItems(options) : [];
     case "pinned":
     case "no_project":
+    case "status_section":
+    case "divider":
     case "fold":
     case "empty_fold":
     case "hidden_section":

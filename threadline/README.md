@@ -48,14 +48,20 @@ apps load the sidebar view from that host:
 
 - If that host is offline when an app starts, Paseo cannot load this plugin and
   falls back to its built-in sidebar.
-- If the plugin is installed on multiple hosts, each app uses the first host it
-  loads, and each host keeps a separate layout.
+- If the plugin is installed on several hosts, each host keeps a separate layout.
+  Paseo lists Threadline once and picks one of those hosts itself, so connecting
+  another host that has Threadline can make your groups and pins look reset.
+  They are still saved on the original host. To get them back, turn Threadline
+  off on the other hosts in **Settings → Plugins**.
+- **Display** and **Settings → Threadline** show which host the current layout is
+  saved on.
 
 After installing, enable it in **Settings → Sidebar → Sidebar view**.
 
-All visual details (sorting, density, filters, icons, activity time, heading
-counts, indent guides, branches, pull request details, and diff stats) can be
-configured from either the sidebar's **Display** button or **Settings → Threadline**.
+All visual details (grouping, sorting, density, filters, icons, activity time,
+heading counts, indent guides, branches, pull request details, and diff stats)
+can be configured from either the sidebar's **Display** button or **Settings →
+Threadline**.
 
 ![Threadline display options, light theme, and mobile view](assets/display-and-themes.png)
 
@@ -64,6 +70,20 @@ configured from either the sidebar's **Display** button or **Settings → Thread
 - Groups threads by project and merges the same repository across hosts with a
   heading per host (falling back to shared `remote:` project IDs while host
   project keys are still loading or a host is offline).
+- Switches the whole list with **Group by** in **Display**. **Pinned** stays on
+  top and **Hidden** at the bottom in every view, and each view keeps its own
+  collapsed headings:
+  - **Project** (default) — projects and custom project groups, as described
+    below.
+  - **Status** — `Needs you`, `Running`, `Waiting`, `Unread`, and `Idle`. A
+    thread is listed under the most urgent state among itself and its subagents.
+    `Idle` shows the first ten threads until you expand it.
+  - **Host** — a heading per host with its online state, then that host's
+    projects.
+  - **Recent** — one flat list.
+
+  **Status** and **Recent** list threads only, with the project name on each
+  row. Custom project groups appear in **Project** only.
 - Shows a workspace group when a workspace holds two or more top-level threads,
   and shows the workspace name when a workspace is empty.
 - When a workspace holds a single top-level thread, displays the workspace title
@@ -110,7 +130,8 @@ configured from either the sidebar's **Display** button or **Settings → Thread
 - Folds empty workspaces under a collapsible **empty workspaces** row within each
   project/host (expanded automatically while searching or filtering).
 - Supports **attention filter chips** below the search bar to filter threads
-  needing attention (`Needs you`, `Running`, `Unread`).
+  needing attention (`Needs you`, `Running`, `Unread`). They are hidden when
+  grouping by status.
 - Registers **keyboard shortcuts** (customizable in **Settings → Shortcuts**):
   - `Mod+Shift+U` — Next thread needing attention (`needs_input`, then `failed`,
     then top-level `unread`)
@@ -119,7 +140,11 @@ configured from either the sidebar's **Display** button or **Settings → Thread
   - `Mod+Alt+F` — Focus sidebar search (enables the search bar if hidden)
 - Supports pinning, custom project groups with **colors and icons**,
   drag-and-drop ordering on desktop, move actions in menus on touch devices, and
-  sorting by updated, created, or title.
+  sorting by updated, created, title, or your own order.
+- **Manual** sort, in the **Project** and **Host** views, keeps the order you set
+  for the threads and workspaces in a project, the threads in a workspace, **No
+  project** chats, and hosts. New threads and workspaces come first until you
+  move them.
 - Includes polish and utility features:
   - **Search** bar matching titles (both displayed workspace titles and
     underlying thread titles), workspace names, branches, project names, hosts,

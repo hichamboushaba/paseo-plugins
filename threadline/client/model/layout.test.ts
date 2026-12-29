@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_LAYOUT, type Layout } from "../../shared/layout.js";
+import { DEFAULT_LAYOUT, layoutSchema, type Layout } from "../../shared/layout.js";
 import { makeLayout } from "./fixtures.js";
 import {
   collapseAll,
+  collapseKey,
   createGroup,
   createLayoutSaver,
   deleteGroup,
@@ -11,10 +12,12 @@ import {
   hideProject,
   isDefaultDisplayOptions,
   moveGroup,
+  moveInOrder,
   movePin,
   moveProject,
   pinThread,
   removeFoldedThreads,
+  removeFromOrder,
   removeProjectFromLayout,
   renameGroup,
   resetDisplayOptions,
@@ -23,6 +26,7 @@ import {
   setDensity,
   setDisplayOption,
   setFoldEmptyWorkspaces,
+  setGroupBy,
   setHideEmptyProjects,
   setShowActivityTime,
   setShowAttentionFilters,
@@ -40,6 +44,7 @@ import {
   setThreadFolded,
   setUnreadFirst,
   stepGroup,
+  stepInOrder,
   stepPin,
   stepProject,
   unhideAllProjects,
@@ -196,6 +201,126 @@ describe("layout options and groups", () => {
     assert.deepEqual(reset.collapsed, clean.collapsed);
     assert.deepEqual(reset.foldedThreads, clean.foldedThreads);
     assert.deepEqual(reset.hiddenProjects, clean.hiddenProjects);
+  });
+
+  it("includes groupBy in display defaults and reset while preserving order lists", () => {
+    const parsed = layoutSchema.parse({});
+    assert.equal(parsed.groupBy, "project");
+    assert.deepEqual(parsed.workspaceOrder, []);
+    assert.deepEqual(parsed.threadOrder, []);
+    assert.deepEqual(parsed.hostOrder, []);
+
+    const withOrders = makeLayout({
+      workspaceOrder: ["h1:w1", "h1:w2"],
+      threadOrder: ["h1:t1"],
+      hostOrder: ["h2", "h1"],
+    });
+    assert.equal(isDefaultDisplayOptions(withOrders), true);
+    assert.equal(resetDisplayOptions(withOrders), withOrders);
+
+    const switched = setGroupBy(withOrders, "status");
+    assert.equal(switched.groupBy, "status");
+    assert.equal(setGroupBy(switched, "status"), switched);
+    assert.equal(isDefaultDisplayOptions(switched), false);
+
+    const reset = resetDisplayOptions(switched);
+    assert.equal(reset.groupBy, "project");
+    assert.deepEqual(reset.workspaceOrder, ["h1:w1", "h1:w2"]);
+    assert.deepEqual(reset.threadOrder, ["h1:t1"]);
+    assert.deepEqual(reset.hostOrder, ["h2", "h1"]);
+  });
+
+  it("scopes expandAll to the current mode and strips prefixes in removeProjectFromLayout", () => {
+    assert.equal(collapseKey("project", "h1:p1"), "h1:p1");
+    assert.equal(collapseKey("status", "status:idle"), "status/status:idle");
+    assert.equal(collapseKey("host", "h1:p1"), "host/h1:p1");
+    assert.equal(collapseKey("recent", "pinned"), "recent/pinned");
+
+    const layout = makeLayout({
+      groupBy: "status",
+      collapsed: [
+        "h1:p1",
+        "group:g1",
+        "status/status:idle",
+        "status/pinned",
+        "host/h1:p1",
+        "host/workspace:h1:w1",
+        "recent/pinned",
+      ],
+      workspaceOrder: ["h1:w1", "h1:w2"],
+      threadOrder: ["h1:t1", "h1:t2"],
+    });
+
+    const expandedStatus = expandAll(layout);
+    assert.deepEqual(expandedStatus.collapsed, [
+      "h1:p1",
+      "group:g1",
+      "host/h1:p1",
+      "host/workspace:h1:w1",
+      "recent/pinned",
+    ]);
+    assert.equal(expandAll(expandedStatus), expandedStatus);
+
+    const expandedProject = expandAll(expandedStatus, "project");
+    assert.deepEqual(expandedProject.collapsed, [
+      "host/h1:p1",
+      "host/workspace:h1:w1",
+      "recent/pinned",
+    ]);
+
+    const cleaned = removeProjectFromLayout(
+      layout,
+      ["h1:p1"],
+      ["h1:t1"],
+      ["h1:w1"],
+    );
+    assert.deepEqual(cleaned.collapsed, [
+      "group:g1",
+      "status/status:idle",
+      "status/pinned",
+      "recent/pinned",
+    ]);
+    assert.deepEqual(cleaned.workspaceOrder, ["h1:w2"]);
+    assert.deepEqual(cleaned.threadOrder, ["h1:t2"]);
+    assert.equal(removeProjectFromLayout(cleaned, ["h1:p1"], ["h1:t1"], ["h1:w1"]), cleaned);
+  });
+
+  it("moves and steps keys within a manual order scope and cleans order lists idempotently", () => {
+    const base = makeLayout({
+      workspaceOrder: ["other:w1", "other:w2"],
+      threadOrder: ["h1:t1", "h1:t2"],
+    });
+
+    const moved = moveInOrder(base, "workspaces", "h1:w3", "h1:w1", false, [
+      "h1:w1",
+      "h1:w2",
+      "h1:w3",
+    ]);
+    assert.deepEqual(moved.workspaceOrder, ["other:w1", "other:w2", "h1:w3", "h1:w1", "h1:w2"]);
+    assert.equal(
+      moveInOrder(moved, "workspaces", "h1:w1", "h1:w1", false, ["h1:w3", "h1:w1", "h1:w2"]),
+      moved,
+    );
+    assert.equal(
+      moveInOrder(moved, "workspaces", "h1:w3", "h1:w1", false, ["h1:w3", "h1:w1", "h1:w2"]),
+      moved,
+    );
+
+    const stepped = stepInOrder(moved, "workspaces", "h1:w3", "down", [
+      "h1:w3",
+      "h1:w1",
+      "h1:w2",
+    ]);
+    assert.deepEqual(stepped.workspaceOrder, ["other:w1", "other:w2", "h1:w1", "h1:w3", "h1:w2"]);
+    assert.equal(stepInOrder(stepped, "workspaces", "h1:w1", "up", ["h1:w1", "h1:w3", "h1:w2"]), stepped);
+
+    const hostMoved = moveInOrder(stepped, "hosts", "h2", "h1", false, ["h1", "h2"]);
+    assert.deepEqual(hostMoved.hostOrder, ["h2", "h1"]);
+
+    const afterArchive = removeFromOrder(hostMoved, ["h1:w3"], ["h1:t1"]);
+    assert.deepEqual(afterArchive.workspaceOrder, ["other:w1", "other:w2", "h1:w1", "h1:w2"]);
+    assert.deepEqual(afterArchive.threadOrder, ["h1:t2"]);
+    assert.equal(removeFromOrder(afterArchive, ["missing"], ["missing"]), afterArchive);
   });
 
   it("folds, unfolds, and removes folded threads idempotently", () => {

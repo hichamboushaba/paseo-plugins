@@ -31,11 +31,14 @@ function matchesRow(
     case "project":
       return includes(row.name, needle);
     case "host":
+    case "host_section":
       return includes(row.label, needle);
     case "group":
       return includes(row.name, needle);
     case "pinned":
     case "no_project":
+    case "status_section":
+    case "divider":
     case "fold":
     case "empty_fold":
     case "hidden_section":
@@ -55,6 +58,7 @@ export function filterRowsForSearch(input: BuildRowsInput, query: string): Row[]
     layout: { ...input.layout, collapsed: [], foldedThreads: [] },
     expanded: new Set(input.threads.map((thread) => thread.key)),
     disableEmptyFold: true,
+    showAllIdle: true,
   });
 
   const projectNames = new Map<string, string>();
@@ -69,6 +73,7 @@ export function filterRowsForSearch(input: BuildRowsInput, query: string): Row[]
   for (let i = 0; i < allRows.length; i += 1) {
     const row = allRows[i];
     if (
+      row.kind === "divider" ||
       row.kind === "fold" ||
       row.kind === "empty_fold" ||
       row.kind === "hidden_section" ||
@@ -87,7 +92,13 @@ export function filterRowsForSearch(input: BuildRowsInput, query: string): Row[]
         keep.add(ancestorIndex);
       }
     }
-    if (directMatch && (row.kind === "group" || row.kind === "project" || row.kind === "host")) {
+    if (
+      directMatch &&
+      (row.kind === "group" ||
+        row.kind === "project" ||
+        row.kind === "host" ||
+        row.kind === "host_section")
+    ) {
       matchedGroupOrHost.add(i);
     }
     ancestors.push(i);

@@ -263,6 +263,81 @@ describe("getMenuItems", () => {
     assert.deepEqual(getMenuItems(hiddenSection, { canDrag: false }), []);
     assert.deepEqual(getMenuItems(hiddenProject, { canDrag: false }), []);
   });
+
+  it("handles hostScoped projects, status_section, divider, host_section, and manual order Move up/down items", () => {
+    const p1 = makeProject("p1", "h1", { name: "Alpha" });
+    const p2 = makeProject("p2", "h2", { name: "Beta" });
+    const w1 = makeWorkspace("w1", p1.key, "h1");
+    const w2 = makeWorkspace("w2", p1.key, "h1");
+    const w3 = makeWorkspace("w3", p2.key, "h2");
+    const t1 = makeThread("t1", w1.key, "h1");
+    const t2 = makeThread("t2", w1.key, "h1");
+    const t3 = makeThread("t3", w2.key, "h1");
+    const t4 = makeThread("t4", w3.key, "h2");
+
+    const hostRows = buildRows(
+      makeInput({
+        hosts: [makeHost("h1"), makeHost("h2")],
+        projects: [p1, p2],
+        workspaces: [w1, w2, w3],
+        threads: [t1, t2, t3, t4],
+        layout: makeLayout({ groupBy: "host", sort: "manual" }),
+      }),
+    );
+
+    const hostProject = findRow(hostRows, "project", (r) => r.entry === p1.key);
+    assert.equal(hostProject.hostScoped, true);
+    assert.deepEqual(
+      getMenuItems(hostProject, { canDrag: false, groups }).map((i) => i.id),
+      ["new_thread", "hide_project", "bulk_archive", "remove_project_host"],
+    );
+
+    const hostSection = findRow(hostRows, "host_section", (r) => r.hostId === "h1");
+    assert.deepEqual(getMenuItems(hostSection, { canDrag: true }), []);
+    assert.deepEqual(getMenuItems(hostSection, { canDrag: false, isSearching: true }), []);
+    assert.deepEqual(
+      getMenuItems(hostSection, { canDrag: false, canMoveUp: false, canMoveDown: true }).map((i) => ({
+        id: i.id,
+        disabled: i.disabled ?? false,
+      })),
+      [
+        { id: "move_up", disabled: true },
+        { id: "move_down", disabled: false },
+      ],
+    );
+
+    const wsRow = findRow(hostRows, "workspace", (r) => r.workspace.key === w1.key);
+    assert.deepEqual(
+      getMenuItems(wsRow, { canDrag: false }).map((i) => i.id),
+      ["rename", "new_thread", "copy_path", "archive_workspace", "move_up", "move_down"],
+    );
+
+    const orderedThread = findRow(hostRows, "thread", (r) => r.thread.key === t1.key);
+    assert.deepEqual(
+      getMenuItems(orderedThread, { canDrag: false }).map((i) => i.id),
+      ["rename", "pin", "new_thread_in_workspace", "copy_path", "archive", "move_up", "move_down"],
+    );
+
+    const statusRows = buildRows(
+      makeInput({
+        projects: [p1],
+        workspaces: [w1],
+        threads: [t1],
+        layout: makeLayout({ groupBy: "status" }),
+      }),
+    );
+    assert.deepEqual(getMenuItems(findRow(statusRows, "status_section"), { canDrag: false }), []);
+
+    const recentRows = buildRows(
+      makeInput({
+        projects: [p1],
+        workspaces: [w1, w2],
+        threads: [t1, t3],
+        layout: makeLayout({ groupBy: "recent", pins: [t1.key] }),
+      }),
+    );
+    assert.deepEqual(getMenuItems(findRow(recentRows, "divider"), { canDrag: false }), []);
+  });
 });
 
 describe("hasOpenAgentTab", () => {

@@ -1,11 +1,33 @@
 import {
   DEFAULT_LAYOUT,
+  type GroupBy,
   type GroupColor,
   type Layout,
   type LayoutDensity,
   type LayoutSort,
   type ProjectGroup,
 } from "../../shared/layout.js";
+
+const COLLAPSE_MODE_PREFIXES = ["status/", "host/", "recent/"] as const;
+
+export function collapseKey(groupBy: GroupBy, rawKey: string): string {
+  return groupBy === "project" ? rawKey : `${groupBy}/${rawKey}`;
+}
+
+function stripCollapsePrefix(key: string): string {
+  for (const prefix of COLLAPSE_MODE_PREFIXES) {
+    if (key.startsWith(prefix)) return key.slice(prefix.length);
+  }
+  return key;
+}
+
+export type ManualOrderList = "workspaces" | "threads" | "hosts";
+
+const ORDER_LIST_FIELD: Record<ManualOrderList, "workspaceOrder" | "threadOrder" | "hostOrder"> = {
+  workspaces: "workspaceOrder",
+  threads: "threadOrder",
+  hosts: "hostOrder",
+};
 
 export type LayoutEdit = (layout: Layout) => Layout;
 
@@ -80,6 +102,11 @@ function insertPlacements(
     return [...list, ...keys];
   }
   return [...list.slice(0, insertAt), ...keys, ...list.slice(insertAt)];
+}
+
+export function setGroupBy(layout: Layout, groupBy: GroupBy): Layout {
+  if (layout.groupBy === groupBy) return layout;
+  return { ...layout, groupBy };
 }
 
 export function setSort(layout: Layout, sort: LayoutSort): Layout {
@@ -227,7 +254,11 @@ export function setShowPrConflicts(layout: Layout, value: boolean): Layout {
 }
 
 export function isDefaultDisplayOptions(layout: Layout): boolean {
-  if (layout.sort !== DEFAULT_LAYOUT.sort || layout.density !== DEFAULT_LAYOUT.density) {
+  if (
+    layout.groupBy !== DEFAULT_LAYOUT.groupBy ||
+    layout.sort !== DEFAULT_LAYOUT.sort ||
+    layout.density !== DEFAULT_LAYOUT.density
+  ) {
     return false;
   }
   for (const key of DISPLAY_BOOLEAN_KEYS) {
@@ -240,6 +271,7 @@ export function resetDisplayOptions(layout: Layout): Layout {
   if (isDefaultDisplayOptions(layout)) return layout;
   return {
     ...layout,
+    groupBy: DEFAULT_LAYOUT.groupBy,
     sort: DEFAULT_LAYOUT.sort,
     density: DEFAULT_LAYOUT.density,
     unreadFirst: DEFAULT_LAYOUT.unreadFirst,
@@ -284,6 +316,68 @@ export function removeFoldedThreads(layout: Layout, threadKeys: readonly string[
   return { ...layout, foldedThreads: next };
 }
 
+export function removeFromOrder(
+  layout: Layout,
+  workspaceKeys: readonly string[],
+  threadKeys: readonly string[],
+): Layout {
+  let workspaceOrder = layout.workspaceOrder;
+  if (workspaceKeys.length > 0 && layout.workspaceOrder.length > 0) {
+    const wsSet = new Set(workspaceKeys);
+    const next = layout.workspaceOrder.filter((key) => !wsSet.has(key));
+    if (next.length !== layout.workspaceOrder.length) workspaceOrder = next;
+  }
+  let threadOrder = layout.threadOrder;
+  if (threadKeys.length > 0 && layout.threadOrder.length > 0) {
+    const threadSet = new Set(threadKeys);
+    const next = layout.threadOrder.filter((key) => !threadSet.has(key));
+    if (next.length !== layout.threadOrder.length) threadOrder = next;
+  }
+  if (workspaceOrder === layout.workspaceOrder && threadOrder === layout.threadOrder) {
+    return layout;
+  }
+  return { ...layout, workspaceOrder, threadOrder };
+}
+
+export function moveInOrder(
+  layout: Layout,
+  list: ManualOrderList,
+  key: string,
+  anchorKey: string,
+  after: boolean,
+  scopeKeys: readonly string[],
+): Layout {
+  if (key === anchorKey) return layout;
+  const ordered = scopeKeys.filter((candidate) => candidate !== key);
+  if (!ordered.includes(anchorKey) || !scopeKeys.includes(key)) return layout;
+  const anchorIndex = ordered.indexOf(anchorKey);
+  const insertAt = after ? anchorIndex + 1 : anchorIndex;
+  const nextScope = [...ordered.slice(0, insertAt), key, ...ordered.slice(insertAt)];
+
+  const field = ORDER_LIST_FIELD[list];
+  const scopeSet = new Set(scopeKeys);
+  const rest = layout[field].filter((candidate) => !scopeSet.has(candidate));
+  const next = [...rest, ...nextScope];
+  if (next.length === layout[field].length && next.every((val, i) => val === layout[field][i])) {
+    return layout;
+  }
+  return { ...layout, [field]: next };
+}
+
+export function stepInOrder(
+  layout: Layout,
+  list: ManualOrderList,
+  key: string,
+  direction: "up" | "down",
+  scopeKeys: readonly string[],
+): Layout {
+  const index = scopeKeys.indexOf(key);
+  if (index === -1) return layout;
+  const targetIndex = direction === "up" ? index - 1 : index + 1;
+  if (targetIndex < 0 || targetIndex >= scopeKeys.length) return layout;
+  return moveInOrder(layout, list, key, scopeKeys[targetIndex], direction === "down", scopeKeys);
+}
+
 export function removeProjectFromLayout(
   layout: Layout,
   placementKeys: readonly string[],
@@ -319,9 +413,10 @@ export function removeProjectFromLayout(
   if (hiddenProjects.length !== layout.hiddenProjects.length) changed = true;
 
   const collapsed = layout.collapsed.filter((key) => {
-    if (collapsedTargets.has(key)) return false;
+    const raw = stripCollapsePrefix(key);
+    if (collapsedTargets.has(raw)) return false;
     for (const prefix of workspacePrefixes) {
-      if (key === prefix || key.startsWith(`${prefix}@`)) return false;
+      if (raw === prefix || raw.startsWith(`${prefix}@`)) return false;
     }
     return true;
   });
@@ -342,6 +437,13 @@ export function removeProjectFromLayout(
     }
   }
 
+  const orderCleaned = removeFromOrder(
+    layout,
+    workspaceKeys ?? [],
+    extraThreadKeys ?? [],
+  );
+  if (orderCleaned !== layout) changed = true;
+
   if (!changed) return layout;
   return {
     ...layout,
@@ -351,6 +453,8 @@ export function removeProjectFromLayout(
     collapsed,
     pins,
     foldedThreads,
+    workspaceOrder: orderCleaned.workspaceOrder,
+    threadOrder: orderCleaned.threadOrder,
   };
 }
 
@@ -377,9 +481,12 @@ export function collapseAll(layout: Layout, keys: readonly string[]): Layout {
   return setCollapsed(layout, keys, true);
 }
 
-export function expandAll(layout: Layout): Layout {
-  if (layout.collapsed.length === 0) return layout;
-  return { ...layout, collapsed: [] };
+export function expandAll(layout: Layout, groupBy: GroupBy = layout.groupBy): Layout {
+  const next = layout.collapsed.filter(
+    (key) => key !== collapseKey(groupBy, stripCollapsePrefix(key)),
+  );
+  if (next.length === layout.collapsed.length) return layout;
+  return { ...layout, collapsed: next };
 }
 
 export interface GroupAppearance {

@@ -2,13 +2,14 @@ import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useCallback, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import type { LayoutDensity, LayoutSort } from "../shared/layout.js";
+import type { GroupBy, LayoutDensity, LayoutSort } from "../shared/layout.js";
 import { DisplayOptionsBody } from "./display-options.js";
 import { getFontSizes, ROW_BORDER_RADIUS } from "./metrics.js";
 import {
   resetDisplayOptions,
   setDensity,
   setDisplayOption,
+  setGroupBy,
   setSort,
   type DisplayBooleanKey,
 } from "./model/layout.js";
@@ -21,6 +22,13 @@ export function ThreadlineSettingsScreen(props: PluginSurfaceProps) {
   const compact = props.layout.compact;
 
   const { layout, loading, error, edit, reload } = useLayout();
+
+  const handleSelectGroupBy = useCallback(
+    (nextGroupBy: GroupBy) => {
+      edit((current) => setGroupBy(current, nextGroupBy));
+    },
+    [edit],
+  );
 
   const handleSelectSort = useCallback(
     (nextSort: LayoutSort) => {
@@ -121,6 +129,8 @@ export function ThreadlineSettingsScreen(props: PluginSurfaceProps) {
             fontSizes={fontSizes}
             compact={compact}
             variant="page"
+            hostLabel={props.host.label}
+            onSelectGroupBy={handleSelectGroupBy}
             onSelectSort={handleSelectSort}
             onSelectDensity={handleSelectDensity}
             onToggleOption={handleToggleOption}
