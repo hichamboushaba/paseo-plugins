@@ -1,8 +1,8 @@
 # paseo-repo-guard
 
-Limits which Git repositories other agents can start a provider's agents in. Chats you start yourself are never limited.
+Choose which agent providers may start in which Git repositories, for agents started by other agents or for every new agent.
 
-See [OVERVIEW.md](OVERVIEW.md) for how it works, how to write the rules, and its limits, and [CHANGELOG.md](CHANGELOG.md) for release notes.
+See [OVERVIEW.md](OVERVIEW.md) for how it works, setup, and limits, and [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 Requires Paseo `>=0.22.4`.
 
@@ -15,11 +15,30 @@ paseo plugin install /absolute/path/to/paseo-plugins/repo-guard
 paseo plugin ls repo-guard
 ```
 
-`paseo plugin ls` should report `repo-guard` as `running`. Then add your rules to `~/.paseo/plugin-settings/repo-guard/rules.json`, as described in the overview. Rule changes need no reload.
+`paseo plugin ls` should report `repo-guard` as `running`. Then open **Settings → Plugins → Repo Guard**.
 
-To turn the limits off and keep the rules, run `paseo plugin disable repo-guard`. `paseo plugin remove repo-guard` also deletes the rules.
+To lift the limits and keep the rules, run `paseo plugin disable repo-guard`. `paseo plugin remove repo-guard` also deletes the rules.
 
-Paseo plugins are trusted, unsandboxed code: this one runs on the daemon machine.
+Paseo plugins are trusted, unsandboxed code: the server part runs on the daemon machine, and the settings screen runs inside the Paseo app.
+
+## Rules file
+
+The settings screen saves to `plugin-settings/repo-guard/rules.json` in the Paseo home folder (usually `~/.paseo`). You can also edit the file by hand. Changes apply to the next launch.
+
+```json
+{
+  "version": 1,
+  "values": {
+    "appliesTo": "agent-started",
+    "providers": {
+      "my-local-provider": { "mode": "only", "repos": ["github.com/acme/mobile-app", "github.com/acme/api"] },
+      "codex": { "mode": "except", "repos": ["gitlab.com/northwind/billing"] }
+    }
+  }
+}
+```
+
+`appliesTo` is `agent-started` or `every-new-agent`. A provider that is not listed is allowed in all repositories.
 
 ## Why it uses `agent.open.before`
 
