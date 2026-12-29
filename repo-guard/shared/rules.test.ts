@@ -22,3 +22,9 @@ test("only a full repository address can be added", () => {
   assert.equal(parseRepo(" https://gitlab.com/group/sub/repo.git "), "gitlab.com/group/sub/repo");
   for (const text of ["", "api", "acme/api", "github.com/acme", "github.com/acme/my api"]) assert.equal(parseRepo(text), null);
 });
+
+test("a link to a page inside a repository gives the repository", () => {
+  assert.equal(parseRepo("https://github.com/Acme/api/pull/3#discussion_r1"), "github.com/acme/api");
+  assert.equal(parseRepo("https://github.com/acme/api?tab=readme-ov-file"), "github.com/acme/api");
+  assert.equal(parseRepo("https://gitlab.com/group/sub/repo/-/merge_requests/3"), "gitlab.com/group/sub/repo");
+});
