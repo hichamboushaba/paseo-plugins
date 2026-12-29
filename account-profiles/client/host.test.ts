@@ -120,13 +120,17 @@ test("the focus tracker follows tab switches, and ignores loading layouts and ch
   };
   layouts.set("a", { focused: "a1", changed: () => undefined });
   layouts.set("b", { focused: null, changed: () => undefined });
+  layouts.set("c", { focused: "c1", changed: () => undefined });
   tracker.track(["a", "b"]);
+  tracker.track(["c", "a"]);
 
   focus("b", "b1");
   assert.equal(tracker.justSwitchedIn(), null, "a layout that loads is not a switch");
   focus("a", "a2");
   focus("b", "b1");
   assert.equal(tracker.justSwitchedIn(), "a", "a background change keeps the same tab");
+  focus("c", "c2");
+  assert.equal(tracker.justSwitchedIn(), "c");
   focus("b", "b2");
   assert.equal(tracker.justSwitchedIn(), "b");
   now += 2_001;

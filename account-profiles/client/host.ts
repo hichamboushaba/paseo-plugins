@@ -124,23 +124,26 @@ export function createFocusTracker(
   const stops = new Map<string, () => void>();
   const listeners = new Set<() => void>();
   let last: { workspaceId: string; at: number } | null = null;
+  // Separate function so each subscription gets its own activation record on Hermes, where
+  // dynamically evaluated `for...of` loops share block bindings across iterations.
+  const watchWorkspace = (workspaceId: string) => {
+    if (stops.has(workspaceId)) return;
+    const layout = layoutOf(workspaceId);
+    let focusedTabId = layout.get().focusedTabId;
+    stops.set(
+      workspaceId,
+      layout.subscribe(() => {
+        const next = layout.get().focusedTabId;
+        // A change from or to null is a layout loading or closing. Same-tab changes are titles and background work.
+        if (next !== null && focusedTabId !== null && next !== focusedTabId) last = { workspaceId, at: now() };
+        focusedTabId = next;
+        for (const listener of [...listeners]) listener();
+      }),
+    );
+  };
   return {
     track(workspaceIds) {
-      for (const workspaceId of workspaceIds) {
-        if (stops.has(workspaceId)) continue;
-        const layout = layoutOf(workspaceId);
-        let focusedTabId = layout.get().focusedTabId;
-        stops.set(
-          workspaceId,
-          layout.subscribe(() => {
-            const next = layout.get().focusedTabId;
-            // A change from or to null is a layout loading or closing. Same-tab changes are titles and background work.
-            if (next !== null && focusedTabId !== null && next !== focusedTabId) last = { workspaceId, at: now() };
-            focusedTabId = next;
-            for (const listener of [...listeners]) listener();
-          }),
-        );
-      }
+      for (const workspaceId of workspaceIds) watchWorkspace(workspaceId);
     },
     justSwitchedIn: () => (last !== null && now() - last.at <= JUST_SWITCHED_MS ? last.workspaceId : null),
     subscribe(listener) {
