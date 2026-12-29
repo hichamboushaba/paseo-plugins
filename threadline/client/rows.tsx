@@ -36,7 +36,7 @@ import { splitBranchForMiddleTruncation } from "./model/branch.js";
 import { isDraggableRow } from "./model/drop.js";
 import { attachRowHover } from "./web.js";
 import { formatRelativeTime } from "./model/time.js";
-import type { PullRequest, Row, StatusBucket, ThreadState, Workspace } from "./model/types.js";
+import type { PullRequest, Row, StatusBucket, ThreadState } from "./model/types.js";
 import {
   diffStatColors,
   HollowStatusRing,
@@ -571,6 +571,7 @@ const SubagentCapsule = memo(function SubagentCapsule({
 const SecondaryLine = memo(function SecondaryLine({
   projectName,
   branchName,
+  worktree,
   prNumber,
   prUrl,
   prState,
@@ -591,6 +592,7 @@ const SecondaryLine = memo(function SecondaryLine({
 }: {
   projectName: string | null;
   branchName: string | null;
+  worktree: boolean;
   prNumber: number | null;
   prUrl: string | null;
   prState: PullRequest["state"] | null;
@@ -672,7 +674,11 @@ const SecondaryLine = memo(function SecondaryLine({
       node: (
         <View style={[styles.branchSegment, styles.secondaryShrink]}>
           <View style={styles.secondaryFixed}>
-            <Icon name="GitBranch" size={secFontSize} color={theme.colors.foregroundMuted} />
+            <Icon
+              name={worktree ? "FolderGit2" : "GitBranch"}
+              size={worktree ? secFontSize + 1 : secFontSize}
+              color={theme.colors.foregroundMuted}
+            />
           </View>
           {split === null ? (
             <Text
@@ -1915,7 +1921,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
   showIndentGuides,
   indentGuideWidths,
   name,
-  workspaceKind,
+  worktree,
   empty,
   collapsed,
   state,
@@ -1954,7 +1960,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
   showIndentGuides: boolean;
   indentGuideWidths: number[];
   name: string;
-  workspaceKind: Workspace["kind"];
+  worktree: boolean;
   empty: boolean;
   collapsed: boolean;
   state: ThreadState;
@@ -2036,7 +2042,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
       compact={compact}
       dropPosition={dropPosition}
       theme={theme}
-      accessibilityLabel={`Workspace ${name}`}
+      accessibilityLabel={worktree ? `Workspace ${name}, worktree` : `Workspace ${name}`}
       onPress={handlePress}
       onLongPress={isEditing ? undefined : onLongPress}
       onRegisterRow={onRegisterRow}
@@ -2047,7 +2053,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
         <View style={[styles.mainLine, compact ? styles.mainLineCompact : undefined, { height: mainLineHeight }]}>
           <View style={styles.iconSlot}>
             <Icon
-              name={workspaceKind === "worktree" ? "FolderGit2" : "Folder"}
+              name="Folder"
               size={compact ? 14 : 13}
               color={theme.colors.foregroundMuted}
             />
@@ -2121,6 +2127,7 @@ const WorkspaceRowView = memo(function WorkspaceRowView({
           <SecondaryLine
             projectName={null}
             branchName={branchName}
+            worktree={worktree}
             prNumber={prNumber}
             prUrl={prUrl}
             prState={prState}
@@ -2158,6 +2165,7 @@ const ThreadRowView = memo(function ThreadRowView({
   pendingTitle,
   projectName,
   branchName,
+  worktree,
   state,
   selected,
   selectedInside,
@@ -2210,6 +2218,7 @@ const ThreadRowView = memo(function ThreadRowView({
   pendingTitle: string | null;
   projectName: string | null;
   branchName: string | null;
+  worktree: boolean;
   state: ThreadState;
   selected: boolean;
   selectedInside: boolean;
@@ -2335,7 +2344,9 @@ const ThreadRowView = memo(function ThreadRowView({
       compact={compact}
       dropPosition={dropPosition}
       theme={theme}
-      accessibilityLabel={`Open thread ${displayTitle}`}
+      accessibilityLabel={
+        worktree ? `Open thread ${displayTitle}, worktree` : `Open thread ${displayTitle}`
+      }
       onPress={handlePress}
       onLongPress={isEditing ? undefined : onLongPress}
       onRegisterRow={onRegisterRow}
@@ -2479,6 +2490,7 @@ const ThreadRowView = memo(function ThreadRowView({
           <SecondaryLine
             projectName={projectName}
             branchName={branchName}
+            worktree={worktree}
             prNumber={prNumber}
             prUrl={prUrl}
             prState={prState}
@@ -3288,7 +3300,7 @@ export function SidebarRowItem({
           showIndentGuides={showIndentGuides}
           indentGuideWidths={indentGuideWidths}
           name={row.name}
-          workspaceKind={row.workspace.kind}
+          worktree={row.workspace.kind === "worktree"}
           empty={row.empty}
           collapsed={row.collapsed}
           state={row.state}
@@ -3337,6 +3349,7 @@ export function SidebarRowItem({
           pendingTitle={pendingTitle}
           projectName={row.projectLabel}
           branchName={branchName}
+          worktree={row.workspace.kind === "worktree"}
           state={row.state}
           selected={row.selected}
           selectedInside={row.selectedInside}

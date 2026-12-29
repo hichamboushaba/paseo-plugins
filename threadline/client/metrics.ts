@@ -196,11 +196,9 @@ export interface RowHeightOptions {
 
 export function rowBranch(row: Row, options?: RowHeightOptions): string | null {
   if (options?.showBranches !== true) return null;
-  if (row.kind === "workspace") {
-    return visibleBranchName(row.workspace, row.name);
-  }
-  if (row.kind === "thread" && row.ownsWorkspaceLine) {
-    return visibleBranchName(row.workspace, row.title);
+  // A pinned thread gives up the workspace line when its workspace is also listed below.
+  if (row.kind === "workspace" || (row.kind === "thread" && (row.ownsWorkspaceLine || row.pinned))) {
+    return visibleBranchName(row.workspace.branch);
   }
   return null;
 }

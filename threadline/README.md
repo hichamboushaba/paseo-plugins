@@ -112,10 +112,11 @@ Threadline**.
   keeps idle parents on a single row. Provider-internal subagents (such as
   Claude's internal Task helpers) are not exposed by Paseo's public API and are
   not counted.
-- Displays smart **Branch names** on line 2 (controlled by the **Branch names**
-  toggle in **Display**), hiding empty or detached `HEAD`, default branches
-  (`main`, `master`, `trunk`) in normal checkouts, and branches that match the
-  visible title. Long branch names truncate in the middle to preserve the end.
+- Displays **Branch names** on line 2 (controlled by the **Branch names** toggle in
+  **Display**), with a **worktree** icon when the workspace is a git worktree and
+  a branch icon when it is the project path. Folders without git and a detached
+  `HEAD` show no branch. Long branch names truncate in the middle to preserve the
+  end.
 - Displays pull request number, state, check status, review decision
   (`Approved`, `Changes requested`), and merge conflicts (`Conflicts`) on active
   PRs once per workspace, alongside optional live **Diff stats**

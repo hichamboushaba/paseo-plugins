@@ -439,7 +439,7 @@ describe("metrics", () => {
       group: null,
     };
     const nonOwningThreadRow: Row = { ...owningThreadRow, ownsWorkspaceLine: false };
-    const matchingTitleThreadRow: Row = { ...owningThreadRow, title: "Feat branches" };
+    const pinnedThreadRow: Row = { ...nonOwningThreadRow, pinned: true };
 
     // Disabled by default when option is omitted or false.
     assert.equal(rowBranch(wsWorktreeRow), null);
@@ -447,12 +447,12 @@ describe("metrics", () => {
     assert.equal(rowHeight(wsWorktreeRow, false), ROW_HEIGHT_DESKTOP);
     assert.equal(rowHeight(owningThreadRow, false, undefined, "default", { showBranches: false }), ROW_HEIGHT_DESKTOP);
 
-    // Enabled: worktree main shows, local main hides, owning thread shows, non-owning and matching title hide.
+    // Enabled: every row that stands for its workspace shows the branch, default branch included.
     assert.equal(rowBranch(wsWorktreeRow, { showBranches: true }), "main");
-    assert.equal(rowBranch(wsLocalRow, { showBranches: true }), null);
+    assert.equal(rowBranch(wsLocalRow, { showBranches: true }), "main");
     assert.equal(rowBranch(owningThreadRow, { showBranches: true }), "feat/branches");
     assert.equal(rowBranch(nonOwningThreadRow, { showBranches: true }), null);
-    assert.equal(rowBranch(matchingTitleThreadRow, { showBranches: true }), null);
+    assert.equal(rowBranch(pinnedThreadRow, { showBranches: true }), "feat/branches");
 
     // Heights across densities.
     assert.equal(
@@ -473,7 +473,7 @@ describe("metrics", () => {
     );
     assert.equal(
       rowHeight(wsLocalRow, false, undefined, "default", { showBranches: true }),
-      28,
+      28 + 16,
     );
 
     // Combined with PR, diff stats, and pinned still only adds one secondary line height.

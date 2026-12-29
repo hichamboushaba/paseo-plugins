@@ -10,10 +10,14 @@ Versions match the npm package and the `threadline/v<version>` tags.
   Each view keeps its own collapsed headings, and project groups and order stay as they were.
 - **Manual** sort in the Project and Host views. Drag threads, workspaces, and hosts into your own
   order on desktop, or use the move actions in their menus on touch devices.
+- The second line now tells a worktree from the project path: a worktree icon before the branch
+  name for a git worktree, a branch icon for the project path.
 - **Display** and **Settings → Threadline** show which host your settings are saved on.
 
 ### Changed
 
+- **Branch names** always shows the branch, including `main`, `master`, `trunk`, and branches that
+  match the title.
 - **No project** chats get a heading per host when they are on more than one host.
 - Moved standalone **No project** chats directly below **Pinned**.
 - Hidden projects can now start new threads from their **+** button, and starting a thread in a
