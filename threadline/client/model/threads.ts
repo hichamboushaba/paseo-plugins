@@ -220,6 +220,32 @@ export function nestThreads(
   return { visible, threadByKey, topLevel, childrenByParent };
 }
 
+/** Keeps the threads in the given workspaces, plus the parents needed to reach them. */
+export function filterNestedThreads(
+  nested: NestedThreads,
+  workspaceKeys: ReadonlySet<string>,
+): Pick<NestedThreads, "topLevel" | "childrenByParent"> {
+  const kept = new Set<string>();
+  for (const thread of nested.visible) {
+    if (!workspaceKeys.has(thread.workspaceKey)) continue;
+    let current: Thread | undefined = thread;
+    while (current && !kept.has(current.key)) {
+      kept.add(current.key);
+      current =
+        current.parentKey !== null ? nested.threadByKey.get(current.parentKey) : undefined;
+    }
+  }
+  const childrenByParent = new Map<string, Thread[]>();
+  for (const [parentKey, children] of nested.childrenByParent) {
+    const keptChildren = children.filter((child) => kept.has(child.key));
+    if (keptChildren.length > 0) childrenByParent.set(parentKey, keptChildren);
+  }
+  return {
+    topLevel: nested.topLevel.filter((thread) => kept.has(thread.key)),
+    childrenByParent,
+  };
+}
+
 export interface SubagentFoldResult {
   shown: Thread[];
   hidden: Thread[];

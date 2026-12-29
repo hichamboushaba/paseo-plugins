@@ -1,7 +1,7 @@
 import type { Layout } from "../../shared/layout.js";
 import { getHiddenProjects } from "./rows.js";
 import { nestThreads, threadState } from "./threads.js";
-import type { Host, Project, Row, Thread, Workspace } from "./types.js";
+import type { FilterMatches, Host, Project, Row, Thread, Workspace } from "./types.js";
 
 export type AttentionFilter = "needs_you" | "running" | "unread" | null;
 
@@ -34,6 +34,7 @@ export function computeAttentionCounts(
   projectKeys: Readonly<Record<string, string>>,
   layout: Pick<Layout, "hiddenProjects" | "pins">,
   hosts: readonly Host[] = [],
+  matches: FilterMatches | null = null,
 ): AttentionCounts {
   const workspaceByKey = new Map<string, Workspace>();
   for (const workspace of workspaces) {
@@ -70,6 +71,7 @@ export function computeAttentionCounts(
   let unread = 0;
 
   for (const thread of visible) {
+    if (matches !== null && !matches.workspaceKeys.has(thread.workspaceKey)) continue;
     const root = findRoot(thread);
     const rootWorkspace = workspaceByKey.get(root.workspaceKey);
     if (!rootWorkspace) continue;
@@ -112,7 +114,7 @@ export function filterRowsForAttention(
     while (ancestors.length > 0 && rows[ancestors[ancestors.length - 1]].depth >= row.depth) {
       ancestors.pop();
     }
-    if (row.kind === "thread" && threadMatchesAttentionFilter(row.thread, row.isSubagent, filter)) {
+    if (row.kind === "thread" && !row.dimmed && threadMatchesAttentionFilter(row.thread, row.isSubagent, filter)) {
       keep.add(i);
       for (const ancestorIndex of ancestors) {
         keep.add(ancestorIndex);

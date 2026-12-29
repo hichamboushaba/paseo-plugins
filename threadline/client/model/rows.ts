@@ -6,6 +6,7 @@ import {
   compareKeys,
   compareManualOrder,
   compareThreads,
+  filterNestedThreads,
   foldSubagents,
   mostUrgentState,
   nestThreads,
@@ -92,7 +93,7 @@ export function resolveSharedProjectKey(
   return undefined;
 }
 
-function mergeProjectEntries(
+export function mergeProjectEntries(
   projects: readonly Project[],
   hosts: readonly Host[],
   projectKeys: Readonly<Record<string, string>>,
@@ -239,7 +240,7 @@ function hasUsableIconRevision(revision: string | null): revision is string {
   );
 }
 
-function resolveIconRef(
+export function resolveIconRef(
   defaultPlacement: Project,
   placements: readonly Project[],
 ): ProjectRef {
@@ -275,6 +276,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
     activeWorkspace,
     held,
   } = input;
+  const filter = input.filter ?? null;
 
   const mode = layout.groupBy;
   const effectiveManual = layout.sort === "manual" && (mode === "project" || mode === "host");
@@ -297,10 +299,10 @@ export function buildRows(input: BuildRowsInput): Row[] {
     }
   }
 
-  const { visible, threadByKey, topLevel, childrenByParent } = nestThreads(
-    threads,
-    workspaceByKey,
-  );
+  const nested = nestThreads(threads, workspaceByKey);
+  const { visible, threadByKey } = nested;
+  const { topLevel, childrenByParent } =
+    filter === null ? nested : filterNestedThreads(nested, filter.workspaceKeys);
 
   const topLevelByKey = new Map<string, Thread>();
   for (const thread of topLevel) {
@@ -335,6 +337,13 @@ export function buildRows(input: BuildRowsInput): Row[] {
 
   const workspacesByProject = new Map<string, Workspace[]>();
   for (const workspace of workspaceByKey.values()) {
+    if (
+      filter !== null &&
+      !filter.workspaceKeys.has(workspace.key) &&
+      !unpinnedTopLevelByWorkspace.has(workspace.key)
+    ) {
+      continue;
+    }
     const list = workspacesByProject.get(workspace.projectKey);
     if (list) {
       list.push(workspace);
@@ -349,7 +358,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
   }
 
   const topLevelCountByWorkspace = new Map<string, number>();
-  for (const thread of topLevel) {
+  for (const thread of nested.topLevel) {
     topLevelCountByWorkspace.set(
       thread.workspaceKey,
       (topLevelCountByWorkspace.get(thread.workspaceKey) ?? 0) + 1,
@@ -396,6 +405,21 @@ export function buildRows(input: BuildRowsInput): Row[] {
     for (const key of summary.placementKeys) {
       hiddenPlacementKeys.add(key);
     }
+  }
+
+  const shownHiddenProjects =
+    filter === null
+      ? hiddenProjects
+      : hiddenProjects.filter((entry) =>
+          entry.placementKeys.some((key) => filter.projectKeys.has(key)),
+        );
+
+  function isPlacementShown(placement: Project): boolean {
+    return (
+      filter === null ||
+      filter.projectKeys.has(placement.key) ||
+      workspacesByProject.has(placement.key)
+    );
   }
 
   function collectSubtree(thread: Thread, isSubagent: boolean, states: ThreadState[], keys: Set<string>): void {
@@ -454,6 +478,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
     const { title, renameTarget } = displayTitleForThread(thread, isSubagent);
     const projectName = projectByKey.get(workspace.projectKey)?.name ?? "";
     const showsProject = pinned || (!isSubagent && (mode === "status" || mode === "recent"));
+    const dimmed = filter !== null && !filter.workspaceKeys.has(workspace.key);
     const projectLabel =
       mode === "project" ? projectName : projectName.slice(projectName.lastIndexOf("/") + 1);
 
@@ -475,6 +500,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
         state: threadState(thread, isSubagent),
         pinned,
         isSubagent,
+        dimmed,
         selected: active !== null && active === thread.key,
         selectedInside: false,
         pullRequest: showPullRequest ? (pullRequests[workspace.key] ?? null) : null,
@@ -501,7 +527,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
     let visibleChildren: Thread[];
     let emitFoldRow = false;
 
-    if (isExpandedByHand) {
+    if (isExpandedByHand || (dimmed && !isManuallyFolded)) {
       foldMode = "expanded";
       visibleChildren = sortedChildren;
       emitFoldRow = false;
@@ -576,6 +602,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
       state: threadState(thread, isSubagent),
       pinned,
       isSubagent,
+      dimmed,
       selected: isDirectlySelected,
       selectedInside: !isDirectlySelected && !childrenVisible && hasSelectedHidden,
       pullRequest: showPullRequest ? (pullRequests[workspace.key] ?? null) : null,
@@ -659,7 +686,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
   }
 
   function emitHiddenSection(): void {
-    if (hiddenProjects.length === 0) return;
+    if (shownHiddenProjects.length === 0) return;
     const open = input.hiddenSectionOpen === true;
     rows.push({
       kind: "hidden_section",
@@ -668,10 +695,10 @@ export function buildRows(input: BuildRowsInput): Row[] {
       entry: null,
       group: null,
       collapsed: !open,
-      count: hiddenProjects.length,
+      count: shownHiddenProjects.length,
     });
     if (open) {
-      for (const entry of hiddenProjects) {
+      for (const entry of shownHiddenProjects) {
         rows.push({
           kind: "hidden_project",
           key: `hidden:${entry.key}`,
@@ -1096,8 +1123,12 @@ export function buildRows(input: BuildRowsInput): Row[] {
     });
   }
 
-  function isEntryHidden(entry: ProjectEntry): boolean {
-    return hiddenEntryKeys.has(entry.key);
+  function isEntryShown(entry: ProjectEntry): boolean {
+    return (
+      !hiddenEntryKeys.has(entry.key) &&
+      entry.placements.some(isPlacementShown) &&
+      (!layout.hideEmptyProjects || !isEntryEmpty(entry))
+    );
   }
 
   function isPlacementEmpty(data: PlacementData | undefined): boolean {
@@ -1240,8 +1271,9 @@ export function buildRows(input: BuildRowsInput): Row[] {
     let entryCount = 0;
     let bestPlacement: Project | null = null;
     let bestCreatedAt = -Infinity;
+    const placements = entry.placements.filter(isPlacementShown);
 
-    for (const placement of entry.placements) {
+    for (const placement of placements) {
       const data = placementDataByKey.get(placement.key);
       if (!data) continue;
       entryCount += data.topLevelCount;
@@ -1260,10 +1292,10 @@ export function buildRows(input: BuildRowsInput): Row[] {
 
     const defaultPlacement =
       bestPlacement ??
-      entry.placements.find((p) => hostById.get(p.hostId)?.online === true) ??
-      entry.placements[0];
+      placements.find((p) => hostById.get(p.hostId)?.online === true) ??
+      placements[0];
     const iconRef = resolveIconRef(defaultPlacement, entry.placements);
-    const singleHostOnline = hostById.get(entry.placements[0].hostId)?.online ?? false;
+    const singleHostOnline = hostById.get(placements[0].hostId)?.online ?? false;
 
     rows.push({
       kind: "project",
@@ -1277,7 +1309,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
       defaultRef: defaultPlacement.ref,
       iconRef,
       count: entryCount,
-      offline: entry.placements.length === 1 && !singleHostOnline,
+      offline: placements.length === 1 && !singleHostOnline,
       hostScoped: false,
       collapsed: projectCollapsed,
       collapseKeys: projectCollapseKeys,
@@ -1287,8 +1319,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
 
     if (projectCollapsed) return;
 
-    if (entry.placements.length >= 2) {
-      for (const placement of entry.placements) {
+    if (placements.length >= 2) {
+      for (const placement of placements) {
         const data = placementDataByKey.get(placement.key);
         if (!data) continue;
         const hostInfo = hostById.get(placement.hostId) ?? {
@@ -1321,7 +1353,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
         }
       }
     } else {
-      const data = placementDataByKey.get(entry.placements[0].key);
+      const data = placementDataByKey.get(placements[0].key);
       if (data) {
         emitPlacementContents(data, depth + 1, entry.key, groupId);
       }
@@ -1377,8 +1409,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
       ...ungroupedEntries,
     ];
     for (const entry of projectSequence) {
-      if (isEntryHidden(entry)) continue;
-      for (const placement of entry.placements) {
+      if (hiddenEntryKeys.has(entry.key)) continue;
+      for (const placement of entry.placements.filter(isPlacementShown)) {
         const data = placementDataByKey.get(placement.key);
         if (!data) continue;
         if (layout.hideEmptyProjects && isPlacementEmpty(data)) continue;
@@ -1492,9 +1524,8 @@ export function buildRows(input: BuildRowsInput): Row[] {
   }
 
   for (const group of groupedEntries) {
-    const visibleEntries = group.entries.filter(
-      (entry) => !isEntryHidden(entry) && (!layout.hideEmptyProjects || !isEntryEmpty(entry)),
-    );
+    const visibleEntries = group.entries.filter(isEntryShown);
+    if (filter !== null && visibleEntries.length === 0) continue;
     const groupRowKey = `group:${group.id}`;
     const groupCollapseKey = collapseKey(mode, groupRowKey);
     const groupCollapsed = collapsed.has(groupCollapseKey);
@@ -1538,10 +1569,7 @@ export function buildRows(input: BuildRowsInput): Row[] {
     }
   }
 
-  const visibleUngrouped = ungroupedEntries.filter(
-    (entry) => !isEntryHidden(entry) && (!layout.hideEmptyProjects || !isEntryEmpty(entry)),
-  );
-  for (const entry of visibleUngrouped) {
+  for (const entry of ungroupedEntries.filter(isEntryShown)) {
     emitEntry(entry, 0, null);
   }
 

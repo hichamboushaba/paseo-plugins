@@ -12,6 +12,7 @@ function matchesRow(
 ): boolean {
   switch (row.kind) {
     case "thread":
+      if (row.dimmed) return false;
       return (
         includes(row.title, needle) ||
         includes(row.thread.title, needle) ||

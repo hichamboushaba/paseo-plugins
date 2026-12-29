@@ -31,6 +31,7 @@ function makeThreadRow(
     state: overrides.state ?? "none",
     pinned: false,
     isSubagent: overrides.isSubagent ?? false,
+    dimmed: false,
     selected: overrides.selected ?? false,
     selectedInside: overrides.selectedInside ?? false,
     pullRequest: null,

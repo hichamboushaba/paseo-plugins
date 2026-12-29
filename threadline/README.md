@@ -134,6 +134,13 @@ Threadline**.
 - Supports **attention filter chips** below the search bar to filter threads
   needing attention (`Needs you`, `Running`, `Unread`). They are hidden when
   grouping by status.
+- **Filter** in the header limits the list to the hosts and projects you pick, in
+  every **Group by** view. Several hosts, or several projects, means any of them;
+  a host and a project together means both. **Pinned**, **Hidden**, search, the
+  attention chips, **Bulk archive**, and the next-attention shortcut follow it. A
+  subagent that matches keeps its parent visible, dimmed when the parent does not
+  match. Reordering is off while a filter is on. The filter is not saved: it
+  clears when the app restarts. Hosts are listed once you have two or more.
 - Registers **keyboard shortcuts** (customizable in **Settings → Shortcuts**):
   - `Mod+Shift+U` — Next thread needing attention (`needs_input`, then `failed`,
     then top-level `unread`)

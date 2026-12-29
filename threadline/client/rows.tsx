@@ -2193,6 +2193,7 @@ const ThreadRowView = memo(function ThreadRowView({
   compact,
   density,
   dropPosition,
+  dimmed,
   isEditing,
   theme,
   fontSizes,
@@ -2246,6 +2247,7 @@ const ThreadRowView = memo(function ThreadRowView({
   compact: boolean;
   density: LayoutDensity;
   dropPosition: DropPosition;
+  dimmed: boolean;
   isEditing: boolean;
   theme: PluginTheme;
   fontSizes: FontSizes;
@@ -2353,7 +2355,7 @@ const ThreadRowView = memo(function ThreadRowView({
       hovered={hovered}
       onHoverChange={IS_WEB && !compact ? setHovered : undefined}
     >
-      <View style={styles.contentColumn}>
+      <View style={[styles.contentColumn, dimmed ? styles.dimmed : undefined]}>
         <View style={[styles.mainLine, compact ? styles.mainLineCompact : undefined, { height: mainLineHeight }]}>
           <View style={[styles.iconSlot, { opacity: iconOpacity }]}>
             <ProviderIcon
@@ -3377,6 +3379,7 @@ export function SidebarRowItem({
           compact={compact}
           density={density}
           dropPosition={dropPosition}
+          dimmed={row.dimmed}
           isEditing={isEditing}
           theme={theme}
           fontSizes={fontSizes}
@@ -3484,6 +3487,9 @@ const styles = StyleSheet.create({
   rowPressable: {
     flex: 1,
     justifyContent: "center",
+  },
+  dimmed: {
+    opacity: 0.55,
   },
   contentColumn: {
     flex: 1,

@@ -8,6 +8,8 @@ Versions match the npm package and the `threadline/v<version>` tags.
 
 - **Group by** in **Display**: list threads by project (the default), status, host, or most recent.
   Each view keeps its own collapsed headings, and project groups and order stay as they were.
+- **Filter**, a new header button: show only the hosts and projects you pick, in every **Group by**
+  view. A bar under the search box says what the list is limited to and clears it.
 - **Manual** sort in the Project and Host views. Drag threads, workspaces, and hosts into your own
   order on desktop, or use the move actions in their menus on touch devices.
 - The second line now tells a worktree from the project path: a worktree icon before the branch

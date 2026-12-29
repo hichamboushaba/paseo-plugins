@@ -109,6 +109,12 @@ export interface SubagentSummary {
   readonly hasSelectedHidden: boolean;
 }
 
+/** The host projects and workspaces that the sidebar filter lets through. */
+export interface FilterMatches {
+  projectKeys: ReadonlySet<string>;
+  workspaceKeys: ReadonlySet<string>;
+}
+
 export interface BuildRowsInput {
   threads: Thread[];
   workspaces: Workspace[];
@@ -123,6 +129,7 @@ export interface BuildRowsInput {
   disableEmptyFold?: boolean;
   showAllIdle?: boolean;
   hiddenSectionOpen?: boolean;
+  filter?: FilterMatches | null;
   active: string | null;
   activeWorkspace: string | null;
   held: HeldReadStatus | null;
@@ -211,6 +218,8 @@ export interface ThreadRow extends BaseRow {
   state: ThreadState;
   pinned: boolean;
   isSubagent: boolean;
+  /** Outside the filter, and kept only because a subagent inside it matches. */
+  dimmed: boolean;
   selected: boolean;
   selectedInside: boolean;
   pullRequest: PullRequest | null;

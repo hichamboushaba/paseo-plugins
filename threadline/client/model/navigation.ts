@@ -39,7 +39,7 @@ export function pickNextAttentionThread(
   const tier3: ThreadRow[] = [];
 
   for (const row of expandedRows) {
-    if (row.kind !== "thread") continue;
+    if (row.kind !== "thread" || row.dimmed) continue;
     if (row.state === "needs_input") {
       tier1.push(row);
     } else if (row.state === "failed") {

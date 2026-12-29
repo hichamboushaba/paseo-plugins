@@ -10,18 +10,14 @@ import {
   FlatList,
   Icon,
   Loading,
-  Modal as PaseoModal,
-  ScrollView,
   copyText,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Dimensions,
   type FlatList as NativeFlatList,
   Platform,
   Pressable,
-  Modal as RNModal,
   StyleSheet,
   Text,
   View,
@@ -49,6 +45,7 @@ import {
   type DialogState,
 } from "./dialogs.js";
 import { DisplayOptionsBody, GROUP_BY_LABELS } from "./display-options.js";
+import { FilterBar, FilterPanelBody } from "./filter-panel.js";
 import type { GroupEditorValue } from "./group-editor.js";
 import { useHostData } from "./host-data.js";
 import { JumpToActivePill, type JumpDirection } from "./jump-to-active.js";
@@ -66,7 +63,6 @@ import {
   headerHeight,
   ICON_SLOT_WIDTH,
   LIST_PADDING_TOP,
-  ROW_BORDER_RADIUS,
   ROW_PADDING_RIGHT,
   rowBranch,
   rowDiffStat,
@@ -80,6 +76,14 @@ import {
   type AttentionFilter,
 } from "./model/attention-filter.js";
 import { buildBulkArchiveItems } from "./model/bulk-archive.js";
+import {
+  EMPTY_FILTER,
+  filterLabel,
+  getFilterOptions,
+  resolveFilter,
+  toggleFilterOption,
+  type SidebarFilter,
+} from "./model/filter.js";
 import {
   FOOTER_TARGET,
   getOrderScopeKeys,
@@ -129,6 +133,7 @@ import type {
   ThreadState,
   Workspace,
 } from "./model/types.js";
+import { OptionsPopover, type PopoverAnchor } from "./options-popover.js";
 import { SidebarRowItem } from "./rows.js";
 import { SearchBox } from "./search-box.js";
 import {
@@ -142,9 +147,7 @@ import { useMinuteNow } from "./time.js";
 import { useLayout } from "./use-layout.js";
 import {
   attachContextMenuHandler,
-  attachEscapeListener,
   attachListHandlers,
-  attachPopoverLayer,
   registerRowElement,
 } from "./web.js";
 
@@ -340,6 +343,9 @@ function GroupByPill({
   );
 }
 
+/** Outlives a closed sidebar, but not an app restart. */
+let sessionFilter = EMPTY_FILTER;
+
 export function ThreadlineView(view: PluginSidebarViewProps) {
   const { navigation, dismiss } = view;
   const themeKey = JSON.stringify(view.theme);
@@ -379,13 +385,28 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const [searchFocusToken, setSearchFocusToken] = useState(0);
   const isSearching = searchQuery.trim().length > 0;
   const isFiltering = isSearching || attentionFilter !== null;
-  const canDrag = IS_WEB && !compact && !isFiltering;
-  const [displayAnchor, setDisplayAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [filter, setFilterState] = useState(sessionFilter);
+  const setFilter = useCallback((next: SidebarFilter) => {
+    sessionFilter = next;
+    setFilterState(next);
+  }, []);
+  const filterOptions = useMemo(
+    () => getFilterOptions({ projects, workspaces, hosts, projectKeys, layout }, filter),
+    [projects, workspaces, hosts, projectKeys, layout, filter],
+  );
+  const filterMatches = useMemo(
+    () => resolveFilter(filterOptions, projects, workspaces),
+    [filterOptions, projects, workspaces],
+  );
+  const [filterAnchor, setFilterAnchor] = useState<PopoverAnchor | null>(null);
+  /** Moving rows in a partial list would scramble the saved order. */
+  const reorderLocked = isFiltering || filterMatches !== null;
+  const canDrag = IS_WEB && !compact && !reorderLocked;
+  const [displayAnchor, setDisplayAnchor] = useState<PopoverAnchor | null>(null);
   const displayOpen = displayAnchor !== null;
   const [ownHost, setOwnHost] = useState<{ serverId: string; label: string } | null>(null);
   const ownHostLabel =
     hosts.find((host) => host.id === ownHost?.serverId)?.label ?? ownHost?.label ?? null;
-  const [displaySentinel, setDisplaySentinel] = useState<unknown>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [bulkArchiveScope, setBulkArchiveScope] = useState<{
     title: string;
@@ -522,6 +543,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       expandedEmptyScopes,
       disableEmptyFold: isFiltering || !layout.foldEmptyWorkspaces,
       hiddenSectionOpen,
+      filter: filterMatches,
       active: activeKey,
       activeWorkspace: activeWorkspaceKey,
       held,
@@ -539,6 +561,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       expandedEmptyScopes,
       isFiltering,
       hiddenSectionOpen,
+      filterMatches,
       activeKey,
       activeWorkspaceKey,
       held,
@@ -593,11 +616,24 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   }, [threads, workspaces, hiddenProjects, edit]);
 
   const attentionCounts = useMemo(
-    () => computeAttentionCounts(threads, workspaces, projects, projectKeys, layout, hosts),
-    [threads, workspaces, projects, projectKeys, layout, hosts],
+    () =>
+      computeAttentionCounts(
+        threads,
+        workspaces,
+        projects,
+        projectKeys,
+        layout,
+        hosts,
+        filterMatches,
+      ),
+    [threads, workspaces, projects, projectKeys, layout, hosts, filterMatches],
   );
 
   const rows = useMemo(() => buildRows(buildRowsInput), [buildRowsInput]);
+  const unfilteredRows = useMemo(
+    () => (filterMatches === null ? rows : buildRows({ ...buildRowsInput, filter: null })),
+    [filterMatches, rows, buildRowsInput],
+  );
 
   const displayedRows = useMemo(() => {
     if (isSearching) {
@@ -655,7 +691,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
 
   const shownUngroupedPlacements = useMemo(() => {
     const list: string[] = [];
-    for (const row of rows) {
+    for (const row of unfilteredRows) {
       if (row.kind === "project" && row.group === null) {
         for (const placement of row.placements) {
           list.push(placement.key);
@@ -663,7 +699,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       }
     }
     return list;
-  }, [rows]);
+  }, [unfilteredRows]);
 
   const rowMetaOptions = useMemo(
     () => ({
@@ -742,10 +778,18 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     hiddenPlacementKeys,
   ]);
 
+  const activeWorkspaceOfRow =
+    activeKey !== null
+      ? (threads.find((thread) => thread.key === activeKey)?.workspaceKey ?? null)
+      : activeWorkspaceKey;
+  const activeMatchesFilter =
+    filterMatches === null ||
+    (activeWorkspaceOfRow !== null && filterMatches.workspaceKeys.has(activeWorkspaceOfRow));
+
   const jumpDirection: JumpDirection =
     activeRowIndex >= 0
       ? scrollOffscreen
-      : !isFiltering && activeExistsInSidebar
+      : !isFiltering && activeMatchesFilter && activeExistsInSidebar
         ? "hidden"
         : null;
 
@@ -784,7 +828,11 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
 
   const bulkArchiveItems = useMemo(() => {
     if (!bulkArchiveScope) return [];
-    const candidateWorkspaces = workspaces.filter((ws) => !hiddenPlacementKeys.has(ws.projectKey));
+    const candidateWorkspaces = workspaces.filter(
+      (ws) =>
+        !hiddenPlacementKeys.has(ws.projectKey) &&
+        (filterMatches === null || filterMatches.workspaceKeys.has(ws.key)),
+    );
     return buildBulkArchiveItems({
       workspaces: candidateWorkspaces,
       threads,
@@ -802,6 +850,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     bulkArchiveScope,
     workspaces,
     hiddenPlacementKeys,
+    filterMatches,
     threads,
     projects,
     pullRequests,
@@ -811,7 +860,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   ]);
 
   const rowsListRef = useRef(displayedRows);
-  const unfilteredRowsRef = useRef(rows);
+  const unfilteredRowsRef = useRef(unfilteredRows);
   const rowsRef = useRef(rowsByKey);
   const threadsRef = useRef(threads);
   const workspacesRef = useRef(workspaces);
@@ -833,7 +882,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const toastRef = useRef(toast);
   const shownUngroupedRef = useRef(shownUngroupedPlacements);
   rowsListRef.current = displayedRows;
-  unfilteredRowsRef.current = rows;
+  unfilteredRowsRef.current = unfilteredRows;
   rowsRef.current = rowsByKey;
   threadsRef.current = threads;
   workspacesRef.current = workspaces;
@@ -996,16 +1045,6 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   }, [displayOpen, ownHost, paseo]);
 
   useEffect(() => {
-    if (!displayOpen || compact) return;
-    return attachEscapeListener(() => setDisplayAnchor(null));
-  }, [displayOpen, compact]);
-
-  useEffect(() => {
-    if (!displayOpen || compact || !displaySentinel) return;
-    return attachPopoverLayer(displaySentinel);
-  }, [displayOpen, compact, displaySentinel]);
-
-  useEffect(() => {
     if (!menu) return;
     if (!rowsByKey.has(menu.rowKey)) {
       setMenu(null);
@@ -1017,7 +1056,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       const currentLayout = layoutRef.current;
       const groups = currentLayout.groups.map((g) => ({ id: g.id, name: g.name }));
       if (!row) {
-        return { canDrag, isSearching: isFiltering, groups };
+        return { canDrag, isSearching: reorderLocked, groups };
       }
       if (row.kind === "thread" && row.pinned && !row.isSubagent) {
         const visiblePinnedKeys = rowsListRef.current
@@ -1029,7 +1068,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const idx = visiblePinnedKeys.indexOf(row.thread.key);
         return {
           canDrag,
-          isSearching: isFiltering,
+          isSearching: reorderLocked,
           groups,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < visiblePinnedKeys.length - 1,
@@ -1040,7 +1079,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const idx = siblingKeys.indexOf(row.order.key);
         return {
           canDrag,
-          isSearching: isFiltering,
+          isSearching: reorderLocked,
           groups,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < siblingKeys.length - 1,
@@ -1050,7 +1089,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const idx = currentLayout.groups.findIndex((g) => g.id === row.groupId);
         return {
           canDrag,
-          isSearching: isFiltering,
+          isSearching: reorderLocked,
           groups,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < currentLayout.groups.length - 1,
@@ -1064,15 +1103,15 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const idx = sectionProjects.findIndex((candidate) => candidate.entry === row.entry);
         return {
           canDrag,
-          isSearching: isFiltering,
+          isSearching: reorderLocked,
           groups,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < sectionProjects.length - 1,
         };
       }
-      return { canDrag, isSearching: isFiltering, groups };
+      return { canDrag, isSearching: reorderLocked, groups };
     },
-    [canDrag, isFiltering],
+    [canDrag, reorderLocked],
   );
 
   const toggleExpand = useCallback((parentKey: string) => {
@@ -1980,7 +2019,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     if (compactRef.current) dismissRef.current();
   }, []);
 
-  const shortcutsEnabled = !displayOpen && menu === null && editing === null;
+  const shortcutsEnabled = !displayOpen && filterAnchor === null && menu === null && editing === null;
 
   useActionHandler(
     ACTION_NEXT_THREAD,
@@ -2011,7 +2050,11 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       });
       const target = pickNextAttentionThread(expandedRows, activeKeyRef.current);
       if (!target) {
-        toastRef.current.show("No threads need attention");
+        toastRef.current.show(
+          currentInput.filter
+            ? "No threads need attention in this filter"
+            : "No threads need attention",
+        );
         return;
       }
 
@@ -2218,6 +2261,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       pendingProjectNames,
       removingProjects,
       isFiltering,
+      reorderLocked,
     }),
     [
       displayedRows,
@@ -2242,6 +2286,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       pendingProjectNames,
       removingProjects,
       isFiltering,
+      reorderLocked,
     ],
   );
 
@@ -2285,7 +2330,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       const hasMenu =
         item.kind === "host"
           ? item.placement !== null
-          : item.kind !== "host_section" || (item.order !== null && !isFiltering);
+          : item.kind !== "host_section" || (item.order !== null && !reorderLocked);
       return (
         <SidebarRowItem
           row={item}
@@ -2354,6 +2399,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       pendingProjectNames,
       removingProjects,
       isFiltering,
+      reorderLocked,
       handleRowPress,
       handleLongPress,
       handleQuickArchive,
@@ -2374,11 +2420,15 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const footerHighlighted = dropIndicator?.targetKey === FOOTER_TARGET;
   const showPinHint = draggingThread && !hasPinnedSection;
 
-  const openDisplayOptions = (x?: number, y?: number) =>
-    setDisplayAnchor({
-      x: typeof x === "number" && Number.isFinite(x) ? x : 240,
-      y: typeof y === "number" && Number.isFinite(y) ? y : topHeight + 48,
-    });
+  const toAnchor = (x?: number, y?: number): PopoverAnchor => ({
+    x: typeof x === "number" && Number.isFinite(x) ? x : 240,
+    y: typeof y === "number" && Number.isFinite(y) ? y : topHeight + 48,
+  });
+  const openDisplayOptions = (x?: number, y?: number) => setDisplayAnchor(toAnchor(x, y));
+  const openFilter = (x?: number, y?: number) => setFilterAnchor(toAnchor(x, y));
+  const closeDisplayOptions = useCallback(() => setDisplayAnchor(null), []);
+  const closeFilter = useCallback(() => setFilterAnchor(null), []);
+  const clearFilter = useCallback(() => setFilter(EMPTY_FILTER), [setFilter]);
 
   const listFooter = useMemo(
     () => (
@@ -2481,6 +2531,19 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               onPress={() => setDialog({ kind: "new_group" })}
             />
           ) : null}
+          {filterOptions.hosts.length > 0 || filterOptions.projects.length > 1 ? (
+            <HeaderIconButton
+              iconName="ListFilter"
+              label="Filter"
+              color={
+                filterMatches !== null ? theme.colors.foreground : theme.colors.foregroundMuted
+              }
+              hoverBg={theme.colors.surface2}
+              active={filterAnchor !== null || filterMatches !== null}
+              compact={compact}
+              onPress={openFilter}
+            />
+          ) : null}
           <HeaderIconButton
             iconName="SlidersHorizontal"
             label="Display options"
@@ -2501,6 +2564,17 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
           fontSizes={fontSizes}
           compact={compact}
           focusToken={searchFocusToken}
+        />
+      ) : null}
+
+      {filterMatches !== null ? (
+        <FilterBar
+          label={filterLabel(filterOptions)}
+          compact={compact}
+          theme={theme}
+          fontSizes={fontSizes}
+          onPress={openFilter}
+          onClear={clearFilter}
         />
       ) : null}
 
@@ -2576,7 +2650,11 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
                   fontSize: fontSizes.sm,
                 }}
               >
-                {isFiltering ? "No matching threads" : "No threads yet"}
+                {isFiltering
+                  ? "No matching threads"
+                  : filterMatches !== null
+                    ? "No threads match this filter"
+                    : "No threads yet"}
               </Text>
               {attentionFilter !== null ? (
                 <Pressable
@@ -2643,100 +2721,49 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         )}
       </View>
 
-      {compact ? (
-        <PaseoModal
-          title="Display"
-          open={displayOpen}
-          onOpenChange={(open) => {
-            if (!open) setDisplayAnchor(null);
-          }}
-        >
-          <PaseoModal.Content>
-            <ScrollView>
-              <DisplayOptionsBody
-                layout={layout}
-                theme={theme}
-                fontSizes={fontSizes}
-                compact
-                variant="popover"
-                hostLabel={ownHostLabel}
-                onSelectGroupBy={handleSelectGroupBy}
-                onSelectSort={handleSelectSort}
-                onSelectDensity={handleSelectDensity}
-                onToggleOption={handleToggleDisplayOption}
-                onResetDisplay={handleResetDisplay}
-              />
-            </ScrollView>
-          </PaseoModal.Content>
-        </PaseoModal>
-      ) : (
-        <RNModal
-          transparent
-          visible={displayOpen}
-          animationType="none"
-          onRequestClose={() => setDisplayAnchor(null)}
-        >
-          <Pressable
-            style={styles.popoverBackdrop}
-            onPress={() => setDisplayAnchor(null)}
-          >
-            {displayOpen ? (
-              <View
-                ref={setDisplaySentinel}
-                pointerEvents="none"
-                style={styles.popoverSentinel}
-              />
-            ) : null}
-            {(() => {
-              const win = Dimensions.get("window");
-              const anchor = displayAnchor ?? { x: 240, y: topHeight + 48 };
-              const popoverWidth = Math.max(296, fontSizes.base * 21);
-              const maxPopoverHeight = Math.min(540, Math.max(160, win.height - 80));
-              const estimatedPopoverHeight = Math.min(maxPopoverHeight, 520);
-              const popoverLeft = Math.max(
-                12,
-                Math.min(anchor.x - popoverWidth + 16, Math.max(12, win.width - popoverWidth - 12)),
-              );
-              const popoverTop = Math.max(
-                12,
-                Math.min(anchor.y + 18, Math.max(12, win.height - estimatedPopoverHeight - 12)),
-              );
-              return (
-                <Pressable
-                  onPress={(event) => event.stopPropagation?.()}
-                  style={[
-                    styles.popoverCard,
-                    {
-                      left: popoverLeft,
-                      top: popoverTop,
-                      width: popoverWidth,
-                      maxHeight: maxPopoverHeight,
-                      backgroundColor: theme.colors.surface1,
-                      borderColor: theme.colors.border,
-                    },
-                  ]}
-                >
-                  <ScrollView>
-                    <DisplayOptionsBody
-                      layout={layout}
-                      theme={theme}
-                      fontSizes={fontSizes}
-                      compact={false}
-                      variant="popover"
-                      hostLabel={ownHostLabel}
-                      onSelectGroupBy={handleSelectGroupBy}
-                      onSelectSort={handleSelectSort}
-                      onSelectDensity={handleSelectDensity}
-                      onToggleOption={handleToggleDisplayOption}
-                      onResetDisplay={handleResetDisplay}
-                    />
-                  </ScrollView>
-                </Pressable>
-              );
-            })()}
-          </Pressable>
-        </RNModal>
-      )}
+      <OptionsPopover
+        title="Display"
+        anchor={displayAnchor}
+        compact={compact}
+        theme={theme}
+        fontSizes={fontSizes}
+        onClose={closeDisplayOptions}
+      >
+        <DisplayOptionsBody
+          layout={layout}
+          theme={theme}
+          fontSizes={fontSizes}
+          compact={compact}
+          variant="popover"
+          hostLabel={ownHostLabel}
+          onSelectGroupBy={handleSelectGroupBy}
+          onSelectSort={handleSelectSort}
+          onSelectDensity={handleSelectDensity}
+          onToggleOption={handleToggleDisplayOption}
+          onResetDisplay={handleResetDisplay}
+        />
+      </OptionsPopover>
+
+      <OptionsPopover
+        title="Filter"
+        anchor={filterAnchor}
+        compact={compact}
+        theme={theme}
+        fontSizes={fontSizes}
+        onClose={closeFilter}
+      >
+        <FilterPanelBody
+          options={filterOptions}
+          active={filterMatches !== null}
+          compact={compact}
+          theme={theme}
+          fontSizes={fontSizes}
+          onToggle={(dimension, option) =>
+            setFilter(toggleFilterOption(filter, dimension, option))
+          }
+          onClear={clearFilter}
+        />
+      </OptionsPopover>
 
       <RowMenu
         menu={menu}
@@ -2923,24 +2950,5 @@ const styles = StyleSheet.create({
   },
   footer: {
     height: FOOTER_HEIGHT,
-  },
-  popoverBackdrop: {
-    flex: 1,
-  },
-  popoverSentinel: {
-    position: "absolute",
-    width: 0,
-    height: 0,
-    borderWidth: 0,
-    padding: 0,
-    margin: 0,
-    backgroundColor: "transparent",
-    overflow: "hidden",
-  },
-  popoverCard: {
-    position: "absolute",
-    borderRadius: ROW_BORDER_RADIUS + 2,
-    borderWidth: 1,
-    paddingVertical: 6,
   },
 });
