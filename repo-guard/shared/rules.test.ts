@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { normalizeRepo, parseRepo } from "./repo.js";
+import { rulesSettings } from "./rules.js";
+
+test("there are no limits by default, and a misspelled key is an error", () => {
+  assert.deepEqual(rulesSettings.schema.parse({}), { appliesTo: "agent-started", providers: {} });
+  assert.equal(rulesSettings.schema.safeParse({ provider: {} }).success, false);
+});
+
+test("the SSH, HTTPS, and short forms of one repository are equal", () => {
+  const forms = [
+    "git@github.com:Acme/api.git",
+    "ssh://git@github.com:22/acme/api.git",
+    "https://token@github.com/acme/api/",
+    "github.com/acme/api",
+  ];
+  assert.deepEqual(new Set(forms.map(normalizeRepo)), new Set(["github.com/acme/api"]));
+});
+
+test("only a full repository address can be added", () => {
+  assert.equal(parseRepo(" https://gitlab.com/group/sub/repo.git "), "gitlab.com/group/sub/repo");
+  for (const text of ["", "api", "acme/api", "github.com/acme", "github.com/acme/my api"]) assert.equal(parseRepo(text), null);
+});
