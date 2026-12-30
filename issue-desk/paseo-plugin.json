@@ -1,0 +1,8 @@
+{
+  "id": "issue-desk",
+  "name": "Issue Desk",
+  "description": "Browse Linear issues in a list or board, inspect details and comments, and launch Paseo agents with per-repo instructions.",
+  "requirements": {
+    "paseo": ">=0.23.0"
+  }
+}
