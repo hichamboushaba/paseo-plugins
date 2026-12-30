@@ -1,0 +1,1054 @@
+import { openExternalUrl, type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
+import { Icon, Loading, ProviderIcon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { resolveMappedProject } from "../shared/mapping.js";
+import { composeLaunchPrompt } from "../shared/prompts.js";
+import { inspectProjectGitRpc, markInProgressRpc, matchProjectsToPrsRpc } from "../shared/rpc.js";
+import type { AgentMode, IssueDeskSettings, ProviderChoice, RepoConfig } from "../shared/settings.js";
+import type { IssueDetail, LaunchAction, ProjectGitInfo } from "../shared/types.js";
+import {
+  type HostProject,
+  issueDetailKey,
+  type IssueDeskSettingsHandle,
+  ISSUES_KEY,
+  ROOT_KEY,
+  useAgentProfiles,
+  useHostProjects,
+  useIssueDetail,
+} from "./data.js";
+import {
+  type AgentChoice,
+  type AgentProfile,
+  availableCheckoutModes,
+  buildWorkspaceCreateInput,
+  type CheckoutMode,
+  defaultCheckoutMode,
+  defaultModelId,
+  errorMessage,
+  type LaunchTarget,
+  resolveProfile,
+} from "./helpers.js";
+import { HostProjectIcon } from "./project-icon.js";
+import {
+  Badge,
+  Button,
+  Card,
+  Chip,
+  ErrorBanner,
+  FieldLabel,
+  fieldStyle,
+  InlineLoading,
+  MONO,
+  Muted,
+  OptionRow,
+  type PluginTheme,
+  SegmentedControl,
+  SelectField,
+  sizes,
+  ToggleRow,
+} from "./ui.js";
+
+const PILL_LIMIT = 8;
+const PROVIDER_DEFAULT = "";
+
+type TargetMode = "worktree" | "existing" | "directory";
+
+interface LaunchViewProps {
+  theme: PluginTheme;
+  compact: boolean;
+  hostId: string;
+  navigation: PluginScreenProps["navigation"];
+  issueId: string;
+  action: LaunchAction;
+  onActionChange: (action: LaunchAction) => void;
+  settings: IssueDeskSettingsHandle;
+  openSettings: (id: string) => void;
+  onBack: () => void;
+}
+
+// 01 Repository
+
+function RepositoryCard({
+  theme,
+  hostId,
+  projects,
+  selected,
+  reason,
+  repoConfig,
+  onSelect,
+  openSettings,
+}: {
+  theme: PluginTheme;
+  hostId: string;
+  projects: readonly HostProject[];
+  selected: HostProject | null;
+  reason: string | null;
+  repoConfig: RepoConfig | null;
+  onSelect: (projectId: string) => void;
+  openSettings: (id: string) => void;
+}) {
+  const instructions = repoConfig?.instructions.trim();
+  const icon = (project: HostProject) => <HostProjectIcon theme={theme} hostId={hostId} project={project} />;
+  return (
+    <Card
+      theme={theme}
+      step="01"
+      title="Repository"
+      trailing={reason ? <Badge theme={theme} label={reason} tone="success" /> : null}
+    >
+      {projects.length > PILL_LIMIT ? (
+        <SelectField
+          theme={theme}
+          label="Project"
+          value={selected?.id ?? ""}
+          options={projects.map((project) => ({
+            value: project.id,
+            label: project.name,
+            detail: project.rootPath,
+            leading: icon(project),
+          }))}
+          onChange={onSelect}
+        />
+      ) : (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {projects.map((project) => (
+            <Chip
+              key={project.id}
+              theme={theme}
+              label={project.name}
+              leading={icon(project)}
+              selected={project.id === selected?.id}
+              onPress={() => onSelect(project.id)}
+            />
+          ))}
+        </View>
+      )}
+      {selected ? <Muted theme={theme}>{selected.rootPath}</Muted> : null}
+      {instructions ? (
+        <View style={{ gap: 6, padding: 12, borderRadius: 9, backgroundColor: theme.colors.surface2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <FieldLabel theme={theme}>Repository instructions</FieldLabel>
+            <Button
+              theme={theme}
+              variant="subtle"
+              size="sm"
+              label="Edit in Settings"
+              onPress={() => openSettings("repos")}
+            />
+          </View>
+          <Text
+            numberOfLines={6}
+            style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: sizes(theme).sm * 1.45 }}
+          >
+            {instructions}
+          </Text>
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
+// 02 Workspace and branch
+
+function useProjectWorkspaces(projectId: string | null, enabled: boolean) {
+  const paseo = usePaseo();
+  return useQuery({
+    queryKey: [ROOT_KEY, "workspaces", projectId],
+    enabled: enabled && projectId !== null,
+    queryFn: async () => {
+      const { entries } = await paseo.workspaces.list({
+        filter: { projectId: projectId ?? undefined },
+        sort: [{ key: "activity_at", direction: "desc" }],
+        page: { limit: 200 },
+      });
+      return entries.filter((workspace) => !workspace.archivingAt);
+    },
+  });
+}
+
+function CheckoutOptions({
+  theme,
+  issue,
+  gitInfo,
+  mode,
+  onModeChange,
+  branchName,
+  onBranchNameChange,
+  baseBranch,
+  onBaseBranchChange,
+}: {
+  theme: PluginTheme;
+  issue: IssueDetail;
+  gitInfo: ProjectGitInfo;
+  mode: CheckoutMode;
+  onModeChange: (mode: CheckoutMode) => void;
+  branchName: string;
+  onBranchNameChange: (value: string) => void;
+  baseBranch: string;
+  onBaseBranchChange: (value: string) => void;
+}) {
+  const content: Record<CheckoutMode, { title: string; detail: string; icon: string }> = {
+    pr: {
+      title: `Check out PR #${gitInfo.matchedPr?.number ?? ""}`,
+      detail: gitInfo.matchedPr?.title ?? "",
+      icon: "GitPullRequest",
+    },
+    branch: {
+      title: `Check out ${issue.branchName}`,
+      detail: gitInfo.issueBranchLocal ? "This branch already exists" : "This branch exists on origin",
+      icon: "GitBranch",
+    },
+    new: { title: "New branch", detail: "Start from a base branch", icon: "GitBranchPlus" },
+  };
+  // A configured base branch may be missing from the reported list, so keep it selectable.
+  const bases = [...new Set([baseBranch, ...gitInfo.branches])].filter(Boolean);
+  return (
+    <>
+      <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
+        {availableCheckoutModes(gitInfo).map((option) => (
+          <OptionRow
+            key={option}
+            theme={theme}
+            title={content[option].title}
+            detail={content[option].detail}
+            leading={<Icon name={content[option].icon} size={15} color={theme.colors.foregroundMuted} />}
+            selected={option === mode}
+            onPress={() => onModeChange(option)}
+          />
+        ))}
+      </View>
+      {mode === "new" ? (
+        <>
+          <View style={{ gap: 6 }}>
+            <FieldLabel theme={theme}>Branch name</FieldLabel>
+            <TextInput
+              value={branchName}
+              onChangeText={onBranchNameChange}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Branch name"
+              placeholder="Branch name"
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={fieldStyle(theme)}
+            />
+          </View>
+          <SelectField
+            theme={theme}
+            label="Base branch"
+            value={baseBranch}
+            placeholder="Repository default"
+            options={bases.map((branch) => ({ value: branch, label: branch }))}
+            onChange={onBaseBranchChange}
+          />
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function ExistingWorkspaces({
+  theme,
+  workspaces,
+  selectedId,
+  onSelect,
+}: {
+  theme: PluginTheme;
+  workspaces: ReturnType<typeof useProjectWorkspaces>;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  if (workspaces.isPending) return <InlineLoading theme={theme} label="Loading workspaces" />;
+  if (workspaces.isError) {
+    return (
+      <ErrorBanner
+        theme={theme}
+        message={`Could not load workspaces: ${errorMessage(workspaces.error)}`}
+        onRetry={() => void workspaces.refetch()}
+      />
+    );
+  }
+  if (workspaces.data.length === 0) return <Muted theme={theme}>This project has no open workspaces.</Muted>;
+  return (
+    <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
+      {workspaces.data.map((workspace) => (
+        <OptionRow
+          key={workspace.id}
+          theme={theme}
+          title={workspace.name}
+          detail={workspace.branch ?? workspace.workspaceDirectory}
+          leading={<Icon name="PanelsTopLeft" size={15} color={theme.colors.foregroundMuted} />}
+          selected={workspace.id === selectedId}
+          onPress={() => onSelect(workspace.id)}
+        />
+      ))}
+    </View>
+  );
+}
+
+// 03 Agent
+
+function useProviders(cwd: string | undefined) {
+  const paseo = usePaseo();
+  return useQuery({
+    queryKey: [ROOT_KEY, "providers", cwd],
+    queryFn: async () => {
+      const { entries } = await paseo.providers.snapshot({ cwd });
+      return entries.filter((entry) => entry.enabled && (entry.status === "ready" || entry.status === "loading"));
+    },
+    // Paseo discovers providers lazily and first reports them as loading.
+    refetchInterval: (query) => (query.state.data?.some((entry) => entry.status === "loading") ? 2_000 : false),
+  });
+}
+
+/** A provider's models and modes. They can depend on the project's folder. */
+function useProviderOptions(cwd: string | undefined, provider: string | null) {
+  const paseo = usePaseo();
+  const models = useQuery({
+    queryKey: [ROOT_KEY, "models", cwd, provider],
+    enabled: provider !== null,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const result = await paseo.providers.listModels(provider ?? "", { cwd });
+      if (result.error) throw new Error(result.error);
+      return (result.models ?? []).filter((model) => model.isSelectable !== false);
+    },
+  });
+  const modes = useQuery({
+    queryKey: [ROOT_KEY, "modes", cwd, provider],
+    enabled: provider !== null,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const result = await paseo.providers.listModes(provider ?? "", { cwd });
+      if (result.error) throw new Error(result.error);
+      return result.modes ?? [];
+    },
+  });
+  return { models, modes };
+}
+
+function profileSummary(profile: AgentProfile): string {
+  const model = [profile.provider, profile.model].filter(Boolean).join(" / ");
+  return [model, profile.modeId, profile.thinkingOptionId].filter(Boolean).join(" · ");
+}
+
+function ProfileList({
+  theme,
+  profiles,
+  selectedId,
+  onSelect,
+}: {
+  theme: PluginTheme;
+  profiles: readonly AgentProfile[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  if (profiles.length === 0) {
+    return <Muted theme={theme}>Paseo has no agent profiles yet. Use Manual to pick a provider and model.</Muted>;
+  }
+  return (
+    <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
+      {profiles.map((profile) => (
+        <OptionRow
+          key={profile.id}
+          theme={theme}
+          title={profile.name}
+          detail={profileSummary(profile)}
+          leading={<ProviderIcon provider={profile.provider} size={18} color={theme.colors.foreground} />}
+          selected={profile.id === selectedId}
+          onPress={() => onSelect(profile.id)}
+        />
+      ))}
+    </View>
+  );
+}
+
+function ManualAgent({
+  theme,
+  providers,
+  options,
+  provider,
+  choice,
+  onProviderChange,
+  onChoiceChange,
+}: {
+  theme: PluginTheme;
+  providers: ReturnType<typeof useProviders>;
+  options: ReturnType<typeof useProviderOptions>;
+  provider: string | null;
+  choice: ProviderChoice;
+  onProviderChange: (provider: string) => void;
+  onChoiceChange: (patch: Partial<ProviderChoice>) => void;
+}) {
+  const { models, modes } = options;
+  if (providers.isPending) return <InlineLoading theme={theme} label="Loading providers" />;
+  if (providers.isError) {
+    return (
+      <ErrorBanner
+        theme={theme}
+        message={`Could not load providers: ${errorMessage(providers.error)}`}
+        onRetry={() => void providers.refetch()}
+      />
+    );
+  }
+  if (providers.data.length === 0) return <Muted theme={theme}>No agent provider is available on this host.</Muted>;
+  const thinkingOptions = models.data?.find((model) => model.id === choice.model)?.thinkingOptions ?? [];
+  return (
+    <>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {providers.data.map((entry) => (
+          <Chip
+            key={entry.provider}
+            theme={theme}
+            label={entry.label ?? entry.provider}
+            leading={<ProviderIcon provider={entry.provider} size={15} color={theme.colors.foreground} />}
+            selected={entry.provider === provider}
+            onPress={() => onProviderChange(entry.provider)}
+          />
+        ))}
+      </View>
+      {models.isError ? (
+        <ErrorBanner
+          theme={theme}
+          message={`Could not load models: ${errorMessage(models.error)}`}
+          onRetry={() => void models.refetch()}
+        />
+      ) : models.data ? (
+        models.data.length === 0 ? (
+          <Muted theme={theme}>This provider reported no models.</Muted>
+        ) : (
+          <SelectField
+            theme={theme}
+            label="Model"
+            value={choice.model}
+            options={models.data.map((model) => ({ value: model.id, label: model.label, detail: model.description }))}
+            onChange={(model) => onChoiceChange({ model })}
+          />
+        )
+      ) : (
+        <InlineLoading theme={theme} label="Loading models" />
+      )}
+      {modes.data && modes.data.length > 0 ? (
+        <SelectField
+          theme={theme}
+          label="Mode"
+          value={choice.modeId}
+          options={[
+            { value: PROVIDER_DEFAULT, label: "Provider default" },
+            ...modes.data.map((mode) => ({ value: mode.id, label: mode.label, detail: mode.description })),
+          ]}
+          onChange={(modeId) => onChoiceChange({ modeId })}
+        />
+      ) : null}
+      {thinkingOptions.length > 0 ? (
+        <SelectField
+          theme={theme}
+          label="Thinking"
+          value={choice.thinkingOptionId}
+          options={[
+            { value: PROVIDER_DEFAULT, label: "Provider default" },
+            ...thinkingOptions.map((option) => ({ value: option.id, label: option.label, detail: option.description })),
+          ]}
+          onChange={(thinkingOptionId) => onChoiceChange({ thinkingOptionId })}
+        />
+      ) : null}
+    </>
+  );
+}
+
+// 04 Prompt
+
+function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }) {
+  const [open, setOpen] = useState(false);
+  const sz = sizes(theme);
+  return (
+    <View style={{ gap: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}
+      >
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={15} color={theme.colors.foregroundMuted} />
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Preview final prompt</Text>
+      </Pressable>
+      {open ? (
+        <View style={{ padding: 12, borderRadius: 9, backgroundColor: theme.colors.surface2 }}>
+          <Text
+            selectable
+            style={{
+              color: theme.colors.foreground,
+              fontFamily: MONO,
+              fontSize: sz.code,
+              lineHeight: sz.code * 1.5,
+            }}
+          >
+            {prompt}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+// Form
+
+/** The choices of this launch, saved as the defaults for the next one. */
+function rememberLaunch(
+  settings: IssueDeskSettings,
+  teamKey: string,
+  projectId: string,
+  agent: AgentChoice,
+): IssueDeskSettings {
+  const { remembered } = settings;
+  return {
+    ...settings,
+    remembered: {
+      ...remembered,
+      lastProjectByTeam: { ...remembered.lastProjectByTeam, [teamKey]: projectId },
+      agentMode: agent.kind,
+      ...(agent.kind === "profile"
+        ? { profileId: agent.profile.id }
+        : {
+            provider: agent.provider,
+            perProvider: {
+              ...remembered.perProvider,
+              [agent.provider]: {
+                model: agent.model,
+                modeId: agent.modeId,
+                thinkingOptionId: agent.thinkingOptionId,
+              },
+            },
+          }),
+    },
+  };
+}
+
+function LaunchForm({
+  theme,
+  compact,
+  hostId,
+  navigation,
+  action,
+  settings,
+  openSettings,
+  issue,
+}: Omit<LaunchViewProps, "issueId" | "onActionChange" | "onBack"> & { issue: IssueDetail }) {
+  const paseo = usePaseo();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const matchProjects = useRpc(matchProjectsToPrsRpc);
+  const inspectGit = useRpc(inspectProjectGitRpc);
+  const markInProgress = useRpc(markInProgressRpc);
+  const { defaults, remembered, repos } = settings.values;
+
+  // Each choice is null until the user makes it, so the defaults can still follow loaded data.
+  const [projectChoice, setProjectChoice] = useState<string | null>(null);
+  const [targetChoice, setTargetChoice] = useState<TargetMode | null>(null);
+  const [checkoutChoice, setCheckoutChoice] = useState<{ action: LaunchAction; mode: CheckoutMode } | null>(null);
+  const [branchChoice, setBranchChoice] = useState<string | null>(null);
+  const [baseChoice, setBaseChoice] = useState<string | null>(null);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [agentModeChoice, setAgentModeChoice] = useState<AgentMode | null>(null);
+  const [profileChoice, setProfileChoice] = useState<string | null>(null);
+  const [providerChoice, setProviderChoice] = useState<string | null>(null);
+  const [manualChoices, setManualChoices] = useState<Record<string, Partial<ProviderChoice>>>({});
+  const [markChoice, setMarkChoice] = useState<boolean | null>(null);
+  const [commentsChoice, setCommentsChoice] = useState<boolean | null>(null);
+  const [notes, setNotes] = useState("");
+
+  // Repository
+  const projectsQuery = useHostProjects();
+  const projects = projectsQuery.data ?? [];
+  const prRepos = [...new Set(issue.linkedPrs.flatMap((pr) => (pr.repo ? [pr.repo] : [])))];
+  const canMatchPrs = prRepos.length > 0 && projects.length > 0;
+  const prMatch = useQuery({
+    queryKey: [ROOT_KEY, "pr-projects", prRepos, projects.map((entry) => entry.id)],
+    enabled: canMatchPrs,
+    staleTime: 60_000,
+    queryFn: () => matchProjects({ prRepos, projects: projects.map(({ id, rootPath }) => ({ id, rootPath })) }),
+  });
+  const matching = projectsQuery.isPending || (canMatchPrs && prMatch.isPending);
+  const match = resolveMappedProject({
+    issue,
+    projects,
+    repos,
+    lastProjectByTeam: remembered.lastProjectByTeam,
+    prMatchedProjectIds: prMatch.data?.matchedProjectIds,
+  });
+  const projectId = projectChoice ?? (matching ? null : match.projectId);
+  const project = projects.find((entry) => entry.id === projectId) ?? null;
+  const repoConfig = repos.find((entry) => entry.projectId === projectId) ?? null;
+
+  const selectProject = (id: string) => {
+    setProjectChoice(id);
+    setCheckoutChoice(null);
+    setBaseChoice(null);
+    setWorkspaceId(null);
+  };
+
+  // Workspace and branch
+  const git = useQuery({
+    queryKey: [ROOT_KEY, "git", project?.rootPath, issue.branchName, issue.linkedPrs.map((pr) => pr.id)],
+    enabled: project !== null,
+    queryFn: () =>
+      inspectGit({
+        rootPath: project?.rootPath ?? "",
+        branchName: issue.branchName,
+        linkedPrs: issue.linkedPrs,
+      }),
+  });
+  const gitInfo = git.data?.isGitRepo ? git.data : null;
+  const preferredTarget = targetChoice ?? (defaults.isolation === "worktree" ? "worktree" : "directory");
+  const targetMode: TargetMode =
+    preferredTarget === "worktree" && !gitInfo && !git.isPending ? "directory" : preferredTarget;
+  const workspaces = useProjectWorkspaces(projectId, targetMode === "existing");
+
+  const checkoutMode = !gitInfo
+    ? "new"
+    : checkoutChoice?.action === action && availableCheckoutModes(gitInfo).includes(checkoutChoice.mode)
+      ? checkoutChoice.mode
+      : defaultCheckoutMode(action, gitInfo);
+  const branchName = (branchChoice ?? issue.branchName).trim();
+  const baseBranch = baseChoice ?? (repoConfig?.defaultBaseBranch || gitInfo?.defaultBranch || "");
+  const branchExists =
+    gitInfo !== null &&
+    (gitInfo.branches.includes(branchName) ||
+      (branchName === issue.branchName && (gitInfo.issueBranchLocal || gitInfo.issueBranchOrigin)));
+
+  let target: LaunchTarget | null = null;
+  let targetBlocker: string | null = null;
+  if (targetMode === "directory") {
+    target = { kind: "directory" };
+  } else if (targetMode === "existing") {
+    if (workspaceId) target = { kind: "workspace", workspaceId };
+    else targetBlocker = "Choose a workspace.";
+  } else if (!gitInfo) {
+    targetBlocker = "Checking the repository.";
+  } else if (checkoutMode === "pr" && gitInfo.matchedPr?.number) {
+    target = { kind: "pr", number: gitInfo.matchedPr.number };
+  } else if (checkoutMode === "branch") {
+    target = { kind: "branch", branchName: issue.branchName };
+  } else if (!branchName) {
+    targetBlocker = "Enter a branch name.";
+  } else if (branchExists) {
+    targetBlocker = `The branch ${branchName} already exists. Check it out or enter another name.`;
+  } else {
+    target = { kind: "new-branch", branchName, baseBranch };
+  }
+
+  // Agent
+  const profilesQuery = useAgentProfiles();
+  const profiles = profilesQuery.data ?? [];
+  const repoProfileId = repoConfig?.defaultProfileId ?? null;
+  // A profile set for this repository wins over the last mode used elsewhere.
+  const agentMode: AgentMode =
+    agentModeChoice ??
+    (profiles.length === 0
+      ? "manual"
+      : profiles.some((entry) => entry.id === repoProfileId)
+        ? "profile"
+        : remembered.agentMode);
+  const profile = resolveProfile(profiles, [
+    profileChoice,
+    repoProfileId,
+    remembered.profileId,
+    defaults.profileId,
+  ]);
+
+  const providers = useProviders(project?.rootPath);
+  const preferredProvider = providerChoice ?? remembered.provider;
+  const manualProvider =
+    (providers.data?.find((entry) => entry.provider === preferredProvider) ?? providers.data?.[0])?.provider ?? null;
+  // A profile only needs the model list when it leaves the model to the provider.
+  const optionsProvider =
+    agentMode === "manual" ? manualProvider : profile && !profile.model ? profile.provider : null;
+  const options = useProviderOptions(project?.rootPath, optionsProvider);
+  const models = options.models.data ?? [];
+  const wanted: Partial<ProviderChoice> = manualProvider
+    ? { ...remembered.perProvider[manualProvider], ...manualChoices[manualProvider] }
+    : {};
+  const model =
+    models.find((entry) => entry.id === wanted.model) ?? models.find((entry) => entry.id === defaultModelId(models));
+  const manualChoice: ProviderChoice = {
+    model: model?.id ?? "",
+    modeId: options.modes.data?.find((entry) => entry.id === wanted.modeId)?.id ?? PROVIDER_DEFAULT,
+    thinkingOptionId:
+      model?.thinkingOptions?.find((entry) => entry.id === wanted.thinkingOptionId)?.id ?? PROVIDER_DEFAULT,
+  };
+
+  let agent: AgentChoice | null = null;
+  if (agentMode === "manual") {
+    // Wait for the modes too, or a remembered mode would be dropped without a word.
+    if (manualProvider && manualChoice.model && !options.modes.isPending) agent = { kind: "manual", provider: manualProvider, ...manualChoice };
+  } else if (profile && (profile.model || models.length > 0)) {
+    agent = { kind: "profile", profile, defaultModel: defaultModelId(models) };
+  }
+  const agentLoading =
+    profilesQuery.isPending ||
+    (agentMode === "manual" && providers.isPending) ||
+    (optionsProvider !== null && (options.models.isPending || options.modes.isPending));
+
+  // Prompt
+  const markIssue = action === "implement" && (markChoice ?? defaults.markInProgress);
+  const includeComments = commentsChoice ?? defaults.includeComments;
+  const targetBranch =
+    target?.kind === "new-branch"
+      ? target.branchName
+      : target?.kind === "workspace"
+        ? (workspaces.data?.find((entry) => entry.id === workspaceId)?.branch ?? undefined)
+        : undefined;
+  const prompt = composeLaunchPrompt({
+    action,
+    issue,
+    settings: settings.values,
+    repoConfig,
+    includeComments,
+    extraNotes: notes,
+    branchName: targetBranch,
+  });
+
+  const openAgent = (agentId: string) => {
+    if (navigation) navigation.openAgent({ agentId });
+    else void openExternalUrl(`paseo://h/${encodeURIComponent(hostId)}/agent/${encodeURIComponent(agentId)}`);
+  };
+
+  /** Runs after the agent has started, so a failed launch never moves the issue in Linear. */
+  const moveIssue = async () => {
+    try {
+      const result = await markInProgress({ issueId: issue.id });
+      if (result.warning) toast.show(result.warning, { variant: "warning", durationMs: 5_000 });
+    } catch (error) {
+      toast.show(`Could not mark ${issue.identifier} In Progress: ${errorMessage(error)}`, {
+        variant: "warning",
+        durationMs: 5_000,
+      });
+    }
+    void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
+    void queryClient.invalidateQueries({ queryKey: issueDetailKey(issue.id) });
+  };
+
+  const launch = useMutation({
+    mutationFn: async (input: { project: HostProject; target: LaunchTarget; agent: AgentChoice }) => {
+      const payload = buildWorkspaceCreateInput({ action, issue, prompt, ...input });
+      if (payload.kind === "existing") {
+        return paseo.workspaces.ref(payload.workspaceId).agents.create(payload.agent);
+      }
+      const workspace = await paseo.workspaces.create(payload.workspace);
+      try {
+        return await workspace.agents.create(payload.agent);
+      } catch (error) {
+        // Retry in the workspace that now exists. Creating it again would fail on the same branch.
+        setTargetChoice("existing");
+        setWorkspaceId(workspace.id);
+        void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "workspaces"] });
+        throw new Error(
+          `The workspace was created, but the agent did not start: ${errorMessage(error)} Start again to use that workspace.`,
+        );
+      }
+    },
+    onSuccess: (created, input) => {
+      if (markIssue) void moveIssue();
+      void settings.update((current) => rememberLaunch(current, issue.team.key, input.project.id, input.agent));
+      if (navigation) openAgent(created.id);
+    },
+  });
+
+  const blocker = !project
+    ? matching
+      ? "Finding the repository."
+      : "Choose a repository."
+    : (targetBlocker ?? (agent ? null : agentLoading ? "Loading agent options." : "Choose an agent."));
+
+  if (projectsQuery.isPending) return <Loading />;
+
+  const sz = sizes(theme);
+  return (
+    <>
+      <ScrollView
+        style={{ flex: 1, minHeight: 0 }}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={{
+          width: "100%",
+          maxWidth: 760,
+          alignSelf: "center",
+          gap: 14,
+          padding: compact ? 16 : 20,
+          paddingBottom: 32,
+        }}
+      >
+        <Text
+          accessibilityRole="header"
+          style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "600" }}
+        >
+          {issue.title}
+        </Text>
+
+        {projectsQuery.isError ? (
+          <ErrorBanner
+            theme={theme}
+            message={`Could not load projects: ${errorMessage(projectsQuery.error)}`}
+            onRetry={() => void projectsQuery.refetch()}
+          />
+        ) : projects.length === 0 ? (
+          <ErrorBanner theme={theme} tone="warning" message="This host has no Paseo projects. Add one in Paseo first." />
+        ) : (
+          <RepositoryCard
+            theme={theme}
+            hostId={hostId}
+            projects={projects}
+            selected={project}
+            reason={projectChoice === null && !matching ? match.reason : null}
+            repoConfig={repoConfig}
+            onSelect={selectProject}
+            openSettings={openSettings}
+          />
+        )}
+
+        {project ? (
+          <Card theme={theme} step="02" title="Workspace and branch">
+            {git.isPending ? (
+              <InlineLoading theme={theme} label="Checking the repository" />
+            ) : git.isError ? (
+              <ErrorBanner
+                theme={theme}
+                message={`Could not read this repository, so new worktrees are unavailable: ${errorMessage(git.error)}`}
+                onRetry={() => void git.refetch()}
+              />
+            ) : gitInfo ? null : (
+              <Muted theme={theme}>This folder is not a Git repository, so new worktrees are unavailable.</Muted>
+            )}
+            {git.isPending ? null : (
+              <SegmentedControl<TargetMode>
+                theme={theme}
+                label="Where the agent works"
+                value={targetMode}
+                options={[
+                  ...(gitInfo
+                    ? [{ value: "worktree" as const, label: compact ? "Worktree" : "New worktree" }]
+                    : []),
+                  { value: "existing", label: compact ? "Workspace" : "Existing workspace" },
+                  { value: "directory", label: compact ? "Folder" : "Project folder" },
+                ]}
+                onChange={setTargetChoice}
+              />
+            )}
+            {targetMode === "worktree" && gitInfo ? (
+              <CheckoutOptions
+                theme={theme}
+                issue={issue}
+                gitInfo={gitInfo}
+                mode={checkoutMode}
+                onModeChange={(mode) => setCheckoutChoice({ action, mode })}
+                branchName={branchChoice ?? issue.branchName}
+                onBranchNameChange={setBranchChoice}
+                baseBranch={baseBranch}
+                onBaseBranchChange={setBaseChoice}
+              />
+            ) : null}
+            {targetMode === "existing" ? (
+              <ExistingWorkspaces
+                theme={theme}
+                workspaces={workspaces}
+                selectedId={workspaceId}
+                onSelect={setWorkspaceId}
+              />
+            ) : null}
+            {targetMode === "directory" && !git.isPending ? (
+              <Muted theme={theme}>
+                {gitInfo
+                  ? "The agent works directly in the project folder, on the branch that is checked out there."
+                  : "The agent works directly in the project folder."}
+              </Muted>
+            ) : null}
+          </Card>
+        ) : null}
+
+        <Card theme={theme} step="03" title="Agent">
+          <SegmentedControl<AgentMode>
+            theme={theme}
+            label="How to choose the agent"
+            value={agentMode}
+            options={[
+              { value: "profile", label: "Profile" },
+              { value: "manual", label: "Manual" },
+            ]}
+            onChange={setAgentModeChoice}
+          />
+          {profilesQuery.isError ? (
+            <ErrorBanner
+              theme={theme}
+              tone="warning"
+              message={`Could not load agent profiles: ${errorMessage(profilesQuery.error)}`}
+              onRetry={() => void profilesQuery.refetch()}
+            />
+          ) : null}
+          {agentMode === "manual" ? (
+            <ManualAgent
+              theme={theme}
+              providers={providers}
+              options={options}
+              provider={manualProvider}
+              choice={manualChoice}
+              onProviderChange={setProviderChoice}
+              onChoiceChange={(patch) => {
+                if (!manualProvider) return;
+                setManualChoices((current) => ({
+                  ...current,
+                  [manualProvider]: { ...current[manualProvider], ...patch },
+                }));
+              }}
+            />
+          ) : profilesQuery.isPending ? (
+            <InlineLoading theme={theme} label="Loading profiles" />
+          ) : (
+            <ProfileList
+              theme={theme}
+              profiles={profiles}
+              selectedId={profile?.id ?? null}
+              onSelect={setProfileChoice}
+            />
+          )}
+        </Card>
+
+        <Card theme={theme} step="04" title="Prompt and options">
+          {action === "implement" ? (
+            <ToggleRow
+              theme={theme}
+              label="Mark In Progress in Linear"
+              hint="Runs once the agent has started."
+              value={markIssue}
+              onChange={setMarkChoice}
+            />
+          ) : null}
+          <ToggleRow
+            theme={theme}
+            label="Include issue comments"
+            hint={issue.comments.length === 1 ? "1 comment" : `${issue.comments.length} comments`}
+            value={includeComments}
+            onChange={setCommentsChoice}
+          />
+          <View style={{ gap: 6 }}>
+            <FieldLabel theme={theme}>Extra notes</FieldLabel>
+            <TextInput
+              multiline
+              value={notes}
+              onChangeText={setNotes}
+              accessibilityLabel="Extra notes"
+              placeholder="Anything else the agent should know"
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={{ ...fieldStyle(theme), minHeight: 88, textAlignVertical: "top" }}
+            />
+          </View>
+          <PromptPreview theme={theme} prompt={prompt} />
+        </Card>
+      </ScrollView>
+
+      <View
+        style={{
+          gap: 10,
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+          borderTopWidth: 1,
+          borderTopColor: theme.colors.border,
+          backgroundColor: theme.colors.surface0,
+        }}
+      >
+        {launch.isError ? <ErrorBanner theme={theme} message={errorMessage(launch.error)} /> : null}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
+          <View style={{ flex: 1, minWidth: 140 }}>
+            {launch.isSuccess ? (
+              <Muted theme={theme}>{`The agent for ${issue.identifier} has started.`}</Muted>
+            ) : launch.isPending ? (
+              <Muted theme={theme}>Creating the workspace and starting the agent.</Muted>
+            ) : blocker ? (
+              <Muted theme={theme}>{blocker}</Muted>
+            ) : null}
+          </View>
+          {launch.isSuccess ? (
+            <>
+              <Button theme={theme} variant="subtle" label="Start another" onPress={() => launch.reset()} />
+              <Button
+                theme={theme}
+                variant="primary"
+                icon="ArrowRight"
+                label="Open agent"
+                onPress={() => openAgent(launch.data.id)}
+              />
+            </>
+          ) : (
+            <Button
+              theme={theme}
+              variant="primary"
+              icon="Play"
+              label="Start agent"
+              disabled={blocker !== null}
+              loading={launch.isPending}
+              onPress={() => {
+                if (project && target && agent) launch.mutate({ project, target, agent });
+              }}
+            />
+          )}
+        </View>
+      </View>
+    </>
+  );
+}
+
+export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchViewProps) {
+  const { theme, action } = form;
+  const detail = useIssueDetail(issueId);
+  const issue = detail.data;
+  return (
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: theme.colors.border,
+        }}
+      >
+        <Button
+          theme={theme}
+          inline
+          variant="subtle"
+          size="sm"
+          icon="ArrowLeft"
+          label={issue ? `Back to ${issue.identifier}` : "Back"}
+          onPress={onBack}
+        />
+        <SegmentedControl<LaunchAction>
+          theme={theme}
+          label="What the agent does"
+          value={action}
+          options={[
+            { value: "implement", label: "Implement" },
+            { value: "review", label: "Review" },
+          ]}
+          onChange={onActionChange}
+        />
+      </View>
+      {issue ? (
+        <LaunchForm {...form} issue={issue} />
+      ) : detail.isError ? (
+        <View style={{ padding: 16 }}>
+          <ErrorBanner
+            theme={theme}
+            message={`Could not load this issue: ${errorMessage(detail.error)}`}
+            onRetry={() => void detail.refetch()}
+          />
+        </View>
+      ) : (
+        <Loading />
+      )}
+    </View>
+  );
+}

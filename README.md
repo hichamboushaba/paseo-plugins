@@ -6,6 +6,7 @@ plugin with its own `paseo-plugin.json`, dependencies, and tests.
 | Plugin | What it does |
 | --- | --- |
 | [account-profiles](account-profiles) | Routes Claude Code, Codex, and Antigravity agents to separate sign-in profiles, with per-project and per-folder rules. |
+| [issue-desk](issue-desk) | Browse Linear issues in a list or board, inspect details and comments, and launch Paseo agents with per-repo instructions. |
 | [keep-awake](keep-awake) | Keeps the daemon host awake while agents and their subagents are working. |
 | [threadline](threadline) | Project-grouped thread sidebar with nested subagents, pins, custom groups, sorting, drag and drop, pull request status, and bulk workspace archiving. |
 

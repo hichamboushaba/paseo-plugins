@@ -319,12 +319,14 @@ function parseIdentifier(search: string): { teamKey: string; number: number } | 
 }
 
 function cycleClause(cycleFilter: string): Record<string, unknown> | null {
-  if (cycleFilter === "current") return { isActive: { eq: true } };
-  if (cycleFilter === "next") return { isNext: { eq: true } };
-  if (cycleFilter === "previous") return { isPrevious: { eq: true } };
-  if (cycleFilter === "none") return { null: true };
-  if (cycleFilter.startsWith("cycle:")) return { id: { eq: cycleFilter.slice("cycle:".length) } };
-  return null;
+  const value = cycleFilter.trim();
+  if (!value || value === "any") return null;
+  if (value === "current") return { isActive: { eq: true } };
+  if (value === "next") return { isNext: { eq: true } };
+  if (value === "previous") return { isPrevious: { eq: true } };
+  if (value === "none") return { null: true };
+  const id = value.startsWith("cycle:") ? value.slice("cycle:".length) : value;
+  return id ? { id: { eq: id } } : null;
 }
 
 function buildIssueFilter(filters: IssueListFilters): Record<string, unknown> {
