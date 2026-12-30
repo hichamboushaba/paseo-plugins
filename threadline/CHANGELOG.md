@@ -2,7 +2,7 @@
 
 Versions match the npm package and the `threadline/v<version>` tags.
 
-## Unreleased
+## 0.2.0 - 2026-12-30
 
 ### Added
 
