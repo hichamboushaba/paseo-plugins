@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { FlatList, Icon, Modal as PaseoModal, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import type { ActionResult } from "./actions.js";
+import type { ArchiveWorkspaceResult } from "./actions.js";
 import { ROW_BORDER_RADIUS, type FontSizes } from "./metrics.js";
 import {
   pickBulkArchiveKeys,
@@ -37,6 +37,8 @@ const HOLD_REASON_LABELS: Record<BulkHoldReason, string> = {
 interface RunFailure {
   title: string;
   error: string;
+  /** Set when Paseo blocked the archive with warnings, so it can still be forced. */
+  blockedItem?: BulkArchiveItem;
 }
 
 interface RunSkipped {
@@ -66,7 +68,7 @@ export interface BulkArchiveModalProps {
   theme: PluginTheme;
   fontSizes: FontSizes;
   compact: boolean;
-  onArchiveWorkspace: (workspace: Workspace) => Promise<ActionResult>;
+  onArchiveWorkspace: (workspace: Workspace, force: boolean) => Promise<ArchiveWorkspaceResult>;
   onClose: () => void;
 }
 
@@ -179,8 +181,7 @@ export function BulkArchiveModal({
     [items, snapshotAcceptedHolds],
   );
 
-  const startArchive = async () => {
-    const targets = items.filter((item) => validSelected.has(item.workspace.key));
+  const startArchive = async (targets: readonly BulkArchiveItem[], force: boolean) => {
     if (targets.length === 0) return;
 
     if (activeRunRef.current) {
@@ -216,16 +217,22 @@ export function BulkArchiveModal({
           (item) => item.workspace.key === target.workspace.key,
         );
         const initialReasons = initialReasonsByKey.get(target.workspace.key) ?? new Set();
-        const newReasons = currentEntry
+        const newReasons = currentEntry && !force
           ? currentEntry.heldReasons.filter((reason) => !initialReasons.has(reason))
           : [];
         if (!currentEntry || newReasons.length > 0) {
           skipped.push({ title: target.title, reasons: newReasons });
         } else {
           try {
-            const result = await onArchiveWorkspace(target.workspace);
+            const result = await onArchiveWorkspace(target.workspace, force);
             if (result.ok) {
               archived += 1;
+            } else if ("warnings" in result) {
+              failed.push({
+                title: target.title,
+                error: result.warnings.join(" "),
+                blockedItem: target,
+              });
             } else {
               failed.push({ title: target.title, error: result.error });
             }
@@ -273,6 +280,9 @@ export function BulkArchiveModal({
 
     setRun({ phase: "summary", archived, cancelled, total, skipped, failed });
   };
+
+  const blockedItems =
+    run?.phase === "summary" ? run.failed.flatMap((failure) => failure.blockedItem ?? []) : [];
 
   const renderItem = useCallback(
     ({ item }: { item: BulkArchiveItem }) => {
@@ -455,7 +465,7 @@ export function BulkArchiveModal({
                     fontWeight: "600",
                   }}
                 >
-                  Failed ({run.failed.length})
+                  Not archived ({run.failed.length})
                 </Text>
                 {run.failed.map((failure, index) => (
                   <Text
@@ -477,6 +487,23 @@ export function BulkArchiveModal({
                   Close
                 </Text>
               </Pressable>
+              {blockedItems.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void startArchive(blockedItems, true)}
+                  style={[styles.button, { borderColor: theme.colors.statusDanger }]}
+                >
+                  <Text
+                    style={{
+                      color: theme.colors.statusDanger,
+                      fontSize: fontSizes.sm,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Archive {blockedItems.length} anyway
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
         ) : (
@@ -558,7 +585,12 @@ export function BulkArchiveModal({
               <Pressable
                 accessibilityRole="button"
                 disabled={selectedCount === 0}
-                onPress={() => void startArchive()}
+                onPress={() =>
+                  void startArchive(
+                    items.filter((item) => validSelected.has(item.workspace.key)),
+                    false,
+                  )
+                }
                 style={[
                   styles.button,
                   {

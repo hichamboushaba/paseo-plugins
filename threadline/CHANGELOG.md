@@ -8,7 +8,13 @@ Versions match the npm package and the `threadline/v<version>` tags.
 
 - Archiving a workspace that Paseo blocks, for example because of uncommitted changes or a running
   agent, now shows what would be lost and an **Archive anyway** button instead of only an error.
+  **Bulk archive** offers the same for the workspaces it could not archive.
 - Requires Paseo 0.22.1 or later.
+
+### Fixed
+
+- The **Remove project…** and archive dialogs said worktree folders were kept. They now say what
+  Paseo deletes, and when it refuses to remove a project.
 
 ## 0.2.0 - 2026-12-30
 

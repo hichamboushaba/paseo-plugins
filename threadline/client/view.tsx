@@ -1719,7 +1719,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   }, []);
 
   const handleBulkArchiveWorkspace = useCallback(
-    (workspace: Workspace) => {
+    (workspace: Workspace, force: boolean) => {
       const { pinnedKeys, foldedKeys, threadKeys } = getWorkspaceArchiveInfo(workspace);
       return archiveWorkspace({
         paseo,
@@ -1727,6 +1727,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         pinnedKeysToRemove: pinnedKeys,
         foldedKeysToRemove: foldedKeys,
         threadKeysToRemove: threadKeys,
+        force,
         hosts: hostsRef.current,
         editLayout: edit,
       });
@@ -1854,7 +1855,9 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               delete next[placementKey];
               return next;
             });
-            toast.error("Removing project timed out");
+            toast.error(
+              "Paseo didn't remove the project. Check for running threads or uncommitted changes in its worktrees.",
+            );
           }, REMOVE_PROJECT_TIMEOUT_MS);
           removingOpsRef.current.set(placementKey, {
             threadKeys: snap.threadKeys,

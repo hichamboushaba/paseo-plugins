@@ -521,15 +521,17 @@ export function RemoveProjectBody({
   const dangerColors = solidDangerColors(theme);
   const wsNoun = info.workspaceCount === 1 ? "workspace" : "workspaces";
   const threadNoun = info.threadCount === 1 ? "thread" : "threads";
-  const runningClause =
-    info.runningCount > 0
-      ? `, stop ${info.runningCount} that ${info.runningCount === 1 ? "is" : "are"} running,`
-      : "";
-  const countsLine = `Paseo will archive ${info.workspaceCount} ${wsNoun} and ${info.threadCount} ${threadNoun}${runningClause} and close their terminals.`;
+  const countsLine = `Paseo will archive ${info.workspaceCount} ${wsNoun} and ${info.threadCount} ${threadNoun} and close their terminals.`;
   const diskLine =
     info.worktreeCount > 0
-      ? `Files stay on disk, including ${info.worktreeCount} ${info.worktreeCount === 1 ? "worktree folder" : "worktree folders"} that Paseo will no longer clean up. To delete worktree folders too, run Bulk archive first.`
+      ? "Worktree folders created by Paseo will be deleted, but their branches stay. All other files stay on disk."
       : "Files stay on disk.";
+  const refusalLine =
+    info.runningCount > 0
+      ? `Paseo won't remove the project while threads are running (${info.runningCount} now).`
+      : info.worktreeCount > 0
+        ? "Paseo won't remove the project if a worktree has uncommitted changes."
+        : null;
 
   const hostEntries: string[] = [...info.onlineHosts];
   for (const host of info.offlineHosts) {
@@ -544,6 +546,11 @@ export function RemoveProjectBody({
       <Text style={[styles.note, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
         {diskLine}
       </Text>
+      {refusalLine ? (
+        <Text style={[styles.note, { color: theme.colors.statusWarning, fontSize: fontSizes.sm }]}>
+          {refusalLine}
+        </Text>
+      ) : null}
       {hostEntries.length > 0 ? (
         <View style={styles.hostPillRow}>
           <View

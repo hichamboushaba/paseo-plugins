@@ -99,8 +99,9 @@ Threadline**.
 - Supports **Remove project…** from project menus and **Remove from this
   host…** from host headings, showing workspace, thread, running, and worktree
   counts alongside a **Hide instead** option. Removal runs `paseo project
-  delete` on each online host without deleting files or worktree folders on
-  disk (use **Bulk archive** first if you want worktree folders removed).
+  delete` on each online host. Paseo deletes the worktree folders it created
+  and keeps their branches and all other files. It refuses while a thread is
+  running or a worktree has uncommitted changes.
   Offline hosts are skipped, and the last remaining project on a host must be
   removed from **Settings → Projects**.
 - Nests subagents under their parent (even across projects and hosts) with a
@@ -169,7 +170,8 @@ Threadline**.
   - **Bulk archive** from the header, group menu, or project menu with safety
     holds (`running`, `needs input`, `waiting`, `pinned`, `open`, `open PR`,
     `uncommitted`, `unpushed`), preselection chips, cancellation, and
-    skipped/failure summaries.
+    skipped/failure summaries, with **Archive anyway** for workspaces that
+    Paseo blocks.
   - **Copy branch** and **Copy path** actions in thread and workspace menus.
   - Prompts to archive the workspace when archiving its last thread, ignoring
     hidden or orphaned threads.

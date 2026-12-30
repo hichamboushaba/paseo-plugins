@@ -10,7 +10,7 @@ Install the plugin on one host that stays online. The layout (project groups, or
 
 Enable Threadline in **Settings → Sidebar → Sidebar view**. Display options, including grouping, density, sorting, filters, icons, activity time, heading counts, indent guides, branch names, pull request details, and diff stats, are available from the sidebar's **Display** button and from **Settings → Threadline**. Keyboard shortcuts are listed in **Settings → Shortcuts**, where they can be changed. Threadline needs no external accounts or tokens.
 
-Threadline reads projects, workspaces, agents, git status, pull request metadata, and diff stats through Paseo's host API. Git status powers the **uncommitted** and **unpushed** holds in Bulk archive. It stores layout and display preferences in host-scoped plugin settings. When a client render fails, the plugin logs the error to the daemon logs, with rate limiting. The plugin also runs Paseo's command line in a terminal on the host, only after you confirm an action: `paseo agent update` when you rename a thread, `paseo project rename` when you rename a project on each online host that has it, and `paseo project delete` when you confirm **Remove project…** on each online host that has it, or **Remove from this host…** on that host alone. Removing a project does not delete files or worktree folders on disk. The plugin does not contact any external third-party service.
+Threadline reads projects, workspaces, agents, git status, pull request metadata, and diff stats through Paseo's host API. Git status powers the **uncommitted** and **unpushed** holds in Bulk archive. It stores layout and display preferences in host-scoped plugin settings. When a client render fails, the plugin logs the error to the daemon logs, with rate limiting. The plugin also runs Paseo's command line in a terminal on the host, only after you confirm an action: `paseo agent update` when you rename a thread, `paseo project rename` when you rename a project on each online host that has it, and `paseo project delete` when you confirm **Remove project…** on each online host that has it, or **Remove from this host…** on that host alone. Removing a project deletes the worktree folders Paseo created, but keeps their branches and all other files. The plugin does not contact any external third-party service.
 
 Limits:
 
@@ -18,6 +18,6 @@ Limits:
 - Subagents that a provider runs internally, such as Claude's internal Task helpers, are not exposed by Paseo's public API and are not shown.
 - Project rename and removal skip hosts that are offline.
 - The last remaining project on a host can't be removed from the sidebar. Remove it from **Settings → Projects** instead.
-- Removing a project from the sidebar does not delete its files or worktree folders. Use **Bulk archive** first if you want worktree folders removed.
+- Removing a project deletes the worktree folders Paseo created, but keeps their branches and all other files. Paseo refuses while a thread is running or a worktree has uncommitted changes.
 
 Requires Paseo 0.22.1 or later.
