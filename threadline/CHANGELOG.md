@@ -2,6 +2,14 @@
 
 Versions match the npm package and the `threadline/v<version>` tags.
 
+## Unreleased
+
+### Changed
+
+- Archiving a workspace that Paseo blocks, for example because of uncommitted changes or a running
+  agent, now shows what would be lost and an **Archive anyway** button instead of only an error.
+- Requires Paseo 0.22.1 or later.
+
 ## 0.2.0 - 2026-12-30
 
 ### Added

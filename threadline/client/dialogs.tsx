@@ -39,6 +39,11 @@ export type DialogState =
       pinnedKeys: readonly string[];
     }
   | {
+      kind: "archive_blocked";
+      workspace: Workspace;
+      warnings: readonly string[];
+    }
+  | {
       kind: "remove_project";
       info: RemoveProjectInfo;
     };
@@ -56,7 +61,7 @@ function describeArchiveConsequences(running: boolean, sameWorkspaceSubagents: n
 }
 
 const WORKTREE_ARCHIVE_NOTE =
-  "A worktree folder with uncommitted changes is kept, and the workspace can be restored from Archived at the bottom of the sidebar.";
+  "If the worktree has uncommitted changes, Paseo asks before deleting them. The workspace can be restored from Archived at the bottom of the sidebar.";
 
 export function NamePromptBody({
   initialValue,
@@ -426,6 +431,73 @@ export function ArchiveWorkspaceBody({
   );
 }
 
+function ArchiveBlockedBody({
+  workspaceName,
+  warnings,
+  theme,
+  fontSizes,
+  onConfirm,
+  onCancel,
+}: {
+  workspaceName: string;
+  warnings: readonly string[];
+  theme: PluginTheme;
+  fontSizes: FontSizes;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <View style={styles.body}>
+      <Text style={[styles.message, { color: theme.colors.foreground, fontSize: fontSizes.md }]}>
+        If you archive "{workspaceName}" now:
+      </Text>
+      {warnings.map((warning, index) => (
+        <Text
+          key={index}
+          style={[styles.message, { color: theme.colors.statusWarning, fontSize: fontSizes.md }]}
+        >
+          {warning}
+        </Text>
+      ))}
+      <View style={styles.actions}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onCancel}
+          style={[styles.button, { borderColor: theme.colors.border }]}
+        >
+          <Text style={[styles.buttonText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
+            Cancel
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onConfirm}
+          style={[
+            styles.button,
+            {
+              borderColor: theme.colors.statusDanger,
+              backgroundColor: theme.colors.surface0,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.buttonText,
+              {
+                color: theme.colors.statusDanger,
+                fontSize: fontSizes.sm,
+                fontWeight: "600",
+              },
+            ]}
+          >
+            Archive anyway
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function RemoveProjectBody({
   info,
   cancelLabel,
@@ -690,6 +762,8 @@ function getDialogTitle(dialog: DialogState | null): string {
         : "Archive thread?";
     case "archive_workspace":
       return "Archive workspace?";
+    case "archive_blocked":
+      return "Archive anyway?";
     case "remove_project":
       return `Remove ${dialog.info.name}?`;
   }
@@ -706,6 +780,7 @@ export function DesktopDialogHost({
   onArchiveThreadOnly,
   onArchiveThreadAndWorkspace,
   onArchiveWorkspace,
+  onForceArchiveWorkspace,
   onRemoveProject,
   onHideInstead,
 }: {
@@ -719,6 +794,7 @@ export function DesktopDialogHost({
   onArchiveThreadOnly: (thread: Thread) => void;
   onArchiveThreadAndWorkspace: (workspace: Workspace) => void;
   onArchiveWorkspace: (workspace: Workspace, pinnedKeys: readonly string[]) => void;
+  onForceArchiveWorkspace: (workspace: Workspace) => void;
   onRemoveProject: (info: RemoveProjectInfo) => void;
   onHideInstead: (placementKeys: readonly string[]) => void;
 }) {
@@ -814,6 +890,18 @@ export function DesktopDialogHost({
             onConfirm={() => {
               onClose();
               onArchiveWorkspace(dialog.workspace, dialog.pinnedKeys);
+            }}
+            onCancel={onClose}
+          />
+        ) : dialog?.kind === "archive_blocked" ? (
+          <ArchiveBlockedBody
+            workspaceName={dialog.workspace.title ?? dialog.workspace.name}
+            warnings={dialog.warnings}
+            theme={theme}
+            fontSizes={fontSizes}
+            onConfirm={() => {
+              onClose();
+              onForceArchiveWorkspace(dialog.workspace);
             }}
             onCancel={onClose}
           />

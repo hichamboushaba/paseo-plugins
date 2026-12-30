@@ -41,8 +41,8 @@
     "test": "node --import tsx --test client/model/*.test.ts client/*.test.ts"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.21.2",
-    "@getpaseo/plugin": "0.21.2",
+    "@getpaseo/client": "0.22.1",
+    "@getpaseo/plugin": "0.22.1",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",

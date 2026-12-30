@@ -6,7 +6,7 @@ workspace management.
 
 See the [changelog](https://github.com/hichamboushaba/paseo-plugins/blob/main/threadline/CHANGELOG.md) for release notes.
 
-Requires Paseo `>=0.21.2`.
+Requires Paseo `>=0.22.1`.
 
 ![Threadline sidebar in Paseo](assets/sidebar-overview.png)
 

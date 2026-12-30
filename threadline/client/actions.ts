@@ -18,6 +18,11 @@ export type ActionResult =
   | { ok: true; skipped?: true }
   | { ok: false; error: string };
 
+/** `warnings` is set when Paseo blocked the archive. Nothing changed; `force` archives anyway. */
+export type ArchiveWorkspaceResult =
+  | ActionResult
+  | { ok: false; error: string; warnings: string[] };
+
 function offlineHostError(hostId: string, hosts: readonly Host[]): string | null {
   const host = hosts.find((entry) => entry.id === hostId);
   if (host && host.online) return null;
@@ -133,14 +138,23 @@ export async function archiveWorkspace(input: {
   pinnedKeysToRemove: readonly string[];
   foldedKeysToRemove?: readonly string[];
   threadKeysToRemove?: readonly string[];
+  force?: boolean;
   hosts: readonly Host[];
   editLayout: (edit: LayoutEdit) => void;
-}): Promise<ActionResult> {
+}): Promise<ArchiveWorkspaceResult> {
   const offline = offlineHostError(input.workspace.hostId, input.hosts);
   if (offline) return { ok: false, error: offline };
   try {
-    const result = await input.paseo.workspaces.ref(input.workspace.ref).archive();
+    const result = await input.paseo.workspaces
+      .ref(input.workspace.ref)
+      .archive({ force: input.force });
     if (result && typeof result.error === "string" && result.error.length > 0) {
+      if (result.warnings && result.warnings.length > 0) {
+        const warnings = result.warnings.map((warning) =>
+          warning.plugin ? `${warning.plugin.name}: ${warning.message}` : warning.message,
+        );
+        return { ok: false, error: result.error, warnings };
+      }
       return { ok: false, error: result.error };
     }
     const foldedKeys = input.foldedKeysToRemove ?? [];

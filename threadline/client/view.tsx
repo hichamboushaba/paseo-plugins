@@ -1539,6 +1539,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       pinnedKeys: readonly string[],
       foldedKeys?: readonly string[],
       threadKeys?: readonly string[],
+      force?: boolean,
     ) => {
       const info =
         foldedKeys === undefined || threadKeys === undefined
@@ -1552,10 +1553,23 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         pinnedKeysToRemove: pinnedKeys,
         foldedKeysToRemove: resolvedFoldedKeys,
         threadKeysToRemove: resolvedThreadKeys,
+        force,
         hosts: hostsRef.current,
         editLayout: edit,
       }).then((result) => {
-        if (!result.ok) toast.error(result.error);
+        if (result.ok) return;
+        if (!("warnings" in result)) {
+          toast.error(result.error);
+          return;
+        }
+        const { warnings } = result;
+        const openDialog = () => setDialog({ kind: "archive_blocked", workspace, warnings });
+        // iOS can't present this while the confirmation is still being dismissed.
+        if (Platform.OS === "ios") {
+          setTimeout(openDialog, 250);
+        } else {
+          openDialog();
+        }
       });
     },
     [paseo, edit, toast, getWorkspaceArchiveInfo],
@@ -1565,6 +1579,14 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
     (workspace: Workspace) => {
       const { pinnedKeys, foldedKeys, threadKeys } = getWorkspaceArchiveInfo(workspace);
       handleArchiveWorkspaceConfirm(workspace, pinnedKeys, foldedKeys, threadKeys);
+    },
+    [getWorkspaceArchiveInfo, handleArchiveWorkspaceConfirm],
+  );
+
+  const handleForceArchiveWorkspace = useCallback(
+    (workspace: Workspace) => {
+      const { pinnedKeys, foldedKeys, threadKeys } = getWorkspaceArchiveInfo(workspace);
+      handleArchiveWorkspaceConfirm(workspace, pinnedKeys, foldedKeys, threadKeys, true);
     },
     [getWorkspaceArchiveInfo, handleArchiveWorkspaceConfirm],
   );
@@ -2835,6 +2857,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         onArchiveThreadOnly={handleArchiveThreadImmediate}
         onArchiveThreadAndWorkspace={handleArchiveThreadAndWorkspace}
         onArchiveWorkspace={handleArchiveWorkspaceConfirm}
+        onForceArchiveWorkspace={handleForceArchiveWorkspace}
         onRemoveProject={handleRemoveProject}
         onHideInstead={handleHideProject}
       />
