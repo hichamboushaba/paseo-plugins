@@ -1,8 +1,76 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { createGreeting } from "./server/greeting";
-import { greetingRpc } from "./shared/greeting";
+import { CredentialStore } from "./server/credentials.js";
+import { fetchCatalog, fetchIssueDetail, fetchIssues, fetchViewer, createComment, transitionToInProgress } from "./server/linear.js";
+import { inspectProjectGit, matchProjectsToPrs } from "./server/git.js";
+import { issueDeskSettings } from "./shared/settings.js";
+import {
+  addCommentRpc,
+  clearApiKeyRpc,
+  connectionStatusRpc,
+  getIssueDetailRpc,
+  inspectProjectGitRpc,
+  listCatalogRpc,
+  listIssuesRpc,
+  markInProgressRpc,
+  matchProjectsToPrsRpc,
+  saveApiKeyRpc,
+} from "./shared/rpc.js";
 
 export default function contribute(server: PluginServerContext) {
-  server.handle(greetingRpc, createGreeting);
+  const credentials = new CredentialStore();
+  server.registerSettings(issueDeskSettings);
+
+  async function requireApiKey(): Promise<string> {
+    const resolved = await credentials.resolve();
+    if (!resolved) throw new Error("Add a Linear API key first.");
+    return resolved.apiKey;
+  }
+
+  server.handle(connectionStatusRpc, async () => {
+    const resolved = await credentials.resolve();
+    if (!resolved) return { connected: false, source: "none" as const, keyHint: null, viewerName: null };
+    // The key is present; the viewer name is best-effort so an unreachable Linear still reports a saved key.
+    const viewerName = await fetchViewer(resolved.apiKey).then(
+      (viewer) => viewer.displayName,
+      () => null,
+    );
+    return {
+      connected: true,
+      source: resolved.source,
+      keyHint: credentials.keyHint(resolved.apiKey),
+      viewerName,
+    };
+  });
+
+  server.handle(saveApiKeyRpc, async (input) => {
+    const apiKey = input.apiKey.trim();
+    if (!apiKey) throw new Error("API key is required");
+    // Validate before saving so a mistyped key never replaces a working one.
+    const viewer = await fetchViewer(apiKey);
+    await credentials.save(apiKey);
+    return { ok: true, viewerName: viewer.displayName, keyHint: credentials.keyHint(apiKey) };
+  });
+
+  server.handle(clearApiKeyRpc, async () => {
+    await credentials.clear();
+    return { ok: true };
+  });
+
+  server.handle(listCatalogRpc, async () => fetchCatalog(await requireApiKey()));
+
+  server.handle(listIssuesRpc, async (input) => fetchIssues(await requireApiKey(), input));
+
+  server.handle(getIssueDetailRpc, async (input) => fetchIssueDetail(await requireApiKey(), input.id));
+
+  server.handle(addCommentRpc, async (input) => createComment(await requireApiKey(), input.issueId, input.body));
+
+  server.handle(markInProgressRpc, async (input) =>
+    transitionToInProgress(await requireApiKey(), input.issueId),
+  );
+
+  server.handle(inspectProjectGitRpc, async (input) => inspectProjectGit(input));
+
+  server.handle(matchProjectsToPrsRpc, async (input) => matchProjectsToPrs(input));
+
   return () => {};
 }
