@@ -119,6 +119,42 @@ describe("inspectProjectGit", () => {
     assert.equal(info.originRepo, null);
     assert.equal(info.matchedPr, null);
   });
+
+  it("does not treat a longer remote branch name as the issue branch", async () => {
+    const remote = path.join(root, "prefix-remote.git");
+    const repo = path.join(root, "prefix-local");
+    git(root, "init", "-q", "--bare", remote);
+    await makeRepo(repo);
+    git(repo, "remote", "add", "origin", remote);
+    git(repo, "push", "-q", remote, "HEAD:refs/heads/eng-1-fix-2");
+
+    const info = await inspectProjectGit({ rootPath: repo, branchName: "eng-1-fix", linkedPrs: [] });
+
+    assert.equal(info.issueBranchOrigin, false);
+  });
+
+  it("lists a local branch named origin/... as local, not as a remote branch", async () => {
+    const repo = path.join(root, "slash-local");
+    await makeRepo(repo);
+    git(repo, "branch", "origin/eng-1-fix");
+
+    const info = await inspectProjectGit({ rootPath: repo, branchName: "eng-1-fix", linkedPrs: [] });
+
+    assert.deepEqual(info.branches, ["main", "origin/eng-1-fix"]);
+    assert.equal(info.issueBranchOrigin, false);
+  });
+
+  it("ignores a tag that has the issue branch name when no branch exists", async () => {
+    const repo = path.join(root, "tag-local");
+    await makeRepo(repo);
+    git(repo, "tag", "eng-1-fix");
+
+    const info = await inspectProjectGit({ rootPath: repo, branchName: "eng-1-fix", linkedPrs: [] });
+
+    assert.equal(info.issueBranchLocal, false);
+    assert.equal(info.issueBranchOrigin, false);
+    assert.deepEqual(info.branches, ["main"]);
+  });
 });
 
 describe("matchProjectsToPrs", () => {

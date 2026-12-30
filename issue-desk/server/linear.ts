@@ -17,6 +17,7 @@ import type {
   LinkedPr,
   SortField,
 } from "../shared/types.js";
+import { sortIssues } from "../shared/sort.js";
 
 const LINEAR_ENDPOINT = "https://api.linear.app/graphql";
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -106,10 +107,6 @@ interface RawIssueBase {
   attachments: Connection<RawAttachment>;
 }
 
-interface RawIssueSummary extends RawIssueBase {
-  children: Connection<{ id: string }>;
-}
-
 interface RawIssueDetail extends RawIssueBase {
   description: string | null;
   parent: RawRef | null;
@@ -158,7 +155,7 @@ const CATALOG_QUERY = `
 const ISSUES_QUERY = `
   query IssueDeskIssues($first: Int!, $after: String, $filter: IssueFilter, $orderBy: PaginationOrderBy) {
     issues(first: $first, after: $after, filter: $filter, orderBy: $orderBy) {
-      nodes { ${ISSUE_BASE_FIELDS} children(first: 50) { nodes { id } } }
+      nodes { ${ISSUE_BASE_FIELDS} }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -277,7 +274,7 @@ function linkedPrsFrom(attachments: readonly RawAttachment[]): LinkedPr[] {
   return prs;
 }
 
-function toSummary(raw: RawIssueSummary): IssueSummary {
+function toSummary(raw: RawIssueBase): IssueSummary {
   return {
     id: raw.id,
     identifier: raw.identifier,
@@ -296,7 +293,6 @@ function toSummary(raw: RawIssueSummary): IssueSummary {
     cycle: raw.cycle,
     labels: raw.labels.nodes,
     linkedPrs: linkedPrsFrom(raw.attachments.nodes),
-    subIssueCount: raw.children.nodes.length,
   };
 }
 
@@ -315,7 +311,11 @@ function toRef(raw: RawRef): IssueRef {
 
 function parseIdentifier(search: string): { teamKey: string; number: number } | null {
   const match = /^([a-z][a-z0-9]*)-(\d+)$/i.exec(search);
-  return match ? { teamKey: match[1], number: Number(match[2]) } : null;
+  if (!match) return null;
+  const number = Number(match[2]);
+  // Linear issue numbers are 32-bit integers. Anything larger is plain text, such as a long number.
+  if (!Number.isSafeInteger(number) || number <= 0 || number > 2_147_483_647) return null;
+  return { teamKey: match[1], number };
 }
 
 function cycleClause(cycleFilter: string): Record<string, unknown> | null {
@@ -333,12 +333,14 @@ function buildIssueFilter(filters: IssueListFilters): Record<string, unknown> {
   const search = filters.search.trim();
 
   // An issue key such as WOO-1234 is an exact lookup: it ignores the other filters so the ticket is always found.
+  // Text that only looks like a key, such as http-500 or utf-8, still matches titles and descriptions.
   const identifier = parseIdentifier(search);
   if (identifier) {
     return {
       or: [
         { team: { key: { eqIgnoreCase: identifier.teamKey } }, number: { eq: identifier.number } },
         { title: { containsIgnoreCase: search } },
+        { description: { containsIgnoreCase: search } },
       ],
     };
   }
@@ -355,30 +357,6 @@ function buildIssueFilter(filters: IssueListFilters): Record<string, unknown> {
     filter.or = [{ title: { containsIgnoreCase: search } }, { description: { containsIgnoreCase: search } }];
   }
   return filter;
-}
-
-function priorityRank(priority: number): number {
-  // Linear: 1 urgent, 2 high, 3 medium, 4 low, 0 no priority (last).
-  return priority === 0 ? 5 : priority;
-}
-
-// Linear only orders by createdAt/updatedAt, so priority and due date are sorted within the fetched page.
-function sortPage(issues: IssueSummary[], sortField: SortField): IssueSummary[] {
-  if (sortField === "priority") {
-    return [...issues].sort(
-      (a, b) =>
-        priorityRank(a.priority) - priorityRank(b.priority) || b.updatedAt.localeCompare(a.updatedAt),
-    );
-  }
-  if (sortField === "due") {
-    return [...issues].sort((a, b) => {
-      if (a.dueDate === b.dueDate) return 0;
-      if (a.dueDate === null) return 1;
-      if (b.dueDate === null) return -1;
-      return a.dueDate.localeCompare(b.dueDate);
-    });
-  }
-  return issues;
 }
 
 export async function fetchViewer(apiKey: string, options: LinearOptions = {}): Promise<IssuePerson> {
@@ -413,7 +391,7 @@ export async function fetchIssues(
   filters: IssueListFilters,
   options: LinearOptions = {},
 ): Promise<{ issues: IssueSummary[]; hasNextPage: boolean; endCursor: string | null }> {
-  const data = await request<{ issues: Connection<RawIssueSummary> & { pageInfo: PageInfo } }>(
+  const data = await request<{ issues: Connection<RawIssueBase> & { pageInfo: PageInfo } }>(
     apiKey,
     ISSUES_QUERY,
     {
@@ -425,7 +403,7 @@ export async function fetchIssues(
     options,
   );
   return {
-    issues: sortPage(data.issues.nodes.map(toSummary), filters.sortField),
+    issues: sortIssues(data.issues.nodes.map(toSummary), filters.sortField),
     hasNextPage: data.issues.pageInfo.hasNextPage,
     endCursor: data.issues.pageInfo.endCursor,
   };

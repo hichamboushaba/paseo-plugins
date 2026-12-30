@@ -95,10 +95,10 @@ export function IssueBoardView({
       <ScrollView
         horizontal
         style={{ flex: 1, minHeight: 0 }}
-        contentContainerStyle={{ gap: 16, paddingHorizontal: 16, paddingTop: 12 }}
+        contentContainerStyle={{ gap: 16, height: "100%", paddingHorizontal: 16, paddingTop: 12 }}
       >
         {groups.map((group) => (
-          <View key={group.key} style={{ width: COLUMN_WIDTH, minHeight: 0 }}>
+          <View key={group.key} style={{ width: COLUMN_WIDTH, height: "100%", minHeight: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 10 }}>
               <ColumnTitle theme={theme} group={group} />
             </View>

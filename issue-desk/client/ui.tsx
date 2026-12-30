@@ -43,7 +43,8 @@ function toneColor(theme: PluginTheme, tone: Tone): string {
   }
 }
 
-export function fieldStyle(theme: PluginTheme) {
+/** The box of an input. A View takes only these, so text styles stay out of it. */
+function fieldBoxStyle(theme: PluginTheme) {
   return {
     borderWidth: 1,
     borderColor: theme.colors.border,
@@ -51,6 +52,13 @@ export function fieldStyle(theme: PluginTheme) {
     borderRadius: 8,
     paddingHorizontal: 11,
     paddingVertical: 8,
+  };
+}
+
+/** A TextInput: the box plus its text. */
+export function fieldStyle(theme: PluginTheme) {
+  return {
+    ...fieldBoxStyle(theme),
     color: theme.colors.foreground,
     fontSize: sizes(theme).base,
   };
@@ -183,7 +191,7 @@ export function ErrorBanner({
         paddingVertical: 10,
       }}
     >
-      <Icon name="AlertTriangle" size={16} color={toneColor(theme, tone)} />
+      <Icon name="TriangleAlert" size={16} color={toneColor(theme, tone)} />
       <Text
         selectable
         style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}
@@ -726,7 +734,7 @@ export function SelectField({
         accessibilityLabel={`${label}: ${text}`}
         onPress={() => setOpen(true)}
         style={({ pressed }) => ({
-          ...fieldStyle(theme),
+          ...fieldBoxStyle(theme),
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
@@ -858,7 +866,7 @@ export function PriorityBadge({
   return (
     <View accessible accessibilityLabel={`Priority: ${label}`} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       {urgent ? (
-        <Icon name="AlertTriangle" size={13} color={color} />
+        <Icon name="TriangleAlert" size={13} color={color} />
       ) : (
         <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 1.5, height: 11 }}>
           {[5, 8, 11].map((height, index) => (

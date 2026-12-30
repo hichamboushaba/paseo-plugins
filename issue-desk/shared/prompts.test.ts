@@ -25,7 +25,6 @@ function issue(overrides: Partial<IssueDetail> = {}): IssueDetail {
     cycle: null,
     labels: [],
     linkedPrs: [],
-    subIssueCount: 0,
     description: "Login loops forever.",
     parent: null,
     children: [],

@@ -1,4 +1,5 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import path from "node:path";
 import { CredentialStore } from "./server/credentials.js";
 import { fetchCatalog, fetchIssueDetail, fetchIssues, fetchViewer, createComment, transitionToInProgress } from "./server/linear.js";
 import { inspectProjectGit, matchProjectsToPrs } from "./server/git.js";
@@ -16,8 +17,14 @@ import {
   saveApiKeyRpc,
 } from "./shared/rpc.js";
 
+/** Project folders come from the caller's own project list, so the caller cannot name an arbitrary path. */
+async function callerProjects(context: PluginHandlerContext) {
+  const { projects } = await context.paseo.projects.list();
+  return projects.map((project) => ({ id: project.projectId, rootPath: project.projectRootPath }));
+}
+
 export default function contribute(server: PluginServerContext) {
-  const credentials = new CredentialStore();
+  const credentials = new CredentialStore({ file: path.join(server.dataDir, "credentials.json") });
   server.registerSettings(issueDeskSettings);
 
   async function requireApiKey(): Promise<string> {
@@ -68,9 +75,15 @@ export default function contribute(server: PluginServerContext) {
     transitionToInProgress(await requireApiKey(), input.issueId),
   );
 
-  server.handle(inspectProjectGitRpc, async (input) => inspectProjectGit(input));
+  server.handle(inspectProjectGitRpc, async (input, context) => {
+    const project = (await callerProjects(context)).find((entry) => entry.id === input.projectId);
+    if (!project) throw new Error("Unknown project");
+    return inspectProjectGit({ rootPath: project.rootPath, branchName: input.branchName, linkedPrs: input.linkedPrs });
+  });
 
-  server.handle(matchProjectsToPrsRpc, async (input) => matchProjectsToPrs(input));
+  server.handle(matchProjectsToPrsRpc, async (input, context) =>
+    matchProjectsToPrs({ prRepos: input.prRepos, projects: await callerProjects(context) }),
+  );
 
   return () => {};
 }

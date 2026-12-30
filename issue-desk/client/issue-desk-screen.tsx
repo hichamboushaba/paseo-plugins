@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { listIssuesRpc } from "../shared/rpc.js";
 import type { IssueDeskSettings } from "../shared/settings.js";
+import { sortIssues } from "../shared/sort.js";
 import type { AssigneeScope, FilterCatalog, LaunchAction, SortField, ViewMode } from "../shared/types.js";
 import { IssueBoardView } from "./board-view.js";
 import {
@@ -336,6 +337,11 @@ function IssueDesk({
   // The last entry is the open issue. Earlier ones are the issues it was reached from.
   const [trail, setTrail] = useState<readonly string[]>([]);
   const [launchAction, setLaunchAction] = useState<LaunchAction | null>(null);
+  // Board has no split view, so an open issue from List would take over the whole screen.
+  const changeViewPreferences = (patch: Partial<UiSettings>) => {
+    if (patch.viewMode === "board") setTrail([]);
+    changeUi(patch);
+  };
 
   const catalog = useCatalog();
   const listIssues = useRpc(listIssuesRpc);
@@ -356,10 +362,13 @@ function IssueDesk({
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
-  // An issue updated between two page loads can appear on both.
-  const issues = [
-    ...new Map((issuesQuery.data?.pages ?? []).flatMap((page) => page.issues).map((issue) => [issue.id, issue])).values(),
-  ];
+  // An issue updated between two page loads can appear on both. Sorting after the merge keeps the order across pages.
+  const issues = sortIssues(
+    [
+      ...new Map((issuesQuery.data?.pages ?? []).flatMap((page) => page.issues).map((issue) => [issue.id, issue])).values(),
+    ],
+    query.sortField,
+  );
 
   const issueId = trail[trail.length - 1] ?? null;
   const split = !compact && ui.viewMode === "list";
@@ -440,7 +449,7 @@ function IssueDesk({
           search={search}
           onSearchChange={setSearch}
           ui={ui}
-          onUiChange={changeUi}
+          onUiChange={changeViewPreferences}
           refreshing={issuesQuery.isFetching}
           onRefresh={() => {
             void issuesQuery.refetch();
@@ -454,7 +463,7 @@ function IssueDesk({
           filters={filters}
           onFiltersChange={setFilters}
           ui={ui}
-          onUiChange={changeUi}
+          onUiChange={changeViewPreferences}
           canClear={canClear}
           onClear={clearFilters}
         />

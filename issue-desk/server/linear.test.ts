@@ -78,7 +78,6 @@ function rawIssue(overrides: Record<string, unknown> = {}) {
     cycle: null,
     labels: { nodes: [] },
     attachments: { nodes: [] },
-    children: { nodes: [] },
     ...overrides,
   };
 }
@@ -155,8 +154,26 @@ describe("fetchIssues filter construction", () => {
       or: [
         { team: { key: { eqIgnoreCase: "woo" } }, number: { eq: 1234 } },
         { title: { containsIgnoreCase: "woo-1234" } },
+        { description: { containsIgnoreCase: "woo-1234" } },
       ],
     });
+  });
+
+  it("still matches descriptions for text that only looks like an issue key", async () => {
+    const filter = await filterFor({ search: "http-500" });
+    assert.deepEqual(filter.or, [
+      { team: { key: { eqIgnoreCase: "http" } }, number: { eq: 500 } },
+      { title: { containsIgnoreCase: "http-500" } },
+      { description: { containsIgnoreCase: "http-500" } },
+    ]);
+  });
+
+  it("treats a number too large for Linear as plain text search", async () => {
+    const filter = await filterFor({ search: "WOO-2147483648" });
+    assert.deepEqual(filter.or, [
+      { title: { containsIgnoreCase: "WOO-2147483648" } },
+      { description: { containsIgnoreCase: "WOO-2147483648" } },
+    ]);
   });
 
   it("orders by createdAt only when sorting by created", async () => {
@@ -203,7 +220,7 @@ describe("fetchIssues filter construction", () => {
     );
   });
 
-  it("extracts linked GitHub pull requests and counts sub-issues", async () => {
+  it("extracts linked GitHub pull requests", async () => {
     const nodes = [
       rawIssue({
         attachments: {
@@ -212,7 +229,6 @@ describe("fetchIssues filter construction", () => {
             { id: "att-2", url: "https://example.com/doc", title: "Doc", metadata: null },
           ],
         },
-        children: { nodes: [{ id: "child-1" }, { id: "child-2" }] },
       }),
     ];
     const { options } = fakeLinear(() => ({
@@ -222,7 +238,6 @@ describe("fetchIssues filter construction", () => {
     assert.deepEqual(issue.linkedPrs, [
       { id: "att-1", title: "Fix coupons", url: "https://github.com/acme/web/pull/42", number: 42, repo: "acme/web", status: "open" },
     ]);
-    assert.equal(issue.subIssueCount, 2);
   });
 
   it("reports a rejected API key with a clear message", async () => {
@@ -333,7 +348,6 @@ describe("fetchIssueDetail", () => {
       ],
     );
     assert.equal(result.linkedPrs[0].status, "merged");
-    assert.equal(result.subIssueCount, 1);
   });
 
   it("fails with a clear error when the issue does not exist", async () => {

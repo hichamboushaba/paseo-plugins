@@ -59,19 +59,16 @@ export async function inspectProjectGit(input: {
   const originUrl = await git(rootPath, ["remote", "get-url", "origin"]);
   const originRepo = originUrl ? parseGitHubRepoFromRemote(originUrl) : null;
 
-  const refNames = await git(rootPath, [
-    "for-each-ref",
-    "--format=%(refname:short)",
-    "refs/heads",
-    "refs/remotes/origin",
-  ]);
+  // Full ref names, so a local branch called origin/x or a tag with the same name cannot be mistaken for another ref.
+  const refNames = await git(rootPath, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"]);
   const localBranches = new Set<string>();
   const remoteBranches = new Set<string>();
   for (const line of (refNames ?? "").split("\n")) {
-    const name = line.trim();
-    if (!name || name === "origin" || name === "origin/HEAD") continue;
-    if (name.startsWith("origin/")) remoteBranches.add(name.slice("origin/".length));
-    else localBranches.add(name);
+    const ref = line.trim();
+    if (ref.startsWith("refs/heads/")) localBranches.add(ref.slice("refs/heads/".length));
+    else if (ref.startsWith("refs/remotes/origin/") && ref !== "refs/remotes/origin/HEAD") {
+      remoteBranches.add(ref.slice("refs/remotes/origin/".length));
+    }
   }
 
   const originHead = await git(rootPath, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
@@ -81,9 +78,11 @@ export async function inspectProjectGit(input: {
 
   const issueBranchLocal = branchName !== "" && localBranches.has(branchName);
   let issueBranchOrigin = branchName !== "" && remoteBranches.has(branchName);
-  if (branchName !== "" && !issueBranchOrigin) {
-    const remoteHeads = await git(rootPath, ["ls-remote", "--heads", "origin", branchName], LS_REMOTE_TIMEOUT_MS);
-    issueBranchOrigin = (remoteHeads ?? "").split("\n").some((line) => line.endsWith(`refs/heads/${branchName}`));
+  // ls-remote needs a remote to ask. Without origin it would only fail after the timeout.
+  if (branchName !== "" && !issueBranchOrigin && originUrl !== null) {
+    const ref = `refs/heads/${branchName}`;
+    const remoteHeads = await git(rootPath, ["ls-remote", "--heads", "--", "origin", ref], LS_REMOTE_TIMEOUT_MS);
+    issueBranchOrigin = (remoteHeads ?? "").split("\n").some((line) => line.split("\t")[1] === ref);
   }
 
   return {

@@ -105,7 +105,6 @@ export const IssueSummarySchema = z.object({
   cycle: IssueCycleSchema.nullable(),
   labels: z.array(IssueLabelSchema),
   linkedPrs: z.array(LinkedPrSchema),
-  subIssueCount: z.number(),
 });
 export type IssueSummary = z.infer<typeof IssueSummarySchema>;
 

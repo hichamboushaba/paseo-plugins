@@ -44,7 +44,6 @@ function issue(identifier: string, state: IssueState): IssueSummary {
     cycle: null,
     labels: [],
     linkedPrs: [],
-    subIssueCount: 0,
   };
 }
 

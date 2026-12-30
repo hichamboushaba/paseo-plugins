@@ -345,6 +345,12 @@ function toDraft(config: RepoConfig): RepoDraft {
   };
 }
 
+/** Whether the edits change anything from the saved config. Reverting an edit makes this false again. */
+function hasRepoChanges(config: RepoConfig, edits: Partial<RepoDraft>): boolean {
+  const saved = toDraft(config);
+  return JSON.stringify({ ...saved, ...edits }) !== JSON.stringify(saved);
+}
+
 function RepoField({
   theme,
   label,
@@ -385,6 +391,7 @@ function RepoEditor({
   theme,
   project,
   config,
+  dirty,
   edits,
   onEditsChange,
   settings,
@@ -393,15 +400,14 @@ function RepoEditor({
   theme: PluginTheme;
   project: HostProject;
   config: RepoConfig;
+  dirty: boolean;
   edits: Partial<RepoDraft>;
   onEditsChange: (edits: Partial<RepoDraft>) => void;
   settings: IssueDeskSettingsHandle;
   profiles: ReturnType<typeof useAgentProfiles>;
 }) {
   const toast = useToast();
-  const saved = toDraft(config);
-  const draft = { ...saved, ...edits };
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  const draft = { ...toDraft(config), ...edits };
   const edit = (patch: Partial<RepoDraft>) => onEditsChange({ ...edits, ...patch });
 
   const save = async () => {
@@ -535,6 +541,9 @@ function RepoItem({
   // Kept here, so closing the editor does not drop what was typed.
   const [edits, setEdits] = useState<Partial<RepoDraft>>({});
   const config = settings.values.repos.find((entry) => entry.projectId === project.id);
+  const editorConfig =
+    config ?? emptyRepoConfig({ projectId: project.id, displayName: project.name, rootPath: project.rootPath });
+  const dirty = hasRepoChanges(editorConfig, edits);
   return (
     <View style={{ gap: 8 }}>
       <Pressable
@@ -560,7 +569,7 @@ function RepoItem({
             {project.name}
           </Text>
           <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs }}>
-            {Object.keys(edits).length > 0 ? "Unsaved changes" : configSummary(config)}
+            {dirty ? "Unsaved changes" : configSummary(config)}
           </Text>
         </View>
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={16} color={theme.colors.foregroundMuted} />
@@ -569,10 +578,8 @@ function RepoItem({
         <RepoEditor
           theme={theme}
           project={project}
-          config={
-            config ??
-            emptyRepoConfig({ projectId: project.id, displayName: project.name, rootPath: project.rootPath })
-          }
+          config={editorConfig}
+          dirty={dirty}
           edits={edits}
           onEditsChange={setEdits}
           settings={settings}

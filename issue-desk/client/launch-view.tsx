@@ -302,12 +302,20 @@ function useProviders(cwd: string | undefined) {
   });
 }
 
-/** A provider's models and modes. They can depend on the project's folder. */
-function useProviderOptions(cwd: string | undefined, provider: string | null) {
+/**
+ * A provider's models and modes. They can depend on the project's folder.
+ * A provider that is still loading can answer with an empty or failed list, which React Query would keep,
+ * so nothing is requested until the provider is ready.
+ */
+function useProviderOptions(
+  cwd: string | undefined,
+  provider: string | null,
+  { ready, includeModes }: { ready: boolean; includeModes: boolean },
+) {
   const paseo = usePaseo();
   const models = useQuery({
     queryKey: [ROOT_KEY, "models", cwd, provider],
-    enabled: provider !== null,
+    enabled: provider !== null && ready,
     staleTime: 60_000,
     queryFn: async () => {
       const result = await paseo.providers.listModels(provider ?? "", { cwd });
@@ -317,7 +325,7 @@ function useProviderOptions(cwd: string | undefined, provider: string | null) {
   });
   const modes = useQuery({
     queryKey: [ROOT_KEY, "modes", cwd, provider],
-    enabled: provider !== null,
+    enabled: provider !== null && ready && includeModes,
     staleTime: 60_000,
     queryFn: async () => {
       const result = await paseo.providers.listModes(provider ?? "", { cwd });
@@ -362,6 +370,48 @@ function ProfileList({
       ))}
     </View>
   );
+}
+
+/** Says why a profile that leaves the model to its provider cannot start yet, instead of only disabling Start. */
+function ProfileModelStatus({
+  theme,
+  provider,
+  missing,
+  providers,
+  models,
+}: {
+  theme: PluginTheme;
+  provider: string;
+  missing: boolean;
+  providers: ReturnType<typeof useProviders>;
+  models: ReturnType<typeof useProviderOptions>["models"];
+}) {
+  if (providers.isError) {
+    return (
+      <ErrorBanner
+        theme={theme}
+        message={`Could not load providers: ${errorMessage(providers.error)}`}
+        onRetry={() => void providers.refetch()}
+      />
+    );
+  }
+  if (missing) {
+    return <Muted theme={theme}>{`${provider} is not available on this host, so this profile cannot choose a model.`}</Muted>;
+  }
+  if (models.isError) {
+    return (
+      <ErrorBanner
+        theme={theme}
+        message={`Could not load models: ${errorMessage(models.error)}`}
+        onRetry={() => void models.refetch()}
+      />
+    );
+  }
+  if (!models.data) return <InlineLoading theme={theme} label="Loading models" />;
+  if (models.data.length === 0) {
+    return <Muted theme={theme}>{`${provider} reported no models, so this profile cannot start an agent.`}</Muted>;
+  }
+  return null;
 }
 
 function ManualAgent({
@@ -567,7 +617,7 @@ function LaunchForm({
     queryKey: [ROOT_KEY, "pr-projects", prRepos, projects.map((entry) => entry.id)],
     enabled: canMatchPrs,
     staleTime: 60_000,
-    queryFn: () => matchProjects({ prRepos, projects: projects.map(({ id, rootPath }) => ({ id, rootPath })) }),
+    queryFn: () => matchProjects({ prRepos }),
   });
   const matching = projectsQuery.isPending || (canMatchPrs && prMatch.isPending);
   const match = resolveMappedProject({
@@ -590,11 +640,11 @@ function LaunchForm({
 
   // Workspace and branch
   const git = useQuery({
-    queryKey: [ROOT_KEY, "git", project?.rootPath, issue.branchName, issue.linkedPrs.map((pr) => pr.id)],
+    queryKey: [ROOT_KEY, "git", project?.id, issue.branchName, issue.linkedPrs.map((pr) => pr.id)],
     enabled: project !== null,
     queryFn: () =>
       inspectGit({
-        rootPath: project?.rootPath ?? "",
+        projectId: project?.id ?? "",
         branchName: issue.branchName,
         linkedPrs: issue.linkedPrs,
       }),
@@ -664,7 +714,13 @@ function LaunchForm({
   // A profile only needs the model list when it leaves the model to the provider.
   const optionsProvider =
     agentMode === "manual" ? manualProvider : profile && !profile.model ? profile.provider : null;
-  const options = useProviderOptions(project?.rootPath, optionsProvider);
+  const providerEntry = providers.data?.find((entry) => entry.provider === optionsProvider) ?? null;
+  // A provider that is disabled or failed is missing from the list, and then it will never load.
+  const providerMissing = optionsProvider !== null && providers.isSuccess && providerEntry === null;
+  const options = useProviderOptions(project?.rootPath, optionsProvider, {
+    ready: providerEntry?.status === "ready",
+    includeModes: agentMode === "manual",
+  });
   const models = options.models.data ?? [];
   const wanted: Partial<ProviderChoice> = manualProvider
     ? { ...remembered.perProvider[manualProvider], ...manualChoices[manualProvider] }
@@ -688,7 +744,9 @@ function LaunchForm({
   const agentLoading =
     profilesQuery.isPending ||
     (agentMode === "manual" && providers.isPending) ||
-    (optionsProvider !== null && (options.models.isPending || options.modes.isPending));
+    (optionsProvider !== null &&
+      !providerMissing &&
+      (options.models.isPending || (agentMode === "manual" && options.modes.isPending)));
 
   // Prompt
   const markIssue = action === "implement" && (markChoice ?? defaults.markInProgress);
@@ -730,7 +788,12 @@ function LaunchForm({
   };
 
   const launch = useMutation({
-    mutationFn: async (input: { project: HostProject; target: LaunchTarget; agent: AgentChoice }) => {
+    mutationFn: async (input: {
+      project: HostProject;
+      target: LaunchTarget;
+      agent: AgentChoice;
+      markIssue: boolean;
+    }) => {
       const payload = buildWorkspaceCreateInput({ action, issue, prompt, ...input });
       if (payload.kind === "existing") {
         return paseo.workspaces.ref(payload.workspaceId).agents.create(payload.agent);
@@ -749,7 +812,10 @@ function LaunchForm({
       }
     },
     onSuccess: (created, input) => {
-      if (markIssue) void moveIssue();
+      if (input.markIssue) void moveIssue();
+      // "Start another" offers the same branch and workspace choices, so they must show what this launch created.
+      void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "git"] });
+      void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "workspaces"] });
       void settings.update((current) => rememberLaunch(current, issue.team.key, input.project.id, input.agent));
       if (navigation) openAgent(created.id);
     },
@@ -904,12 +970,23 @@ function LaunchForm({
           ) : profilesQuery.isPending ? (
             <InlineLoading theme={theme} label="Loading profiles" />
           ) : (
-            <ProfileList
-              theme={theme}
-              profiles={profiles}
-              selectedId={profile?.id ?? null}
-              onSelect={setProfileChoice}
-            />
+            <>
+              <ProfileList
+                theme={theme}
+                profiles={profiles}
+                selectedId={profile?.id ?? null}
+                onSelect={setProfileChoice}
+              />
+              {optionsProvider !== null ? (
+                <ProfileModelStatus
+                  theme={theme}
+                  provider={optionsProvider}
+                  missing={providerMissing}
+                  providers={providers}
+                  models={options.models}
+                />
+              ) : null}
+            </>
           )}
         </Card>
 
@@ -987,7 +1064,7 @@ function LaunchForm({
               disabled={blocker !== null}
               loading={launch.isPending}
               onPress={() => {
-                if (project && target && agent) launch.mutate({ project, target, agent });
+                if (project && target && agent) launch.mutate({ project, target, agent, markIssue });
               }}
             />
           )}

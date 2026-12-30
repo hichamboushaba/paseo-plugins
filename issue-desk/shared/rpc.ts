@@ -99,8 +99,9 @@ export const markInProgressRpc = defineRpc({
 export const inspectProjectGitRpc = defineRpc({
   name: "git.inspect-project",
   permissions: ["workspace.read"],
+  // The daemon looks up the project's folder itself, so a client can never point git at an arbitrary path.
   input: z.object({
-    rootPath: z.string().min(1),
+    projectId: z.string().min(1),
     branchName: z.string().default(""),
     linkedPrs: z.array(LinkedPrSchema).default([]),
   }),
@@ -110,10 +111,7 @@ export const inspectProjectGitRpc = defineRpc({
 export const matchProjectsToPrsRpc = defineRpc({
   name: "git.match-pr-projects",
   permissions: ["workspace.read"],
-  input: z.object({
-    prRepos: z.array(z.string()),
-    projects: z.array(z.object({ id: z.string(), rootPath: z.string() })),
-  }),
+  input: z.object({ prRepos: z.array(z.string()) }),
   output: z.object({
     matchedProjectIds: z.array(z.string()),
   }),
