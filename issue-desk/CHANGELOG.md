@@ -1,0 +1,20 @@
+# Changelog
+
+Versions match the npm package and the `issue-desk/v<version>` tags.
+
+## [Unreleased]
+
+## [0.1.0]
+
+### Added
+
+- An **Issue Desk** screen with Linear issues as a list or a board, search, assignee, team, cycle, and
+  label filters, sorting, and paging.
+- An issue page with the description, pull requests, parent, sub-issues, relations, and comments, and a
+  box to post a comment.
+- **Implement** and **Review**: start an agent from an issue in a new worktree, an open workspace, or
+  the project folder, with a Paseo agent profile or a provider and model of your choice.
+- Automatic repository selection from linked pull requests, label, project, and team rules, and the
+  last project used for a team.
+- Settings for the Linear connection, launch defaults, prompt templates, and per-repository
+  instructions and defaults.
