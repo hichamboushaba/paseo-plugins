@@ -8,7 +8,7 @@ Versions match the npm package and the `issue-desk/v<version>` tags.
 
 ### Added
 
-- An **Issue Desk** screen with Linear issues as a list or a board, search, assignee, team, cycle, and
+- A **Linear** screen (`issue-desk` plugin) with Linear issues as a list or a board, search, assignee, team, cycle, and
   label filters, sorting, and paging.
 - An issue page with the description, pull requests, parent, sub-issues, relations, and comments, and a
   box to post a comment.

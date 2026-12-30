@@ -117,7 +117,7 @@ function Onboarding({ theme }: { theme: PluginTheme }) {
       <View style={{ width: "100%", maxWidth: 480, alignSelf: "center" }}>
         <Card theme={theme} title="Connect Linear">
           <Muted theme={theme}>
-            Issue Desk reads your issues with a Linear personal API key. Create one in Linear under Settings, Security and access, then paste it here. It is stored on this Paseo host.
+            Connect with a Linear personal API key. Create one in Linear under Settings, Security and access, then paste it here. It is stored on this Paseo host.
           </Muted>
           <TextInput
             value={apiKey}
@@ -173,7 +173,7 @@ function Toolbar({
   const actions = (
     <View style={{ flexDirection: "row" }}>
       <IconButton theme={theme} icon="RefreshCw" label="Refresh" disabled={refreshing} onPress={onRefresh} />
-      <IconButton theme={theme} icon="Settings" label="Issue Desk settings" onPress={() => openSettings("connection")} />
+      <IconButton theme={theme} icon="Settings" label="Linear settings" onPress={() => openSettings("connection")} />
     </View>
   );
   return (
@@ -473,7 +473,7 @@ function IssueDesk({
               <ErrorBanner
                 theme={theme}
                 tone="warning"
-                message={`Could not read Issue Desk settings, so defaults are used: ${settings.error}`}
+                message={`Could not read Linear plugin settings, so defaults are used: ${settings.error}`}
               />
             ) : null}
             {catalog.isError ? (

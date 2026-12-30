@@ -37,7 +37,7 @@ Paseo plugins are trusted code. The client contribution runs in the app; the ser
 
 ## Connect Linear
 
-Open **Issue Desk** in the sidebar and paste a personal API key, which you can create in Linear under **Settings → Security & access**. You can also set `LINEAR_API_KEY` in the daemon's environment. **Settings → Plugins → Issue Desk → Connection** shows which key is in use and can delete a saved one.
+Open **Linear** in the sidebar and paste a personal API key, which you can create in Linear under **Settings → Security & access**. You can also set `LINEAR_API_KEY` in the daemon's environment. **Settings → Plugins → Linear → Connection** shows which key is in use and can delete a saved one.
 
 ## Browse issues
 
@@ -46,7 +46,7 @@ Open **Issue Desk** in the sidebar and paste a personal API key, which you can c
 - Filter by assignee, team, cycle, and label, sort by updated, priority, due, or created, and turn on **Show closed** for finished issues. The view, assignee, sort, and closed choices are saved.
 - The issue page shows the description, pull requests, parent, sub-issues, relations, and comments. You can post a comment from it.
 
-The Command Center also has **Open Issue Desk**.
+The Command Center also has **Open Linear**.
 
 ## Start an agent
 
