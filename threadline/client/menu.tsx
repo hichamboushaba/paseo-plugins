@@ -69,6 +69,9 @@ export interface RowMenuProps {
   onCommitGroupEdit: (groupId: string, value: GroupEditorValue) => void;
   onCopyBranch: (branch: string) => void;
   onCopyPath: (path: string) => void;
+  onMarkThreadRead: (thread: Thread) => void;
+  onMarkWorkspaceRead: (workspace: Workspace) => void;
+  onMarkWorkspaceUnread: (workspace: Workspace) => void;
   onPin: (threadKey: string) => void;
   onUnpin: (threadKey: string) => void;
   onNewThread: (rowKey: string) => void;
@@ -311,6 +314,9 @@ export function RowMenu({
   onCommitGroupEdit,
   onCopyBranch,
   onCopyPath,
+  onMarkThreadRead,
+  onMarkWorkspaceRead,
+  onMarkWorkspaceUnread,
   onPin,
   onUnpin,
   onNewThread,
@@ -399,6 +405,30 @@ export function RowMenu({
           const targetKey = row.key;
           onClose();
           setTimeout(() => onStartInlineRename(targetKey, target), 0);
+        }
+        return;
+      }
+      case "mark_read": {
+        if (row.kind === "thread") {
+          const thread = row.thread;
+          onClose();
+          onMarkThreadRead(thread);
+        } else if (row.kind === "workspace") {
+          const workspace = row.workspace;
+          onClose();
+          onMarkWorkspaceRead(workspace);
+        } else {
+          onClose();
+        }
+        return;
+      }
+      case "mark_unread": {
+        if (row.kind === "thread" || row.kind === "workspace") {
+          const workspace = row.workspace;
+          onClose();
+          onMarkWorkspaceUnread(workspace);
+        } else {
+          onClose();
         }
         return;
       }

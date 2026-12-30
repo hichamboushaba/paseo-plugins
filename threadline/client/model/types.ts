@@ -30,6 +30,7 @@ export interface Thread {
   attentionReason: "finished" | "error" | "permission" | null;
   createdAt: number;
   lastActivityAt: number;
+  updatedAt?: string;
   labels: Readonly<Record<string, string>>;
 }
 

@@ -30,6 +30,9 @@ import {
 import {
   archiveThread,
   archiveWorkspace,
+  clearThreadAttention,
+  clearWorkspaceAttention,
+  markWorkspaceUnread,
   removeProject,
   renameProject,
   renameThread,
@@ -53,6 +56,7 @@ import {
   collectCascadeArchivedKeys,
   getArchiveDecision,
   getMenuItems,
+  getRowReadState,
   type GetMenuItemsOptions,
 } from "./menu-items.js";
 import { RowMenu, type MenuState } from "./menu.js";
@@ -1058,6 +1062,12 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       if (!row) {
         return { canDrag, isSearching: reorderLocked, groups };
       }
+      const base: GetMenuItemsOptions = {
+        canDrag,
+        isSearching: reorderLocked,
+        groups,
+        ...getRowReadState(row, threadsRef.current, activeKeyRef.current),
+      };
       if (row.kind === "thread" && row.pinned && !row.isSubagent) {
         const visiblePinnedKeys = rowsListRef.current
           .filter(
@@ -1067,9 +1077,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
           .map((candidate) => candidate.thread.key);
         const idx = visiblePinnedKeys.indexOf(row.thread.key);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < visiblePinnedKeys.length - 1,
         };
@@ -1078,9 +1086,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const siblingKeys = getOrderScopeKeys(rowsListRef.current, row.order);
         const idx = siblingKeys.indexOf(row.order.key);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < siblingKeys.length - 1,
         };
@@ -1088,9 +1094,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       if (row.kind === "group") {
         const idx = currentLayout.groups.findIndex((g) => g.id === row.groupId);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < currentLayout.groups.length - 1,
         };
@@ -1102,14 +1106,12 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         );
         const idx = sectionProjects.findIndex((candidate) => candidate.entry === row.entry);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < sectionProjects.length - 1,
         };
       }
-      return { canDrag, isSearching: reorderLocked, groups };
+      return base;
     },
     [canDrag, reorderLocked],
   );
@@ -1622,6 +1624,43 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       edit((current) => pinThread(current, threadKey));
     },
     [edit],
+  );
+
+  const handleMarkThreadRead = useCallback(
+    (thread: Thread) => {
+      if (heldRef.current?.key === thread.key) {
+        heldRef.current = { key: thread.key, unread: false, state: "none" };
+      }
+      void clearThreadAttention({ paseo, thread, hosts: hostsRef.current }).then((r) => {
+        if (!r.ok) toast.error(r.error);
+      });
+    },
+    [paseo, toast],
+  );
+
+  const handleMarkWorkspaceRead = useCallback(
+    (workspace: Workspace) => {
+      const heldKey = heldRef.current?.key ?? null;
+      if (
+        heldKey !== null &&
+        threadsRef.current.some((t) => t.key === heldKey && t.workspaceKey === workspace.key)
+      ) {
+        heldRef.current = { key: heldKey, unread: false, state: "none" };
+      }
+      void clearWorkspaceAttention({ paseo, workspace, hosts: hostsRef.current }).then((r) => {
+        if (!r.ok) toast.error(r.error);
+      });
+    },
+    [paseo, toast],
+  );
+
+  const handleMarkWorkspaceUnread = useCallback(
+    (workspace: Workspace) => {
+      void markWorkspaceUnread({ paseo, workspace, hosts: hostsRef.current }).then((r) => {
+        if (!r.ok) toast.error(r.error);
+      });
+    },
+    [paseo, toast],
   );
 
   const handleUnpin = useCallback(
@@ -2477,7 +2516,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const menuRow = menu ? (rowsByKey.get(menu.rowKey) ?? null) : null;
   const menuOptions = useMemo(
     () => getMenuOptionsForRow(menuRow),
-    [getMenuOptionsForRow, menuRow, layout, displayedRows],
+    [getMenuOptionsForRow, menuRow, layout, displayedRows, threads, activeKey],
   );
   const menuRowLabel = menuRow ? getRowLabel(menuRow, pendingTitles, pendingProjectNames) : "";
 
@@ -2807,6 +2846,9 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         onCommitGroupEdit={handleEditGroup}
         onCopyBranch={handleCopyBranch}
         onCopyPath={handleCopyPath}
+        onMarkThreadRead={handleMarkThreadRead}
+        onMarkWorkspaceRead={handleMarkWorkspaceRead}
+        onMarkWorkspaceUnread={handleMarkWorkspaceUnread}
         onPin={handlePin}
         onUnpin={handleUnpin}
         onNewThread={handleNewThread}

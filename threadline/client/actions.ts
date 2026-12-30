@@ -105,6 +105,51 @@ export async function renameWorkspace(input: {
   }
 }
 
+async function runHostAction(
+  hostId: string,
+  hosts: readonly Host[],
+  run: () => Promise<void>,
+): Promise<ActionResult> {
+  const offline = offlineHostError(hostId, hosts);
+  if (offline) return { ok: false, error: offline };
+  try {
+    await run();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  }
+}
+
+export function markWorkspaceUnread(input: {
+  paseo: PluginPaseoApi;
+  workspace: Workspace;
+  hosts: readonly Host[];
+}): Promise<ActionResult> {
+  return runHostAction(input.workspace.hostId, input.hosts, () =>
+    input.paseo.workspaces.ref(input.workspace.ref).markUnread(),
+  );
+}
+
+export function clearThreadAttention(input: {
+  paseo: PluginPaseoApi;
+  thread: Thread;
+  hosts: readonly Host[];
+}): Promise<ActionResult> {
+  return runHostAction(input.thread.hostId, input.hosts, () =>
+    input.paseo.agents.ref(input.thread.ref).clearAttention(),
+  );
+}
+
+export function clearWorkspaceAttention(input: {
+  paseo: PluginPaseoApi;
+  workspace: Workspace;
+  hosts: readonly Host[];
+}): Promise<ActionResult> {
+  return runHostAction(input.workspace.hostId, input.hosts, () =>
+    input.paseo.workspaces.ref(input.workspace.ref).clearAttention(),
+  );
+}
+
 export async function archiveThread(input: {
   paseo: PluginPaseoApi;
   thread: Thread;

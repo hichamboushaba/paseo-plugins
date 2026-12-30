@@ -1,11 +1,13 @@
 import type { ProjectGroup } from "../shared/layout.js";
-import { isRunning } from "./model/threads.js";
+import { isRunning, mostUrgentState, threadState } from "./model/threads.js";
 import type { Row, Thread, Workspace } from "./model/types.js";
 
 const OPEN_AGENT_TAB_PREFIX = "paseo.open-agent-tab.";
 
 export type MenuItemId =
   | "rename"
+  | "mark_read"
+  | "mark_unread"
   | "pin"
   | "unpin"
   | "new_thread"
@@ -44,6 +46,74 @@ export interface GetMenuItemsOptions {
   groups?: readonly Pick<ProjectGroup, "id" | "name">[];
   canMoveUp?: boolean;
   canMoveDown?: boolean;
+  canMarkRead?: boolean;
+  canMarkUnread?: boolean;
+}
+
+export interface RowReadState {
+  canMarkRead: boolean;
+  canMarkUnread: boolean;
+}
+
+/** Matches Paseo's `workspace.mark_unread.request` candidate selection. */
+function pickMarkUnreadCandidate(workspaceKey: string, threads: readonly Thread[]): Thread | null {
+  const byKey = new Map(threads.map((t) => [t.key, t]));
+  const candidates = threads.filter((t) => {
+    if (t.background || t.workspaceKey !== workspaceKey) return false;
+    if (t.status !== "idle" && t.status !== "closed" && t.status !== "error") return false;
+    if (t.requiresAttention || t.hasPendingPermission === true || t.attentionReason === "permission") {
+      return false;
+    }
+    const parent = t.parentKey !== null ? byKey.get(t.parentKey) : undefined;
+    return parent === undefined || parent.workspaceKey !== t.workspaceKey;
+  });
+  if (candidates.length === 0) return null;
+  candidates.sort((left, right) => {
+    const timeDelta =
+      left.updatedAt !== undefined && right.updatedAt !== undefined
+        ? right.updatedAt.localeCompare(left.updatedAt)
+        : right.lastActivityAt - left.lastActivityAt;
+    return timeDelta || left.id.localeCompare(right.id);
+  });
+  return candidates[0];
+}
+
+export function getRowReadState(
+  row: Row | null,
+  threads: readonly Thread[],
+  activeKey: string | null,
+): RowReadState {
+  if (!row) return { canMarkRead: false, canMarkUnread: false };
+
+  if (row.kind === "thread") {
+    if (row.isSubagent) return { canMarkRead: false, canMarkUnread: false };
+    if (row.state === "unread" || row.state === "failed") {
+      return { canMarkRead: true, canMarkUnread: false };
+    }
+    const canMarkUnread =
+      row.state === "none" &&
+      !row.selected &&
+      row.thread.key !== activeKey &&
+      pickMarkUnreadCandidate(row.workspace.key, threads)?.key === row.thread.key;
+    return { canMarkRead: false, canMarkUnread };
+  }
+
+  if (row.kind === "workspace" && !row.empty) {
+    const topLevel = threads.filter(
+      (t) => !t.background && t.workspaceKey === row.workspace.key && t.parentKey === null,
+    );
+    if (topLevel.length === 0) return { canMarkRead: false, canMarkUnread: false };
+    const wsState = mostUrgentState(topLevel.map((t) => threadState(t, false)));
+    if (wsState === "unread" || wsState === "failed") {
+      return { canMarkRead: true, canMarkUnread: false };
+    }
+    if (wsState === "none") {
+      const candidate = pickMarkUnreadCandidate(row.workspace.key, threads);
+      return { canMarkRead: false, canMarkUnread: candidate !== null && candidate.key !== activeKey };
+    }
+  }
+
+  return { canMarkRead: false, canMarkUnread: false };
 }
 
 export type ArchiveDecision =
@@ -81,6 +151,16 @@ function copyItems(workspace: Workspace): MenuItem[] {
   return items;
 }
 
+function readStateItems(options: GetMenuItemsOptions): MenuItem[] {
+  if (options.canMarkRead) {
+    return [{ id: "mark_read", label: "Mark as read", icon: "CircleCheck" }];
+  }
+  if (options.canMarkUnread) {
+    return [{ id: "mark_unread", label: "Mark as unread", icon: "CircleDot" }];
+  }
+  return [];
+}
+
 export function getMenuItems(row: Row, options: GetMenuItemsOptions): MenuItem[] {
   switch (row.kind) {
     case "thread": {
@@ -92,6 +172,7 @@ export function getMenuItems(row: Row, options: GetMenuItemsOptions): MenuItem[]
       }
       const items: MenuItem[] = [
         { id: "rename", label: "Rename", icon: "Pencil" },
+        ...readStateItems(options),
         row.pinned
           ? { id: "unpin", label: "Unpin", icon: "PinOff" }
           : { id: "pin", label: "Pin", icon: "Pin" },
@@ -107,6 +188,7 @@ export function getMenuItems(row: Row, options: GetMenuItemsOptions): MenuItem[]
     case "workspace": {
       const items: MenuItem[] = [
         { id: "rename", label: "Rename workspace", icon: "Pencil" },
+        ...readStateItems(options),
         { id: "new_thread", label: "New thread", icon: "Plus" },
         ...copyItems(row.workspace),
         { id: "archive_workspace", label: "Archive workspace", icon: "Archive", danger: true },

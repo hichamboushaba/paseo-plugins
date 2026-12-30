@@ -2,6 +2,17 @@
 
 Versions match the npm package and the `threadline/v<version>` tags.
 
+## Unreleased
+
+### Added
+
+- **Mark as unread** and **Mark as read** in the row menu for threads and workspaces, backed by
+  Paseo's native read state.
+
+### Changed
+
+- Requires Paseo 0.23.0 or later.
+
 ## 0.2.1 - 2026-12-30
 
 ### Changed
