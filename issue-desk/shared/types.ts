@@ -44,6 +44,7 @@ export const IssueTeamSchema = z.object({
   id: z.string(),
   key: z.string(),
   name: z.string(),
+  isMember: z.boolean().optional(),
 });
 export type IssueTeam = z.infer<typeof IssueTeamSchema>;
 
@@ -174,6 +175,12 @@ export const FilterCatalogSchema = z.object({
   labels: z.array(CatalogLabelSchema),
 });
 export type FilterCatalog = z.infer<typeof FilterCatalogSchema>;
+
+export const TeamFacetsSchema = z.object({
+  cycles: z.array(CatalogCycleSchema),
+  labels: z.array(CatalogLabelSchema),
+});
+export type TeamFacets = z.infer<typeof TeamFacetsSchema>;
 
 export const ProjectGitInfoSchema = z.object({
   isGitRepo: z.boolean(),

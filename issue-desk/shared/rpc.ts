@@ -9,6 +9,7 @@ import {
   LinkedPrSchema,
   ProjectGitInfoSchema,
   SORT_FIELDS,
+  TeamFacetsSchema,
 } from "./types.js";
 
 export const connectionStatusRpc = defineRpc({
@@ -46,6 +47,13 @@ export const listCatalogRpc = defineRpc({
   permissions: ["workspace.read"],
   input: z.object({}),
   output: FilterCatalogSchema,
+});
+
+export const teamFacetsRpc = defineRpc({
+  name: "linear.team.facets",
+  permissions: ["workspace.read"],
+  input: z.object({ teamId: z.string().min(1) }),
+  output: TeamFacetsSchema,
 });
 
 export const listIssuesRpc = defineRpc({

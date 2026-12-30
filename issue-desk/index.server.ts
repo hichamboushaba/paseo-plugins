@@ -1,7 +1,15 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import path from "node:path";
 import { CredentialStore } from "./server/credentials.js";
-import { fetchCatalog, fetchIssueDetail, fetchIssues, fetchViewer, createComment, transitionToInProgress } from "./server/linear.js";
+import {
+  fetchCatalog,
+  fetchIssueDetail,
+  fetchIssues,
+  fetchTeamFacets,
+  fetchViewer,
+  createComment,
+  transitionToInProgress,
+} from "./server/linear.js";
 import { inspectProjectGit, matchProjectsToPrs } from "./server/git.js";
 import { issueDeskSettings } from "./shared/settings.js";
 import {
@@ -15,6 +23,7 @@ import {
   markInProgressRpc,
   matchProjectsToPrsRpc,
   saveApiKeyRpc,
+  teamFacetsRpc,
 } from "./shared/rpc.js";
 
 /** Project folders come from the caller's own project list, so the caller cannot name an arbitrary path. */
@@ -64,6 +73,8 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(listCatalogRpc, async () => fetchCatalog(await requireApiKey()));
+
+  server.handle(teamFacetsRpc, async ({ teamId }) => fetchTeamFacets(await requireApiKey(), teamId));
 
   server.handle(listIssuesRpc, async (input) => fetchIssues(await requireApiKey(), input));
 

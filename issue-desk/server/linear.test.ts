@@ -3,8 +3,10 @@ import { describe, it } from "node:test";
 import {
   LinearApiError,
   createComment,
+  fetchCatalog,
   fetchIssueDetail,
   fetchIssues,
+  fetchTeamFacets,
   parseGitHubPrUrl,
   transitionToInProgress,
   type IssueListFilters,
@@ -483,5 +485,145 @@ describe("transitionToInProgress", () => {
       stateName: null,
       warning: "Linear rejected the API key",
     });
+  });
+});
+
+const noMorePages = { hasNextPage: false, endCursor: null };
+
+function pageOf<T>(nodes: T[], endCursor: string | null = null) {
+  return { nodes, pageInfo: endCursor ? { hasNextPage: true, endCursor } : noMorePages };
+}
+
+function catalogCycle(id: string, number: number) {
+  return { id, number, name: null, isActive: true, isNext: false, isPrevious: false, startsAt: null, endsAt: null };
+}
+
+function memberTeam(id: string, key: string, name: string, cycles: ReturnType<typeof catalogCycle>[] = []) {
+  return { team: { id, key, name, cycles: pageOf(cycles) } };
+}
+
+function callsFor(calls: Call[], operation: string): Call[] {
+  return calls.filter((call) => call.query.includes(operation));
+}
+
+describe("fetchCatalog", () => {
+  it("reads every team page and lists member teams first, each group sorted by name", async () => {
+    const { options, calls } = fakeLinear((call) => {
+      if (call.query.includes("IssueDeskCatalogViewer")) {
+        return {
+          data: {
+            viewer: {
+              id: "u-1",
+              name: "hicham",
+              displayName: "Hicham",
+              teamMemberships: pageOf([memberTeam("t-b", "BBB", "Beta", [catalogCycle("c-b", 2)]), memberTeam("t-a", "AAA", "Alpha")]),
+            },
+          },
+        };
+      }
+      if (call.query.includes("IssueDeskCatalogTeams")) {
+        return call.variables.after === null
+          ? { data: { teams: pageOf([{ id: "t-z", key: "ZZZ", name: "Zeta" }, { id: "t-b", key: "BBB", name: "Beta" }], "p2") } }
+          : { data: { teams: pageOf([{ id: "t-g", key: "GGG", name: "Gamma" }, { id: "t-a", key: "AAA", name: "Alpha" }]) } };
+      }
+      return { data: { issueLabels: pageOf([]) } };
+    });
+
+    const catalog = await fetchCatalog("lin_test_key", options);
+
+    assert.deepEqual(
+      catalog.teams.map((team) => [team.name, team.isMember]),
+      [
+        ["Alpha", true],
+        ["Beta", true],
+        ["Gamma", false],
+        ["Zeta", false],
+      ],
+    );
+    assert.deepEqual(
+      callsFor(calls, "IssueDeskCatalogTeams").map((call) => call.variables.after),
+      [null, "p2"],
+    );
+    assert.deepEqual(catalog.cycles, [{ ...catalogCycle("c-b", 2), teamId: "t-b", teamKey: "BBB" }]);
+    assert.deepEqual(catalog.viewer, { id: "u-1", name: "hicham", displayName: "Hicham" });
+  });
+
+  it("lists a member team even when the paged team list leaves it out", async () => {
+    const { options } = fakeLinear((call) => {
+      if (call.query.includes("IssueDeskCatalogViewer")) {
+        return { data: { viewer: { id: "u-1", name: "h", displayName: "H", teamMemberships: pageOf([memberTeam("t-d", "DDD", "Delta")]) } } };
+      }
+      if (call.query.includes("IssueDeskCatalogTeams")) {
+        return { data: { teams: pageOf([{ id: "t-z", key: "ZZZ", name: "Zeta" }]) } };
+      }
+      return { data: { issueLabels: pageOf([]) } };
+    });
+
+    const catalog = await fetchCatalog("lin_test_key", options);
+
+    assert.deepEqual(
+      catalog.teams.map((team) => [team.name, team.isMember]),
+      [
+        ["Delta", true],
+        ["Zeta", false],
+      ],
+    );
+  });
+
+  it("stops reading workspace labels at the page cap when Linear keeps reporting more", async () => {
+    const { options, calls } = fakeLinear((call) => {
+      if (call.query.includes("IssueDeskCatalogViewer")) {
+        return { data: { viewer: { id: "u-1", name: "h", displayName: "H", teamMemberships: pageOf([]) } } };
+      }
+      if (call.query.includes("IssueDeskCatalogTeams")) return { data: { teams: pageOf([]) } };
+      const n = callsFor(calls, "IssueDeskCatalogLabels").length;
+      return { data: { issueLabels: pageOf([{ id: `l-${n}`, name: `Label ${n}`, color: "#000", team: null }], "more") } };
+    });
+
+    const catalog = await fetchCatalog("lin_test_key", options);
+
+    assert.equal(callsFor(calls, "IssueDeskCatalogLabels").length, 4);
+    assert.equal(catalog.labels.length, 4);
+    assert.ok(catalog.labels.every((label) => label.teamId === null));
+  });
+});
+
+describe("fetchTeamFacets", () => {
+  it("returns the team's cycles and reads every page of its labels, sorted by name", async () => {
+    const { options, calls } = fakeLinear((call) => {
+      if (call.variables.after === null) {
+        return {
+          data: {
+            team: {
+              id: "t-c",
+              key: "CCC",
+              cycles: pageOf([catalogCycle("c-1", 3)]),
+              labels: pageOf([{ id: "l-2", name: "Bug", color: "#f00" }], "p2"),
+            },
+          },
+        };
+      }
+      return { data: { team: { id: "t-c", key: "CCC", cycles: pageOf([]), labels: pageOf([{ id: "l-1", name: "API", color: "#0f0" }]) } } };
+    });
+
+    const facets = await fetchTeamFacets("lin_test_key", "t-c", options);
+
+    assert.deepEqual(
+      calls.map((call) => call.variables),
+      [
+        { id: "t-c", after: null },
+        { id: "t-c", after: "p2" },
+      ],
+    );
+    assert.deepEqual(facets.cycles, [{ ...catalogCycle("c-1", 3), teamId: "t-c", teamKey: "CCC" }]);
+    assert.deepEqual(facets.labels, [
+      { id: "l-1", name: "API", color: "#0f0", teamId: "t-c" },
+      { id: "l-2", name: "Bug", color: "#f00", teamId: "t-c" },
+    ]);
+  });
+
+  it("reports a team that Linear does not return", async () => {
+    const { options } = fakeLinear(() => ({ data: { team: null } }));
+    await assert.rejects(fetchTeamFacets("lin_test_key", "t-missing", options), /Linear team not found/);
   });
 });

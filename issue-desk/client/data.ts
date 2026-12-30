@@ -6,6 +6,7 @@ import {
   getIssueDetailRpc,
   listCatalogRpc,
   saveApiKeyRpc,
+  teamFacetsRpc,
 } from "../shared/rpc.js";
 import { issueDeskSettings, type IssueDeskSettings } from "../shared/settings.js";
 
@@ -75,6 +76,16 @@ export function useClearApiKey() {
 export function useCatalog() {
   const listCatalog = useRpc(listCatalogRpc);
   return useQuery({ queryKey: [ROOT_KEY, "catalog"], queryFn: () => listCatalog({}), staleTime: 5 * 60_000 });
+}
+
+export function useTeamFacets(teamId: string | null) {
+  const getFacets = useRpc(teamFacetsRpc);
+  return useQuery({
+    queryKey: [ROOT_KEY, "team-facets", teamId],
+    queryFn: () => getFacets({ teamId: teamId ?? "" }),
+    enabled: Boolean(teamId),
+    staleTime: 5 * 60_000,
+  });
 }
 
 export function useIssueDetail(id: string) {

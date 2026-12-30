@@ -15,6 +15,7 @@ import {
   useIssueDeskSettings,
   type IssueDeskSettingsHandle,
   useSaveApiKey,
+  useTeamFacets,
 } from "./data.js";
 import { cycleLabel, errorMessage } from "./helpers.js";
 import { IssueDetailView } from "./issue-detail.js";
@@ -226,6 +227,11 @@ function Toolbar({
   );
 }
 
+/** Joins lists and keeps one entry per id; a later list wins when ids repeat. */
+function mergeById<T extends { id: string }>(...lists: T[][]): T[] {
+  return [...new Map(lists.flat().map((item) => [item.id, item])).values()];
+}
+
 function FilterBar({
   theme,
   catalog,
@@ -246,8 +252,12 @@ function FilterBar({
   onClear: () => void;
 }) {
   const { teamId } = filters;
-  const teamCycles = teamId ? (catalog?.cycles ?? []).filter((cycle) => cycle.teamId === teamId) : [];
-  const labels = (catalog?.labels ?? []).filter((label) => !teamId || !label.teamId || label.teamId === teamId);
+  // The catalog covers the viewer's teams and workspace labels. Picking any other team loads its own cycles and labels.
+  const facets = useTeamFacets(teamId);
+  const cycles = mergeById(catalog?.cycles ?? [], facets.data?.cycles ?? []);
+  const allLabels = mergeById(catalog?.labels ?? [], facets.data?.labels ?? []);
+  const teamCycles = teamId ? cycles.filter((cycle) => cycle.teamId === teamId) : [];
+  const labels = allLabels.filter((label) => !teamId || !label.teamId || label.teamId === teamId);
   return (
     <ScrollView
       horizontal
@@ -262,11 +272,15 @@ function FilterBar({
         defaultValue={ANY}
         options={[
           { value: ANY, label: "All teams" },
-          ...(catalog?.teams ?? []).map((team) => ({ value: team.id, label: team.name, detail: team.key })),
+          ...(catalog?.teams ?? []).map((team) => ({
+            value: team.id,
+            label: team.name,
+            detail: team.isMember ? `Your team · ${team.key}` : team.key,
+          })),
         ]}
         onChange={(value) => {
           const nextTeam = value === ANY ? null : value;
-          const labelTeam = catalog?.labels.find((label) => label.id === filters.labelId)?.teamId;
+          const labelTeam = allLabels.find((label) => label.id === filters.labelId)?.teamId;
           onFiltersChange({
             teamId: nextTeam,
             // A specific cycle or a team label finds nothing in another team.
