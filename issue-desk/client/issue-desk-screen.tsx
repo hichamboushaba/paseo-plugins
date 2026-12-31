@@ -1,7 +1,7 @@
 import { type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
-import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { listIssuesRpc } from "../shared/rpc.js";
 import type { IssueDeskSettings } from "../shared/settings.js";
@@ -72,12 +72,22 @@ function useDebounced(value: string, delay: number): string {
 function useViewPreferences(settings: IssueDeskSettingsHandle) {
   const [local, setLocal] = useState<UiSettings | null>(null);
   const [unsaved, setUnsaved] = useState<UiSettings | null>(null);
+  const toast = useToast();
   const { canSave, update } = settings;
+  // The last snapshot sent. A failed save is not retried on its own, or each failure would start another save; the next change retries.
+  const attempted = useRef<UiSettings | null>(null);
   useEffect(() => {
-    if (!unsaved || !canSave) return;
-    setUnsaved(null);
-    void update((current) => ({ ...current, ui: unsaved }));
-  }, [unsaved, canSave, update]);
+    if (!unsaved || !canSave || attempted.current === unsaved) return;
+    attempted.current = unsaved;
+    void update((current) => ({ ...current, ui: unsaved })).then((ok) => {
+      if (ok) {
+        // Keep a change made while this save was running, so it saves next.
+        setUnsaved((pending) => (pending === unsaved ? null : pending));
+      } else {
+        toast.error("Could not save view settings. Make another change to try again.");
+      }
+    });
+  }, [unsaved, canSave]);
   const ui = local ?? settings.values.ui;
   const change = (patch: Partial<UiSettings>) => {
     const next = { ...ui, ...patch };

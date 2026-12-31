@@ -115,16 +115,20 @@ export const RELATIVE_CYCLES: readonly { value: string; label: string }[] = [
   { value: "none", label: "No cycle" },
 ];
 
-/** The filters after switching teams. A specific cycle or another team's label finds nothing in the new team. */
+/**
+ * The filters after switching teams. A specific cycle finds nothing in the new team. A label stays only when it is
+ * workspace-wide, or belongs to the chosen team. `undefined` means the label's team is not known yet, so it is dropped.
+ */
 export function filtersForTeam(
   teamId: string | null,
   current: { cycle: string; labelId: string | null },
   labelTeamId: string | null | undefined,
 ): { teamId: string | null; cycle: string; labelId: string | null } {
+  const labelFits = teamId === null ? labelTeamId === null : labelTeamId === null || labelTeamId === teamId;
   return {
     teamId,
     cycle: RELATIVE_CYCLES.some((cycle) => cycle.value === current.cycle) ? current.cycle : ANY,
-    labelId: teamId && labelTeamId && labelTeamId !== teamId ? null : current.labelId,
+    labelId: labelFits ? current.labelId : null,
   };
 }
 

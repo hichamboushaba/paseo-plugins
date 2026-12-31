@@ -104,10 +104,19 @@ export function useUpdateIssue() {
   const toast = useToast();
   return useMutation({
     mutationFn: (change: { issueId: string; stateId?: string; assigneeId?: string | null }) => updateIssue(change),
-    onSuccess: async ({ state, assignee }, { issueId }) => {
+    onSuccess: async (updated, variables) => {
       // A load that started before the change would put the old values back.
-      await queryClient.cancelQueries({ queryKey: issueDetailKey(issueId) });
-      queryClient.setQueryData<IssueDetail>(issueDetailKey(issueId), (issue) => issue && { ...issue, state, assignee });
+      await queryClient.cancelQueries({ queryKey: issueDetailKey(variables.issueId) });
+      // Patch only the field this change sent, so a status change and an assignee change in flight do not overwrite each other.
+      queryClient.setQueryData<IssueDetail>(issueDetailKey(variables.issueId), (issue) =>
+        issue
+          ? {
+              ...issue,
+              ...(variables.stateId !== undefined ? { state: updated.state } : {}),
+              ...(variables.assigneeId !== undefined ? { assignee: updated.assignee } : {}),
+            }
+          : issue,
+      );
       void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
       // Every open detail, because a parent issue lists this one with its status and assignee.
       void queryClient.invalidateQueries({ queryKey: DETAIL_KEY });

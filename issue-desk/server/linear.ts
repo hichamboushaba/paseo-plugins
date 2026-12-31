@@ -195,7 +195,19 @@ const TEAM_FACETS_QUERY = `
       id key
       cycles(first: 10, ${CYCLE_FILTER}) { nodes { ${CYCLE_FIELDS} } }
       states(first: 100) { nodes { id name type color position } }
-      members(first: 100) { nodes { id name displayName active } }
+      members(first: 100, filter: { active: { eq: true } }) { nodes { id name displayName active } }
+      labels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after) {
+        nodes { id name color }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+`;
+
+// Later label pages only; cycles, states, and members are already read from the first page.
+const TEAM_LABELS_QUERY = `
+  query IssueDeskTeamLabels($id: String!, $after: String) {
+    team(id: $id) {
       labels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after) {
         nodes { id name color }
         pageInfo { hasNextPage endCursor }
@@ -250,7 +262,6 @@ const ISSUE_UPDATE_MUTATION = `
   mutation IssueDeskIssueUpdate($id: String!, $input: IssueUpdateInput!) {
     issueUpdate(id: $id, input: $input) {
       success
-      issue { id state { name } }
     }
   }
 `;
@@ -491,33 +502,41 @@ export async function fetchCatalog(apiKey: string, options: LinearOptions = {}):
   return { viewer: { id, name, displayName }, teams, cycles, labels };
 }
 
-/** Cycles and team-scoped labels for one team, fetched when the user picks that team. */
+/**
+ * A team's cycles, workflow states, active members, and team-scoped labels, fetched when the user picks that team.
+ * Cycles, states, and members come from the first page only; later pages read labels alone.
+ */
 export async function fetchTeamFacets(
   apiKey: string,
   teamId: string,
   options: LinearOptions = {},
 ): Promise<TeamFacets> {
-  // Cycles, states, and members are read with the first page only; the holder keeps them out of the closure's type narrowing.
+  // The holder keeps first-page fields out of the closure's type narrowing.
   const found = { key: "", cycles: [] as RawCycle[], states: [] as RawState[], members: [] as RawMember[] };
   const labelNodes = await readAllPages(
     async (after) => {
-      const data = await request<{
-        team: {
-          id: string;
-          key: string;
-          cycles: Connection<RawCycle>;
-          states: Connection<RawState>;
-          members: Connection<RawMember>;
-          labels: Page<{ id: string; name: string; color: string }>;
-        } | null;
-      }>(apiKey, TEAM_FACETS_QUERY, { id: teamId, after }, options);
-      if (!data.team) throw new LinearApiError("Linear team not found", null);
-      found.key = data.team.key;
       if (after === null) {
+        const data = await request<{
+          team: {
+            id: string;
+            key: string;
+            cycles: Connection<RawCycle>;
+            states: Connection<RawState>;
+            members: Connection<RawMember>;
+            labels: Page<{ id: string; name: string; color: string }>;
+          } | null;
+        }>(apiKey, TEAM_FACETS_QUERY, { id: teamId, after }, options);
+        if (!data.team) throw new LinearApiError("Linear team not found", null);
+        found.key = data.team.key;
         found.cycles = data.team.cycles.nodes;
         found.states = data.team.states.nodes;
         found.members = data.team.members.nodes;
+        return data.team.labels;
       }
+      const data = await request<{
+        team: { labels: Page<{ id: string; name: string; color: string }> } | null;
+      }>(apiKey, TEAM_LABELS_QUERY, { id: teamId, after }, options);
+      if (!data.team) throw new LinearApiError("Linear team not found", null);
       return data.team.labels;
     },
     CATALOG_LABEL_MAX_PAGES,

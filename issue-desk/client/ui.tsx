@@ -62,7 +62,9 @@ function RaisedFill({ theme }: { theme: PluginTheme }) {
 
 function useHover() {
   const [hovered, setHovered] = useState(false);
-  return { hovered, handlers: { onHoverIn: () => setHovered(true), onHoverOut: () => setHovered(false) } };
+  // A press can open a modal or switch views before the pointer leaves, so the tint is cleared on press.
+  const reset = () => setHovered(false);
+  return { hovered, reset, handlers: { onHoverIn: () => setHovered(true), onHoverOut: reset } };
 }
 
 /** The box of an input. A View takes only these, so text styles stay out of it. */
@@ -937,7 +939,7 @@ export function ValueButton({
   saving: boolean;
   onPress: () => void;
 }) {
-  const { hovered, handlers } = useHover();
+  const { hovered, reset, handlers } = useHover();
   return (
     <Pressable
       accessibilityRole="button"
@@ -946,7 +948,10 @@ export function ValueButton({
       accessibilityState={{ disabled: saving, busy: saving }}
       disabled={saving}
       hitSlop={8}
-      onPress={onPress}
+      onPress={() => {
+        reset();
+        onPress();
+      }}
       {...handlers}
       style={({ pressed }) => ({
         flexShrink: 1,
@@ -1088,7 +1093,7 @@ export function IssueCard({
   onPress: () => void;
 }) {
   const sz = sizes(theme);
-  const { hovered, handlers } = useHover();
+  const { hovered, reset, handlers } = useHover();
   const prs = issue.linkedPrs;
   const prText = prs.length === 1 && prs[0].number !== null ? `#${prs[0].number}` : String(prs.length);
   const assignee = issue.assignee?.displayName ?? "Unassigned";
@@ -1097,7 +1102,10 @@ export function IssueCard({
       accessibilityRole="button"
       accessibilityLabel={`${issue.identifier}, ${issue.title}, ${issue.state.name}, ${assignee}`}
       accessibilityState={{ selected }}
-      onPress={onPress}
+      onPress={() => {
+        reset();
+        onPress();
+      }}
       {...handlers}
       style={({ pressed }) => ({
         gap: 8,
@@ -1166,7 +1174,7 @@ export function IssueCard({
         </View>
         <Text
           numberOfLines={1}
-          style={{ maxWidth: 130, color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: 22 }}
+          style={{ maxWidth: 130, color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}
         >
           {assignee}
         </Text>

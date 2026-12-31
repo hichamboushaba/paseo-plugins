@@ -113,7 +113,7 @@ export const updateIssueRpc = defineRpc({
     .object({
       issueId: z.string().min(1),
       stateId: z.string().min(1).optional(),
-      assigneeId: z.string().nullable().optional(),
+      assigneeId: z.string().min(1).nullable().optional(),
     })
     .refine((value) => value.stateId !== undefined || value.assigneeId !== undefined, {
       message: "Provide stateId or assigneeId",

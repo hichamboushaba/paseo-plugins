@@ -450,7 +450,7 @@ export function IssueDetailView({
           borderBottomColor: theme.colors.border,
         }}
       >
-        <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}>
           {onBack ? <IconButton theme={theme} icon="ArrowLeft" label="Back" onPress={onBack} /> : null}
           {issue ? (
             <>
@@ -509,7 +509,7 @@ export function IssueDetailView({
           <IssueBody theme={theme} compact={compact} issue={issue} onOpenIssue={onOpenIssue} />
         </ScrollView>
       ) : detail.isError ? (
-        <View style={{ padding: 16 }}>
+        <View style={{ flex: 1, padding: 16 }}>
           <ErrorBanner
             theme={theme}
             message={`Could not load this issue: ${errorMessage(detail.error)}`}

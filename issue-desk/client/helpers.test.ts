@@ -146,8 +146,24 @@ describe("filtersForTeam", () => {
     });
   });
 
-  it("keeps a team's label when all teams are shown", () => {
-    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, "t1").labelId, "l1");
+  it("keeps a label that belongs to the chosen team", () => {
+    assert.equal(filtersForTeam("t1", { cycle: "any", labelId: "l1" }, "t1").labelId, "l1");
+  });
+
+  it("drops a label whose team is not known yet when switching to a team", () => {
+    assert.equal(filtersForTeam("t2", { cycle: "any", labelId: "l1" }, undefined).labelId, null);
+  });
+
+  it("drops a team's label when switching to Any", () => {
+    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, "t1").labelId, null);
+  });
+
+  it("keeps a workspace label when switching to Any", () => {
+    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, null).labelId, "l1");
+  });
+
+  it("drops a label whose team is not known yet when switching to Any", () => {
+    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, undefined).labelId, null);
   });
 });
 

@@ -623,7 +623,7 @@ describe("fetchTeamFacets", () => {
           },
         };
       }
-      return { data: { team: { id: "t-c", key: "CCC", cycles: pageOf([]), labels: pageOf([{ id: "l-1", name: "API", color: "#0f0" }]) } } };
+      return { data: { team: { labels: pageOf([{ id: "l-1", name: "API", color: "#0f0" }]) } } };
     });
 
     const facets = await fetchTeamFacets("lin_test_key", "t-c", options);
@@ -635,6 +635,12 @@ describe("fetchTeamFacets", () => {
         { id: "t-c", after: "p2" },
       ],
     );
+    const [firstPage, secondPage] = calls;
+    assert.ok(firstPage.query.includes("IssueDeskTeamFacets"));
+    assert.ok(secondPage.query.includes("IssueDeskTeamLabels"));
+    for (const field of ["cycles", "states", "members"]) {
+      assert.ok(!secondPage.query.includes(field), `page 2 should not select ${field}`);
+    }
     assert.deepEqual(facets.cycles, [{ ...catalogCycle("c-1", 3), teamId: "t-c", teamKey: "CCC" }]);
     assert.deepEqual(facets.labels, [
       { id: "l-1", name: "API", color: "#0f0", teamId: "t-c" },
@@ -679,7 +685,7 @@ describe("fetchTeamFacets", () => {
   });
 
   it("lists only active members once each, sorted by display name", async () => {
-    const { options } = fakeLinear(() => ({
+    const { options, calls } = fakeLinear(() => ({
       data: {
         team: {
           id: "t-c",
@@ -699,6 +705,7 @@ describe("fetchTeamFacets", () => {
 
     const facets = await fetchTeamFacets("lin_test_key", "t-c", options);
 
+    assert.ok(calls[0].query.includes("members(first: 100, filter: { active: { eq: true } })"));
     assert.deepEqual(facets.members, [
       { id: "u-a", name: "ana", displayName: "Ana" },
       { id: "u-z", name: "zed", displayName: "Zed" },
