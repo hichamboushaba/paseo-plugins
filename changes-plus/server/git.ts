@@ -183,11 +183,22 @@ async function mergeBaseOf(root: string, a: string, b: string): Promise<string |
   }
 }
 
+function shortRefName(ref: string): string {
+  if (ref.startsWith("refs/remotes/")) return ref.slice("refs/remotes/".length);
+  if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
+  return ref;
+}
+
 async function resolveBase(root: string, baseBranch: string | null): Promise<{ label: string; sha: string } | null> {
-  const provided = baseBranch ? [baseBranch, ...(baseBranch.startsWith("origin/") ? [] : [`origin/${baseBranch}`])] : [];
+  const provided = baseBranch
+    ? [
+        baseBranch,
+        ...(baseBranch.startsWith("origin/") || baseBranch.startsWith("refs/") ? [] : [`origin/${baseBranch}`]),
+      ]
+    : [];
   for (const name of [...provided, "origin/HEAD", "main", "master"]) {
     const sha = await resolveCommit(root, name);
-    if (sha !== null) return { label: name, sha };
+    if (sha !== null) return { label: shortRefName(name), sha };
   }
   return null;
 }

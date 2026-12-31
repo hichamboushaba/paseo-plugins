@@ -240,6 +240,19 @@ describe("getDiff files", () => {
     assert.deepEqual(result.files.map((file) => file.path), ["a.txt"]);
     await assert.rejects(fs.access(path.join(dir, "x")));
   });
+
+  test("shortens refs/remotes/ and refs/heads/ in baseBranch and baseLabel", async () => {
+    const dir = await tempRepo();
+    await write(dir, "a.txt", "one\n");
+    await commitAll(dir, "first");
+    await sh(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const remoteResult = await getDiff(dir, "refs/remotes/origin/main", { kind: "base" });
+    assert.equal(remoteResult.baseBranch, "origin/main");
+    assert.equal(remoteResult.baseLabel, "origin/main");
+    const headResult = await getDiff(dir, "refs/heads/main", { kind: "base" });
+    assert.equal(headResult.baseBranch, "main");
+    assert.equal(headResult.baseLabel, "main");
+  });
 });
 
 describe("safePath", () => {
