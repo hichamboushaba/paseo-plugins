@@ -52,7 +52,6 @@ const SAFE_GIT_BRANCH_FLAGS = new Set([
 ]);
 
 const UNSAFE_GIT_FLAGS = new Set([
-  "-o",
   "--output",
   "--ext-diff",
   "--textconv",
@@ -60,55 +59,207 @@ const UNSAFE_GIT_FLAGS = new Set([
   "--upload-pack",
   "--no-index",
   "--config",
+  "--git-dir",
+  "--work-tree",
+  "--paginate",
 ]);
 
-const UNSAFE_FIND_FLAGS = new Set([
-  "-exec",
-  "-execdir",
-  "-ok",
-  "-okdir",
-  "-delete",
-  "-fprint",
-  "-fprint0",
-  "-fprintf",
-  "-fls",
+const GIT_SUBCOMMANDS_ALLOWING_SHORT_O = new Set(["ls-files", "grep"]);
+
+interface FlagAllowlist {
+  shortBool: string;
+  shortValue?: string;
+  shortPath?: string;
+  longBool: ReadonlySet<string>;
+  longValue?: ReadonlySet<string>;
+  longPath?: ReadonlySet<string>;
+}
+
+const SIMPLE_CMD_FLAGS: Record<"ls" | "cat" | "head" | "tail" | "wc", FlagAllowlist> = {
+  ls: {
+    shortBool: "aA1lhrStRFdp",
+    longBool: new Set(["--all", "--almost-all", "--human-readable", "--reverse", "--classify", "--directory"]),
+  },
+  cat: {
+    shortBool: "nbEsTvetA",
+    longBool: new Set(["--number", "--number-nonblank", "--squeeze-blank", "--show-ends", "--show-tabs", "--show-all"]),
+  },
+  head: {
+    shortBool: "qv",
+    shortValue: "nc",
+    longBool: new Set(["--quiet", "--silent", "--verbose"]),
+    longValue: new Set(["--lines", "--bytes"]),
+  },
+  tail: {
+    shortBool: "qv",
+    shortValue: "nc",
+    longBool: new Set(["--quiet", "--silent", "--verbose"]),
+    longValue: new Set(["--lines", "--bytes"]),
+  },
+  wc: {
+    shortBool: "clmwL",
+    longBool: new Set(["--bytes", "--chars", "--lines", "--words", "--max-line-length"]),
+  },
+};
+
+const RG_FLAGS: FlagAllowlist = {
+  shortBool: "inIsSwFcHlLoqvuUzh.",
+  shortValue: "egGtTABCMm",
+  shortPath: "f",
+  longBool: new Set([
+    "--ignore-case",
+    "--smart-case",
+    "--case-sensitive",
+    "--line-number",
+    "--no-line-number",
+    "--column",
+    "--vimgrep",
+    "--fixed-strings",
+    "--word-regexp",
+    "--line-regexp",
+    "--files",
+    "--files-with-matches",
+    "--files-without-match",
+    "--count",
+    "--count-matches",
+    "--only-matching",
+    "--hidden",
+    "--no-ignore",
+    "--no-ignore-vcs",
+    "--no-heading",
+    "--heading",
+    "--with-filename",
+    "--no-filename",
+    "--invert-match",
+    "--multiline",
+    "--quiet",
+    "--stats",
+    "--json",
+    "--follow",
+    "--pcre2",
+    "--trim",
+  ]),
+  longValue: new Set([
+    "--regexp",
+    "--glob",
+    "--iglob",
+    "--type",
+    "--type-not",
+    "--after-context",
+    "--before-context",
+    "--context",
+    "--max-count",
+    "--max-columns",
+    "--max-depth",
+    "--color",
+    "--sort",
+    "--sortr",
+    "--encoding",
+  ]),
+  longPath: new Set(["--file", "--ignore-file"]),
+};
+
+const GREP_FLAGS: FlagAllowlist = {
+  shortBool: "inIvEFwxcHlLoqrRshb",
+  shortValue: "eABCm",
+  shortPath: "f",
+  longBool: new Set([
+    "--ignore-case",
+    "--line-number",
+    "--invert-match",
+    "--extended-regexp",
+    "--fixed-strings",
+    "--basic-regexp",
+    "--word-regexp",
+    "--line-regexp",
+    "--count",
+    "--with-filename",
+    "--no-filename",
+    "--files-with-matches",
+    "--files-without-match",
+    "--only-matching",
+    "--quiet",
+    "--silent",
+    "--recursive",
+    "--no-messages",
+    "--binary-files",
+  ]),
+  longValue: new Set([
+    "--regexp",
+    "--after-context",
+    "--before-context",
+    "--context",
+    "--max-count",
+    "--include",
+    "--exclude",
+    "--exclude-dir",
+    "--color",
+  ]),
+  longPath: new Set(["--file"]),
+};
+
+const FD_FLAGS: FlagAllowlist = {
+  shortBool: "HIiLsFgupqa01",
+  shortValue: "etdEc",
+  longBool: new Set([
+    "--hidden",
+    "--no-ignore",
+    "--no-ignore-vcs",
+    "--ignore-case",
+    "--case-sensitive",
+    "--follow",
+    "--fixed-strings",
+    "--glob",
+    "--full-path",
+    "--absolute-path",
+    "--list-details",
+    "--unrestricted",
+    "--strip-cwd-prefix",
+    "--quiet",
+    "--print0",
+  ]),
+  longValue: new Set(["--extension", "--type", "--max-depth", "--min-depth", "--exclude", "--color", "--max-results"]),
+  longPath: new Set(["--search-path"]),
+};
+
+const FIND_BOOL_FLAGS = new Set([
+  "-not",
+  "-and",
+  "-or",
+  "-a",
+  "-o",
+  "-empty",
+  "-prune",
+  "-print",
+  "-print0",
+  "-ls",
+  "-depth",
+  "-xdev",
+  "-mount",
+  "-readable",
+  "-writable",
+  "-executable",
 ]);
 
-const RG_VALUE_FLAGS = new Set([
-  "-g",
-  "--glob",
-  "--iglob",
-  "-t",
-  "--type",
-  "-T",
-  "--type-not",
-  "-A",
-  "--after-context",
-  "-B",
-  "--before-context",
-  "-C",
-  "--context",
-  "-m",
-  "--max-count",
-  "-M",
-  "--max-columns",
-  "--max-depth",
-  "--color",
-  "--sort",
-  "--sortr",
-]);
-
-const FD_VALUE_FLAGS = new Set([
-  "-e",
-  "--extension",
-  "-t",
-  "--type",
-  "-d",
-  "--max-depth",
-  "-E",
-  "--exclude",
-  "-c",
-  "--color",
+const FIND_VALUE_FLAGS = new Set([
+  "-name",
+  "-iname",
+  "-path",
+  "-ipath",
+  "-wholename",
+  "-iwholename",
+  "-regex",
+  "-iregex",
+  "-type",
+  "-maxdepth",
+  "-mindepth",
+  "-size",
+  "-mtime",
+  "-mmin",
+  "-ctime",
+  "-atime",
+  "-newer",
+  "-perm",
 ]);
 
 function tokenizeSimpleCommand(command: string): string[] | null {
@@ -232,6 +383,64 @@ function walkCommandArgs(
   return true;
 }
 
+function validateAllowedFlag(
+  flag: { name: string; value: string | null; raw: string },
+  nextValue: () => string | undefined,
+  allow: FlagAllowlist,
+  cmdCwd: string,
+  root: string,
+  onFlagSeen?: (name: string) => void,
+): boolean {
+  const { name, value, raw } = flag;
+
+  if (raw.startsWith("--")) {
+    if (allow.longBool.has(name)) {
+      if (value !== null) return false;
+      onFlagSeen?.(name);
+      return true;
+    }
+    if (allow.longValue?.has(name)) {
+      const val = value ?? nextValue();
+      if (val === undefined) return false;
+      onFlagSeen?.(name);
+      return true;
+    }
+    if (allow.longPath?.has(name)) {
+      const val = value ?? nextValue();
+      if (!val || !isSafePathArg(val, cmdCwd, root)) return false;
+      onFlagSeen?.(name);
+      return true;
+    }
+    return false;
+  }
+
+  if (raw.length < 2) return false;
+  const body = raw.slice(1);
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (allow.shortBool.includes(ch)) {
+      onFlagSeen?.(`-${ch}`);
+      continue;
+    }
+    if (allow.shortValue?.includes(ch)) {
+      const attached = body.slice(i + 1);
+      const val = attached.length > 0 ? attached : nextValue();
+      if (val === undefined) return false;
+      onFlagSeen?.(`-${ch}`);
+      return true;
+    }
+    if (allow.shortPath?.includes(ch)) {
+      const attached = body.slice(i + 1);
+      const val = attached.length > 0 ? attached : nextValue();
+      if (!val || !isSafePathArg(val, cmdCwd, root)) return false;
+      onFlagSeen?.(`-${ch}`);
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
 function isReadOnlyGitCommand(tokens: string[], cmdCwd: string, root: string): boolean {
   let effectiveCwd = cmdCwd;
   let i = 1;
@@ -274,7 +483,17 @@ function isReadOnlyGitCommand(tokens: string[], cmdCwd: string, root: string): b
   }
 
   return walkCommandArgs(tokens, i, {
-    onFlag: ({ name }) => !UNSAFE_GIT_FLAGS.has(name),
+    onFlag: ({ name, value, raw }, nextValue) => {
+      if (UNSAFE_GIT_FLAGS.has(name)) return false;
+      if (!GIT_SUBCOMMANDS_ALLOWING_SHORT_O.has(sub) && (name === "-o" || raw.startsWith("-o"))) {
+        return false;
+      }
+      if (sub === "grep" && (name === "-f" || name === "--file")) {
+        const fileArg = value ?? nextValue();
+        return Boolean(fileArg && isSafePathArg(fileArg, effectiveCwd, root));
+      }
+      return true;
+    },
     onPositional: (arg) =>
       !(arg.startsWith("/") || arg.startsWith("..") || arg.startsWith("~")) ||
       isSafePathArg(arg, effectiveCwd, root),
@@ -285,12 +504,9 @@ function isReadOnlySearchOrListCommand(tokens: string[], cmdCwd: string, root: s
   const cmd = tokens[0];
 
   if (cmd === "ls" || cmd === "cat" || cmd === "head" || cmd === "tail" || cmd === "wc") {
+    const allow = SIMPLE_CMD_FLAGS[cmd];
     return walkCommandArgs(tokens, 1, {
-      onFlag: ({ raw }, nextValue) => {
-        if (cmd === "tail" && (raw === "-f" || raw === "-F" || raw === "--follow")) return false;
-        if ((cmd === "head" || cmd === "tail") && (raw === "-n" || raw === "-c")) nextValue();
-        return true;
-      },
+      onFlag: (flag, nextValue) => validateAllowedFlag(flag, nextValue, allow, cmdCwd, root),
       onPositional: (arg) => isSafePathArg(arg, cmdCwd, root),
     });
   }
@@ -299,42 +515,38 @@ function isReadOnlySearchOrListCommand(tokens: string[], cmdCwd: string, root: s
     let inPaths = true;
     for (let i = 1; i < tokens.length; i++) {
       const arg = tokens[i];
-      if (UNSAFE_FIND_FLAGS.has(arg)) {
-        return false;
-      }
       if (inPaths) {
-        if (arg.startsWith("-") || arg === "!" || arg === "(") {
+        if (arg.startsWith("-") || arg === "!" || arg === "(" || arg === ")") {
           inPaths = false;
-        } else if (!isSafePathArg(arg, cmdCwd, root)) {
-          return false;
+        } else {
+          if (!isSafePathArg(arg, cmdCwd, root)) return false;
+          continue;
         }
       }
+      if (arg === "!" || arg === "(" || arg === ")" || FIND_BOOL_FLAGS.has(arg)) {
+        continue;
+      }
+      if (FIND_VALUE_FLAGS.has(arg)) {
+        const val = tokens[++i];
+        if (val === undefined) return false;
+        if (arg === "-newer" && !isSafePathArg(val, cmdCwd, root)) return false;
+        continue;
+      }
+      return false;
     }
     return true;
   }
 
   if (cmd === "rg" || cmd === "grep") {
+    const allow = cmd === "rg" ? RG_FLAGS : GREP_FLAGS;
     let needsPattern = true;
     return walkCommandArgs(tokens, 1, {
-      onFlag: ({ name, value }, nextValue) => {
-        if (name === "--pre" || name === "--pre-glob") return false;
-        if (name === "--files") {
-          needsPattern = false;
-          return true;
-        }
-        if (name === "-e" || name === "--regexp") {
-          needsPattern = false;
-          if (value === null) nextValue();
-          return true;
-        }
-        if (name === "-f" || name === "--file" || name === "--ignore-file") {
-          if (name === "-f" || name === "--file") needsPattern = false;
-          const fileArg = value ?? nextValue();
-          return Boolean(fileArg && isSafePathArg(fileArg, cmdCwd, root));
-        }
-        if (value === null && RG_VALUE_FLAGS.has(name)) nextValue();
-        return true;
-      },
+      onFlag: (flag, nextValue) =>
+        validateAllowedFlag(flag, nextValue, allow, cmdCwd, root, (seen) => {
+          if (seen === "--files" || seen === "-e" || seen === "--regexp" || seen === "-f" || seen === "--file") {
+            needsPattern = false;
+          }
+        }),
       onPositional: (arg) => {
         if (needsPattern) {
           needsPattern = false;
@@ -348,15 +560,7 @@ function isReadOnlySearchOrListCommand(tokens: string[], cmdCwd: string, root: s
   if (cmd === "fd") {
     let needsPattern = true;
     return walkCommandArgs(tokens, 1, {
-      onFlag: ({ name, value }, nextValue) => {
-        if (name === "-x" || name === "--exec" || name === "-X" || name === "--exec-batch") return false;
-        if (name === "--search-path") {
-          const dirArg = value ?? nextValue();
-          return Boolean(dirArg && isSafePathArg(dirArg, cmdCwd, root));
-        }
-        if (value === null && FD_VALUE_FLAGS.has(name)) nextValue();
-        return true;
-      },
+      onFlag: (flag, nextValue) => validateAllowedFlag(flag, nextValue, FD_FLAGS, cmdCwd, root),
       onPositional: (arg) => {
         if (needsPattern) {
           needsPattern = false;
