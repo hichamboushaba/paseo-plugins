@@ -37,6 +37,7 @@ export interface TopBarProps {
   agentIds: string[];
   mainAgentId: string | null;
   onContextChange(agentId: string | null): void;
+  onOpenFind(): void;
   onRefresh(): void;
 }
 
@@ -247,6 +248,7 @@ function MoreMenu({
   agentIds,
   mainAgentId,
   onContextChange,
+  onOpenFind,
   onRefresh,
 }: TopBarProps) {
   const [open, setOpen] = useState(false);
@@ -275,6 +277,7 @@ function MoreMenu({
         theme={theme}
         onClose={close}
       >
+        <MenuItem icon="Search" label="Find in diff" onPress={() => run(onOpenFind)} theme={theme} />
         <MenuItem
           icon={allCollapsed ? "ChevronsUpDown" : "ChevronsDownUp"}
           label={allCollapsed ? "Expand all files" : "Collapse all files"}

@@ -10,6 +10,7 @@ interface WebEventLike {
   metaKey?: boolean;
   ctrlKey?: boolean;
   isComposing?: boolean;
+  defaultPrevented?: boolean;
   pointerType?: string;
   nativeEvent?: WebEventLike;
   preventDefault?(): void;
@@ -17,9 +18,27 @@ interface WebEventLike {
 }
 
 interface WebEventTarget {
-  addEventListener(type: string, listener: (event: WebEventLike) => void): void;
-  removeEventListener(type: string, listener: (event: WebEventLike) => void): void;
+  addEventListener(type: string, listener: (event: WebEventLike) => void, capture?: boolean): void;
+  removeEventListener(type: string, listener: (event: WebEventLike) => void, capture?: boolean): void;
   matchMedia?(query: string): { matches: boolean };
+}
+
+interface WebElementLike {
+  contains?(node: unknown): boolean;
+  closest?(selector: string): unknown;
+  getClientRects?(): { length: number };
+  focus?(): void;
+  select?(): void;
+}
+
+interface WebDocumentLike extends WebEventTarget {
+  activeElement?: WebElementLike | null;
+}
+
+interface WebNavigatorLike {
+  platform?: string;
+  userAgent?: string;
+  userAgentData?: { platform?: string };
 }
 
 interface PopoverElement {
@@ -33,6 +52,109 @@ const IS_WEB = Platform.OS === "web";
 function webWindow(): WebEventTarget | null {
   if (!IS_WEB) return null;
   return (globalThis as { window?: WebEventTarget }).window ?? null;
+}
+
+function webDocument(): WebDocumentLike | null {
+  if (!IS_WEB) return null;
+  return (globalThis as { document?: WebDocumentLike }).document ?? null;
+}
+
+function isMacPlatform(): boolean {
+  const nav = (globalThis as { navigator?: WebNavigatorLike }).navigator;
+  const platform = nav?.userAgentData?.platform ?? nav?.platform ?? nav?.userAgent ?? "";
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
+export function isFindKey(event: unknown): boolean {
+  if (!IS_WEB) return false;
+  const web = event as WebEventLike;
+  const native = web.nativeEvent ?? web;
+  if (web.isComposing === true || native.isComposing === true || native.keyCode === 229) return false;
+  const key = (native.key ?? "").toLowerCase();
+  if (key !== "f") return false;
+  if (web.shiftKey === true || native.shiftKey === true || web.altKey === true || native.altKey === true) return false;
+  const meta = web.metaKey === true || native.metaKey === true;
+  const ctrl = web.ctrlKey === true || native.ctrlKey === true;
+  return isMacPlatform() ? meta && !ctrl : ctrl && !meta;
+}
+
+export function isFindNextKey(event: unknown): "next" | "prev" | null {
+  if (!IS_WEB) return null;
+  const web = event as WebEventLike;
+  const native = web.nativeEvent ?? web;
+  if (web.isComposing === true || native.isComposing === true || native.keyCode === 229) return null;
+  const key = native.key ?? "";
+  const shift = web.shiftKey === true || native.shiftKey === true;
+  const alt = web.altKey === true || native.altKey === true;
+  const meta = web.metaKey === true || native.metaKey === true;
+  const ctrl = web.ctrlKey === true || native.ctrlKey === true;
+  if (key === "F3" && !meta && !ctrl && !alt) return shift ? "prev" : "next";
+  if (key.toLowerCase() === "g" && !alt && (isMacPlatform() ? meta && !ctrl : ctrl && !meta)) {
+    return shift ? "prev" : "next";
+  }
+  return null;
+}
+
+export function isPanelActiveForFind(rootNode: unknown, isFocusedTab: boolean): boolean {
+  const doc = webDocument();
+  if (doc === null || rootNode === null || rootNode === undefined) return false;
+  const root = rootNode as WebElementLike;
+  if ((root.getClientRects?.().length ?? 0) === 0) return false;
+  const active = doc.activeElement ?? null;
+  if (active !== null) {
+    const dialog = active.closest?.('[role="dialog"], [aria-modal="true"]');
+    if (dialog != null && root.contains?.(dialog) !== true) return false;
+    if (root.contains?.(active) === true) return true;
+  }
+  return isFocusedTab;
+}
+
+export function attachFindListener(options: {
+  shouldHandle(): boolean;
+  isOpen(): boolean;
+  onFind(): void;
+  onStep(direction: "next" | "prev"): void;
+  onClose(): void;
+}): () => void {
+  const doc = webDocument();
+  if (doc === null) return () => {};
+  const onCapture = (event: WebEventLike) => {
+    if (event.defaultPrevented === true || !options.shouldHandle()) return;
+    if (isFindKey(event)) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      options.onFind();
+      return;
+    }
+    if (options.isOpen()) {
+      const nav = isFindNextKey(event);
+      if (nav !== null) {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        options.onStep(nav);
+      }
+    }
+  };
+  const onBubble = (event: WebEventLike) => {
+    if (event.defaultPrevented === true || !options.isOpen() || !options.shouldHandle()) return;
+    if (event.key === "Escape") {
+      event.preventDefault?.();
+      options.onClose();
+    }
+  };
+  doc.addEventListener("keydown", onCapture, true);
+  doc.addEventListener("keydown", onBubble, false);
+  return () => {
+    doc.removeEventListener("keydown", onCapture, true);
+    doc.removeEventListener("keydown", onBubble, false);
+  };
+}
+
+export function focusAndSelect(inputNode: unknown): void {
+  if (inputNode === null || inputNode === undefined) return;
+  const input = inputNode as WebElementLike;
+  input.focus?.();
+  if (IS_WEB) input.select?.();
 }
 
 export function isSubmitKey(event: unknown): boolean {

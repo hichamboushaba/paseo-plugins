@@ -3,18 +3,20 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type FlatList as NativeFlatList, PixelRatio, Pressable, Text, View } from "react-native";
 import type { LineSide } from "../shared/contracts.js";
 import { codeInset, DiffRow, type RowHandlers } from "./diff-row.js";
+import { findLineKey, type LineFindRange } from "./models/find.js";
 import { createHeightIndex, type RowMetrics } from "./models/layout.js";
 import { type DocumentRow, fileHeaderIndices } from "./models/rows.js";
 import type { Selection } from "./models/selection.js";
 import { FILE_STATUS, InlineNotice, LineStats, StatusBadge, useTouchTargets } from "./parts.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
 
-export type JumpTarget = { path: string } | { threadId: string };
+export type JumpTarget = { path: string } | { threadId: string } | { path: string; side: LineSide; line: number };
 
 export interface DiffViewerProps {
   rows: DocumentRow[];
   width: number;
   selection: Selection | null;
+  findByLine?: ReadonlyMap<string, LineFindRange[]>;
   /** A row to scroll to as soon as it exists. */
   jump: JumpTarget | null;
   handlers: RowHandlers;
@@ -39,8 +41,24 @@ const NOTICE_TEXT = {
 };
 
 function rowMatches(row: DocumentRow, target: JumpTarget): boolean {
-  if ("path" in target) return row.kind === "file-header" && row.path === target.path;
-  return (row.kind === "thread" || row.kind === "outdated-thread") && row.threadId === target.threadId;
+  if ("threadId" in target) {
+    return (row.kind === "thread" || row.kind === "outdated-thread") && row.threadId === target.threadId;
+  }
+  if ("line" in target) {
+    if (row.path !== target.path) return false;
+    if (row.kind === "line") {
+      return target.side === "old"
+        ? row.line.newLine === null && row.line.oldLine === target.line
+        : row.line.newLine === target.line;
+    }
+    if (row.kind === "split") {
+      return target.side === "old"
+        ? row.left !== null && row.left.type === "remove" && row.left.oldLine === target.line
+        : row.right !== null && row.right.newLine === target.line;
+    }
+    return false;
+  }
+  return row.kind === "file-header" && row.path === target.path;
 }
 
 function inSelection(selection: Selection | null, path: string, side: LineSide, line: number | null | undefined) {
@@ -58,6 +76,7 @@ export function DiffViewer({
   rows,
   width,
   selection,
+  findByLine,
   jump,
   handlers,
   theme,
@@ -151,7 +170,13 @@ export function DiffViewer({
             {renderThread(row.threadId)}
           </View>
         );
-      case "line":
+      case "line": {
+        const findLeft =
+          row.line.newLine === null && row.line.oldLine !== null
+            ? findByLine?.get(findLineKey(row.path, "old", row.line.oldLine))
+            : undefined;
+        const findRight =
+          row.line.newLine !== null ? findByLine?.get(findLineKey(row.path, "new", row.line.newLine)) : undefined;
         return (
           <DiffRow
             row={row}
@@ -160,10 +185,25 @@ export function DiffViewer({
             touch={touch}
             selectedLeft={inSelection(selection, row.path, "old", row.line.oldLine)}
             selectedRight={inSelection(selection, row.path, "new", row.line.newLine)}
+            findLeft={findLeft}
+            findRight={findRight}
             handlers={handlers}
           />
         );
-      case "split":
+      }
+      case "split": {
+        const findRight =
+          row.right !== null && row.right.newLine !== null
+            ? findByLine?.get(findLineKey(row.path, "new", row.right.newLine))
+            : undefined;
+        const findLeft =
+          row.left === null
+            ? undefined
+            : row.left.type === "remove"
+              ? row.left.oldLine !== null
+                ? findByLine?.get(findLineKey(row.path, "old", row.left.oldLine))
+                : undefined
+              : findRight;
         return (
           <DiffRow
             row={row}
@@ -172,9 +212,12 @@ export function DiffViewer({
             touch={touch}
             selectedLeft={inSelection(selection, row.path, "old", row.left?.oldLine)}
             selectedRight={inSelection(selection, row.path, "new", row.right?.newLine)}
+            findLeft={findLeft}
+            findRight={findRight}
             handlers={handlers}
           />
         );
+      }
       case "hunk":
       case "expand":
         return (

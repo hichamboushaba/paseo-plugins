@@ -24,6 +24,9 @@ export interface Palette {
   delWord: string;
   selectBg: string;
   selectBorder: string;
+  findBg: string;
+  findActiveBg: string;
+  findActiveText: string;
   hunkBg: string;
   infoTint: string;
   infoText: string;
@@ -44,6 +47,9 @@ interface Tints {
   delWord: string;
   selectBg: string;
   selectBorder: string;
+  findBg: string;
+  findActiveBg: string;
+  findActiveText: string;
   hunkBg: string;
   infoTint: string;
   infoText: string;
@@ -61,6 +67,9 @@ const DARK: Tints = {
   delWord: "#4a2525",
   selectBg: "#1e2d3b",
   selectBorder: "#4a82b5",
+  findBg: "rgba(234, 179, 8, 0.24)",
+  findActiveBg: "#c8841c",
+  findActiveText: "#141716",
   hunkBg: "#1b2022",
   infoTint: "#192836",
   infoText: "#69aee3",
@@ -78,6 +87,9 @@ const LIGHT: Tints = {
   delWord: "#f7d0cd",
   selectBg: "#e2effa",
   selectBorder: "#3c78ad",
+  findBg: "rgba(234, 179, 8, 0.30)",
+  findActiveBg: "#f0a018",
+  findActiveText: "#141716",
   hunkBg: "#e9eef1",
   infoTint: "#e6f1fa",
   infoText: "#2168a6",
@@ -130,6 +142,9 @@ function buildPalette(theme: PluginTheme): Palette {
     delWord: tints.delWord,
     selectBg: tints.selectBg,
     selectBorder: tints.selectBorder,
+    findBg: tints.findBg,
+    findActiveBg: tints.findActiveBg,
+    findActiveText: tints.findActiveText,
     hunkBg: tints.hunkBg,
     infoTint: tints.infoTint,
     infoText: tints.infoText,

@@ -2,6 +2,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { DiffLine, LineSide } from "../shared/contracts.js";
+import { applyFindHighlights, type LineFindRange, sameFindRanges } from "./models/find.js";
 import { highlightLine } from "./models/highlight.js";
 import { type DocumentRow, sameCodeRow } from "./models/rows.js";
 import type { Palette } from "./theme.js";
@@ -30,6 +31,8 @@ export interface DiffRowProps {
   touch: boolean;
   selectedLeft: boolean;
   selectedRight: boolean;
+  findLeft?: LineFindRange[];
+  findRight?: LineFindRange[];
   handlers: RowHandlers;
 }
 
@@ -51,12 +54,14 @@ export const DiffRow = memo(DiffRowView, (previous, next) => {
     previous.touch === next.touch &&
     previous.selectedLeft === next.selectedLeft &&
     previous.selectedRight === next.selectedRight &&
+    sameFindRanges(previous.findLeft, next.findLeft) &&
+    sameFindRanges(previous.findRight, next.findRight) &&
     previous.handlers === next.handlers &&
     sameCodeRow(previous.row, next.row)
   );
 });
 
-function DiffRowView({ row, p, narrow, touch, selectedLeft, selectedRight, handlers }: DiffRowProps) {
+function DiffRowView({ row, p, narrow, touch, selectedLeft, selectedRight, findLeft, findRight, handlers }: DiffRowProps) {
   switch (row.kind) {
     case "hunk":
       return <HunkBar row={row} p={p} touch={touch} handlers={handlers} />;
@@ -81,6 +86,7 @@ function DiffRowView({ row, p, narrow, touch, selectedLeft, selectedRight, handl
           numbers={narrow ? [row.line.newLine ?? row.line.oldLine] : [row.line.oldLine, row.line.newLine]}
           changed={row.changed}
           selected={selectedLeft || selectedRight}
+          findRanges={row.line.newLine === null ? findLeft : findRight}
           p={p}
           handlers={handlers}
         />
@@ -88,9 +94,9 @@ function DiffRowView({ row, p, narrow, touch, selectedLeft, selectedRight, handl
     case "split":
       return (
         <View style={{ flexDirection: "row", minWidth: 0 }}>
-          <SplitHalf row={row} side="old" selected={selectedLeft} p={p} handlers={handlers} />
+          <SplitHalf row={row} side="old" selected={selectedLeft} findRanges={findLeft} p={p} handlers={handlers} />
           <View style={{ width: 1, backgroundColor: p.border }} />
-          <SplitHalf row={row} side="new" selected={selectedRight} p={p} handlers={handlers} />
+          <SplitHalf row={row} side="new" selected={selectedRight} findRanges={findRight} p={p} handlers={handlers} />
         </View>
       );
   }
@@ -183,12 +189,14 @@ function SplitHalf({
   row,
   side,
   selected,
+  findRanges,
   p,
   handlers,
 }: {
   row: Extract<CodeRow, { kind: "split" }>;
   side: LineSide;
   selected: boolean;
+  findRanges?: LineFindRange[];
   p: Palette;
   handlers: RowHandlers;
 }) {
@@ -202,6 +210,7 @@ function SplitHalf({
       numbers={[side === "old" ? line.oldLine : line.newLine]}
       changed={side === "old" ? row.leftChanged : row.rightChanged}
       selected={selected}
+      findRanges={findRanges}
       p={p}
       handlers={handlers}
     />
@@ -215,6 +224,7 @@ function CodeCell({
   numbers,
   changed,
   selected,
+  findRanges,
   p,
   handlers,
 }: {
@@ -224,11 +234,13 @@ function CodeCell({
   numbers: (number | null)[];
   changed: [number, number][];
   selected: boolean;
+  findRanges?: LineFindRange[];
   p: Palette;
   handlers: RowHandlers;
 }) {
   const [hovered, setHovered] = useState(false);
-  const spans = useMemo(() => highlightLine(line.text, path, changed), [line.text, path, changed]);
+  const syntaxSpans = useMemo(() => highlightLine(line.text, path, changed), [line.text, path, changed]);
+  const spans = useMemo(() => applyFindHighlights(syntaxSpans, findRanges), [syntaxSpans, findRanges]);
   const target: LineTarget = { path, line, side };
   const codeFont = { fontFamily: p.mono, fontSize: p.fontSize.code, lineHeight: p.codeLineHeight };
 
@@ -325,8 +337,15 @@ function CodeCell({
           <Text
             key={index}
             style={{
-              color: p.syn[span.kind],
-              backgroundColor: span.changed ? wordBackground(line.type, p) : undefined,
+              color: span.find === "active" ? p.findActiveText : p.syn[span.kind],
+              backgroundColor:
+                span.find === "active"
+                  ? p.findActiveBg
+                  : span.find === "match"
+                    ? p.findBg
+                    : span.changed
+                      ? wordBackground(line.type, p)
+                      : undefined,
             }}
           >
             {span.text}

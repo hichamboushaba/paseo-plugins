@@ -7,11 +7,12 @@ import {
   useRpc,
   useTabState,
   useWorkspace,
+  useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
 import { Icon, Loading, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, type TextInput, View } from "react-native";
 import { z } from "zod";
 import { formatLines, placeThread, sideLines } from "../shared/anchor.js";
 import {
@@ -28,6 +29,8 @@ import { Composer } from "./composer.js";
 import type { RowHandlers } from "./diff-row.js";
 import { DiffViewer, type JumpTarget } from "./diff-viewer.js";
 import { FileTree } from "./file-tree.js";
+import { FindBar } from "./find-bar.js";
+import { findDiffMatches, type FindMatch, indexMatchesByLine } from "./models/find.js";
 import { defaultCollapsedFiles, filterFilesByFolder } from "./models/format.js";
 import { buildDocumentRows } from "./models/rows.js";
 import { type Selection, selectDiffLine } from "./models/selection.js";
@@ -40,7 +43,7 @@ import type { ThreadHost } from "./thread-conversation.js";
 import { JUMPER_WIDTH, type JumperThread, ThreadJumper } from "./thread-jumper.js";
 import { TopBar } from "./top-bar.js";
 import { errorText, scopeKeyOf, useDiff } from "./use-diff.js";
-import { trackDragEnd } from "./web.js";
+import { attachFindListener, focusAndSelect, isPanelActiveForFind, trackDragEnd } from "./web.js";
 
 const SIDEBAR_WIDTH = 240;
 const OVERLAY_WIDTH = 300;
@@ -118,6 +121,8 @@ export function ChangesPlusPanel({
   const client = useQueryClient();
   const listThreads = useRpc(listThreadsRpc);
   const workspace = useWorkspace(workspaceId);
+  const isFocusedTab = useWorkspaceLayout(workspaceId, (l) => l.focusedTabId === tab.id);
+  const rootRef = useRef<View | null>(null);
 
   const [state, setState] = useTabState(tab, panelStateSchema, DEFAULT_STATE);
   const stateRef = useRef(state);
@@ -146,6 +151,11 @@ export function ChangesPlusPanel({
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [jump, setJump] = useState<{ target: JumpTarget; scopeKey: string } | null>(null);
   const focusRequest = useRef(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const findInputRef = useRef<TextInput | null>(null);
+  const pendingAutoJumpRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Which chat gives new threads their background.
   const agentIds = useAgents({
@@ -380,6 +390,106 @@ export function ChangesPlusPanel({
     [visibleFiles, collapsedFiles, state.view, compact, width, expandedByPath, eofByPath, threadsByFile, commenting.composer],
   );
 
+  // Diff-only text finder
+  const findMatches = useMemo(
+    () => (findOpen ? findDiffMatches(visibleFiles, expandedByPath, findQuery) : []),
+    [findOpen, visibleFiles, expandedByPath, findQuery],
+  );
+  const activeFindIndex = findMatches.length === 0 ? 0 : Math.min(findIndex, findMatches.length - 1);
+  const findByLine = useMemo(
+    () => (findMatches.length === 0 ? undefined : indexMatchesByLine(findMatches, activeFindIndex)),
+    [findMatches, activeFindIndex],
+  );
+  const clearPendingAutoJump = () => {
+    if (pendingAutoJumpRef.current !== null) {
+      clearTimeout(pendingAutoJumpRef.current);
+      pendingAutoJumpRef.current = null;
+    }
+  };
+  const jumpToMatch = (match: FindMatch) => {
+    revealFile(match.path);
+    requestJump({ path: match.path, side: match.side, line: match.line });
+  };
+  const findMatchesRef = useRef(findMatches);
+  findMatchesRef.current = findMatches;
+  const jumpToMatchRef = useRef(jumpToMatch);
+  jumpToMatchRef.current = jumpToMatch;
+
+  useEffect(() => {
+    clearPendingAutoJump();
+    if (!findOpen || findQuery.length === 0) return;
+    pendingAutoJumpRef.current = setTimeout(() => {
+      pendingAutoJumpRef.current = null;
+      const first = findMatchesRef.current[0];
+      if (first !== undefined) jumpToMatchRef.current(first);
+    }, 150);
+    return clearPendingAutoJump;
+  }, [findOpen, findQuery, scopeKey]);
+
+  const refocusFind = () => {
+    setTimeout(() => focusAndSelect(findInputRef.current), 0);
+  };
+  const openFind = () => {
+    setFindOpen(true);
+    refocusFind();
+  };
+  const closeFind = () => {
+    clearPendingAutoJump();
+    setFindOpen(false);
+  };
+  const changeFindQuery = (next: string) => {
+    setFindQuery(next);
+    setFindIndex(0);
+  };
+  const stepFind = (delta: 1 | -1) => {
+    if (findMatches.length === 0) return;
+    if (delta === 1 && pendingAutoJumpRef.current !== null) {
+      clearPendingAutoJump();
+      setFindIndex(0);
+      jumpToMatch(findMatches[0]);
+      return;
+    }
+    clearPendingAutoJump();
+    const nextIndex = (activeFindIndex + delta + findMatches.length) % findMatches.length;
+    setFindIndex(nextIndex);
+    jumpToMatch(findMatches[nextIndex]);
+  };
+
+  const findShortcutRef = useRef({
+    isFocusedTab,
+    isOpen: findOpen,
+    blocked: false,
+    open: openFind,
+    step: stepFind,
+    close: closeFind,
+  });
+  findShortcutRef.current = {
+    isFocusedTab,
+    isOpen: findOpen,
+    blocked:
+      filesOverlayOpen ||
+      commenting.sheetOpen ||
+      threadSheetId !== null ||
+      fullChatId !== null ||
+      sendTarget !== null,
+    open: openFind,
+    step: stepFind,
+    close: closeFind,
+  };
+  useEffect(
+    () =>
+      attachFindListener({
+        shouldHandle: () =>
+          !findShortcutRef.current.blocked &&
+          isPanelActiveForFind(rootRef.current, findShortcutRef.current.isFocusedTab),
+        isOpen: () => findShortcutRef.current.isOpen,
+        onFind: () => findShortcutRef.current.open(),
+        onStep: (direction) => findShortcutRef.current.step(direction === "prev" ? -1 : 1),
+        onClose: () => findShortcutRef.current.close(),
+      }),
+    [],
+  );
+
   const renderComposer = (inSheet: boolean): ReactNode => {
     if (selection === null || selectionFile === undefined) return null;
     const expanded = expandedByPath[selectionFile.path];
@@ -553,6 +663,7 @@ export function ChangesPlusPanel({
         rows={rows}
         width={viewerWidth}
         selection={selection}
+        findByLine={findByLine}
         jump={jump?.scopeKey === scopeKey ? jump.target : null}
         handlers={rowHandlers}
         theme={theme}
@@ -577,6 +688,7 @@ export function ChangesPlusPanel({
 
   return (
     <View
+      ref={rootRef}
       style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: p.surface0 }}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
@@ -608,6 +720,7 @@ export function ChangesPlusPanel({
         agentIds={agentIds}
         mainAgentId={mainAgentId}
         onContextChange={changeContext}
+        onOpenFind={openFind}
         onRefresh={() => {
           void diff.reload();
           refreshThreads();
@@ -675,6 +788,20 @@ export function ChangesPlusPanel({
                 theme={theme}
               />
             </View>
+          ) : null}
+          {findOpen ? (
+            <FindBar
+              query={findQuery}
+              matchCount={findMatches.length}
+              activeIndex={activeFindIndex}
+              inputRef={findInputRef}
+              theme={theme}
+              onChangeQuery={changeFindQuery}
+              onNext={() => stepFind(1)}
+              onPrev={() => stepFind(-1)}
+              onClose={closeFind}
+              onRefocus={refocusFind}
+            />
           ) : null}
           {body}
           {selectionBarShown ? (
