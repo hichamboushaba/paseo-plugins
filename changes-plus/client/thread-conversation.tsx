@@ -122,7 +122,7 @@ export function ThreadConversation({
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         style={maxHeight === undefined ? { flex: 1, minHeight: 0 } : { maxHeight, ...containScrollStyle() }}
-        contentContainerStyle={{ gap: 8 }}
+        contentContainerStyle={{ gap: 8, paddingBottom: 6 }}
         scrollEventThrottle={64}
         onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
           atEndRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < STICK_TO_END_DISTANCE;
@@ -208,7 +208,7 @@ export function ReplyBox({
   };
 
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 6, paddingTop: 8 }}>
       {error === null ? null : <InlineNotice tone="danger" text={error} theme={theme} />}
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
         <TextInput
