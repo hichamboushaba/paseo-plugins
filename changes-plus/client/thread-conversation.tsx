@@ -231,8 +231,8 @@ export function ReplyBox({
             maxHeight: 120,
             borderRadius: 8,
             borderWidth: 1,
-            borderColor: p.border,
-            backgroundColor: p.surface0,
+            borderColor: p.borderStrong,
+            backgroundColor: p.surface2,
             color: p.foreground,
             fontSize: touch ? 16 : p.fontSize.base,
             paddingHorizontal: 10,
@@ -305,7 +305,7 @@ function MessageRow({
       const color = message.status === "failed" ? p.statusDanger : p.foregroundMuted;
       return (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Icon name={TOOL_ICON[message.status]} size={12} color={color} />
+          <Icon name={TOOL_ICON[message.status]} size={14} color={color} />
           <Text
             numberOfLines={1}
             style={{ flex: 1, minWidth: 0, fontFamily: p.mono, fontSize: p.fontSize.sm, color }}
@@ -340,10 +340,21 @@ function PermissionBox({
   const p = palette(theme);
   const detail = permissionDetail(permission);
   return (
-    <View accessibilityRole="alert" style={{ gap: 6, padding: 10, borderRadius: 8, backgroundColor: p.warnTint }}>
+    <View
+      accessibilityRole="alert"
+      style={{
+        gap: 6,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: `${p.statusWarning}80`,
+        backgroundColor: "transparent",
+      }}
+    >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name="ShieldAlert" size={14} color={p.statusWarning} />
-        <Text style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+        <Text style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
           {permission.title ?? permission.name}
         </Text>
       </View>
@@ -386,7 +397,7 @@ export function EditSummaryBox({
 
   return (
     <View style={{ gap: 6, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: p.border }}>
-      <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+      <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
         {edit.undone ? `Edit undone in ${fileCount}` : `Edited ${fileCount}`}
       </Text>
       {edit.files.map((file) => (

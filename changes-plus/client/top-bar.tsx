@@ -66,7 +66,7 @@ export function TopBar(props: TopBarProps) {
         onPress={props.onToggleFiles}
         theme={theme}
       >
-        {filtered ? <Icon name="ListFilter" size={13} color={p.infoText} /> : null}
+        {filtered ? <Icon name="ListFilter" size={14} color={p.infoText} /> : null}
       </BarButton>
       <ScopeMenu {...props} />
       <View style={{ flex: 1 }} />
@@ -122,13 +122,13 @@ function BarButton({
         minHeight: touch ? 44 : 28,
         minWidth: touch ? 44 : undefined,
         justifyContent: "center",
-        paddingHorizontal: 8,
-        borderRadius: 8,
+        paddingHorizontal: 10,
+        borderRadius: 999,
         backgroundColor: active ? p.surface2 : "transparent",
         opacity: pressed ? 0.7 : 1,
       })}
     >
-      <Icon name={icon} size={touch ? 18 : 15} color={active ? p.foreground : p.foregroundMuted} />
+      <Icon name={icon} size={14} color={active ? p.foreground : p.foregroundMuted} />
       <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
         {label === undefined ? count : `${label} (${count})`}
       </Text>
@@ -178,14 +178,14 @@ function ScopeMenu({
           alignItems: "center",
           gap: 6,
           minHeight: compact ? 44 : 28,
-          paddingHorizontal: 10,
-          borderRadius: 8,
+          paddingHorizontal: 12,
+          borderRadius: 999,
           backgroundColor: p.surface2,
           opacity: pressed ? 0.7 : 1,
         })}
       >
         <View style={{ flexShrink: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+          <Text numberOfLines={1} style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
             {scopeTitle(scope, commits)}
             {comparison === null || compact ? null : (
               <Text style={{ color: p.foregroundMuted, fontWeight: "400" }}>{`  ${comparison}`}</Text>

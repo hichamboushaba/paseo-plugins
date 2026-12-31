@@ -1,6 +1,6 @@
 import { FlatList, Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { DiffFile } from "../shared/contracts.js";
 import { buildTree, type FileNode, flattenTree, type FolderNode, type TreeRow } from "./models/tree.js";
 import { FILE_STATUS, IconButton, LineStats, toneColors, useTouchTargets } from "./parts.js";
@@ -92,14 +92,14 @@ export function FileTree({
           style={{
             flex: 1,
             minWidth: 0,
-            height: touch ? 44 : 28,
+            minHeight: Platform.OS === "web" ? 32 : 44,
             borderRadius: 8,
             borderWidth: 1,
-            borderColor: p.border,
-            backgroundColor: p.surface0,
+            borderColor: p.borderStrong,
+            backgroundColor: p.surface2,
             color: p.foreground,
-            paddingHorizontal: 10,
-            paddingVertical: 0,
+            paddingHorizontal: 12,
+            paddingVertical: 6,
             fontSize: touch ? 16 : p.fontSize.sm,
           }}
         />
@@ -187,7 +187,7 @@ function FolderRow({
             minWidth: 0,
             color: p.foreground,
             fontSize: touch ? p.fontSize.base : p.fontSize.sm,
-            fontWeight: active ? "600" : "400",
+            fontWeight: active ? "500" : "400",
           }}
         >
           {node.name}
@@ -248,7 +248,7 @@ function FileRow({
           color: toneColors(p, status.tone).foreground,
           fontFamily: p.mono,
           fontSize: p.fontSize.sm,
-          fontWeight: "600",
+          fontWeight: "500",
         }}
       >
         {status.letter}
@@ -270,7 +270,7 @@ function ThreadCount({ count, p }: { count: number; p: Palette }) {
   if (count === 0) return null;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
-      <Icon name="MessageSquare" size={12} color={p.infoText} />
+      <Icon name="MessageSquare" size={14} color={p.infoText} />
       <Text style={{ color: p.infoText, fontSize: p.fontSize.sm }}>{count}</Text>
     </View>
   );

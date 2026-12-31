@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- Restyled controls to match the shared Paseo Plugin Kit.
+
 ### Added
 - Initial release (`0.1.0`) of Changes+ (`paseo-changes-plus`) for Paseo `>=0.23.0`, with a static **Changes+** tab title.
 - One list of every changed file with sticky, collapsible headers, and a folder sidebar that filters the list or jumps to a file.

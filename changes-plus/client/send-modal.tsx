@@ -149,8 +149,8 @@ function SendModalBody({
           textAlignVertical: "top",
           borderRadius: 8,
           borderWidth: 1,
-          borderColor: p.border,
-          backgroundColor: p.surface0,
+          borderColor: p.borderStrong,
+          backgroundColor: p.surface2,
           color: p.foreground,
           fontSize: touch ? 16 : p.fontSize.base,
           paddingHorizontal: 10,
@@ -166,7 +166,7 @@ function SendModalBody({
         >
           <Icon
             name={resolveAfter ? "SquareCheck" : "Square"}
-            size={18}
+            size={14}
             color={resolveAfter ? p.foreground : p.foregroundMuted}
           />
           <Text style={{ color: p.foreground, fontSize: p.fontSize.base }}>Resolve the thread after sending</Text>
@@ -175,10 +175,18 @@ function SendModalBody({
       {error === null ? null : <InlineNotice tone="danger" text={error} theme={theme} />}
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
         {mainComposer === undefined ? null : (
-          <PillButton tone="secondary" label="Add to draft" disabled={!canSend} onPress={addToDraft} theme={theme} />
+          <PillButton
+            tone="secondary"
+            size="md"
+            label="Add to draft"
+            disabled={!canSend}
+            onPress={addToDraft}
+            theme={theme}
+          />
         )}
         <PillButton
           tone="primary"
+          size="md"
           icon="Send"
           label={busy ? "Sending…" : mainAgentRunning ? "Queue message" : "Send now"}
           disabled={!canSend}

@@ -111,9 +111,9 @@ function PopoverCard({
             top,
             width,
             maxHeight,
-            borderRadius: 10,
+            borderRadius: 12,
             borderWidth: 1,
-            borderColor: p.border,
+            borderColor: p.borderStrong,
             backgroundColor: p.surface1,
             overflow: "hidden",
           }}
@@ -132,7 +132,7 @@ export function MenuSection({ label, theme }: { label: string; theme: PluginThem
       style={{
         color: p.foregroundMuted,
         fontSize: p.fontSize.sm,
-        fontWeight: "600",
+        fontWeight: "500",
         paddingHorizontal: 10,
         paddingTop: 10,
         paddingBottom: 4,
@@ -181,10 +181,10 @@ export function MenuItem({
         paddingVertical: 5,
         borderRadius: 6,
         backgroundColor: selected || pressed ? p.surface2 : "transparent",
-        opacity: disabled ? 0.45 : 1,
+        opacity: disabled ? 0.5 : 1,
       })}
     >
-      {icon === undefined ? null : <Icon name={icon} size={15} color={tone === "danger" ? color : p.foregroundMuted} />}
+      {icon === undefined ? null : <Icon name={icon} size={14} color={tone === "danger" ? color : p.foregroundMuted} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ color, fontSize: p.fontSize.base }}>
           {label}
@@ -195,7 +195,7 @@ export function MenuItem({
           </Text>
         )}
       </View>
-      {selected ? <Icon name="Check" size={15} color={p.foreground} /> : null}
+      {selected ? <Icon name="Check" size={14} color={p.foreground} /> : null}
     </Pressable>
   );
 }

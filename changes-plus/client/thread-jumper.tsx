@@ -93,7 +93,7 @@ function JumperBody({ placement, threads, theme, onClose, onSelect }: ThreadJump
                 style={{
                   color: p.foregroundMuted,
                   fontSize: p.fontSize.sm,
-                  fontWeight: "600",
+                  fontWeight: "500",
                   paddingHorizontal: 8,
                   paddingTop: 10,
                   paddingBottom: 4,

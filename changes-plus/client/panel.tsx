@@ -637,10 +637,11 @@ export function ChangesPlusPanel({
         }
         action={
           diff.error !== null ? (
-            <PillButton tone="secondary" label="Try again" onPress={() => void diff.reload()} theme={theme} />
+            <PillButton tone="secondary" size="md" label="Try again" onPress={() => void diff.reload()} theme={theme} />
           ) : scope.kind === "base" ? null : (
             <PillButton
               tone="secondary"
+              size="md"
               label="Show all changes"
               onPress={() => patch({ scope: { kind: "base" } })}
               theme={theme}
@@ -743,7 +744,7 @@ export function ChangesPlusPanel({
               <Text
                 numberOfLines={1}
                 ellipsizeMode="head"
-                style={{ flexShrink: 1, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}
+                style={{ flexShrink: 1, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}
               >
                 {`${folderFilter}/`}
               </Text>
@@ -963,7 +964,7 @@ function SelectionBar({
       }}
     >
       <Text style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.base }}>
-        <Text style={{ fontWeight: "600" }}>{formatLines(selection.from, selection.to)}</Text>
+        <Text style={{ fontWeight: "500" }}>{formatLines(selection.from, selection.to)}</Text>
         <Text style={{ color: p.foregroundMuted }}>{` · ${plural(selection.to - selection.from + 1, "line")}`}</Text>
       </Text>
       <PillButton tone="primary" icon="MessageSquarePlus" label="Comment" onPress={onComment} theme={theme} />

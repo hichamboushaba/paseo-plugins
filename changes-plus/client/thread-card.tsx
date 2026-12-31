@@ -121,7 +121,7 @@ export function InlineThread({
           style={{ flex: 1, minWidth: 0, minHeight: 28, flexDirection: "row", alignItems: "center", gap: 8 }}
         >
           <Icon name="ChevronUp" size={14} color={p.foregroundMuted} />
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
             <Text style={{ fontFamily: p.mono, fontWeight: "400", color: p.foregroundMuted }}>
               {`${anchorLabel(thread, lines)}  `}
             </Text>

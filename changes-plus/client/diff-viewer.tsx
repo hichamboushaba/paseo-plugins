@@ -306,9 +306,9 @@ function FileHeader({
         borderBottomColor: p.border,
       }}
     >
-      <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={15} color={p.foregroundMuted} />
+      <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={14} color={p.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
-        <Text style={{ color: p.foreground, fontWeight: "600" }}>{file.path.slice(slash + 1)}</Text>
+        <Text style={{ color: p.foreground, fontWeight: "500" }}>{file.path.slice(slash + 1)}</Text>
         {`${slash < 0 ? "" : `  ${file.path.slice(0, slash)}`}${from}`}
       </Text>
       <HeaderThreads open={row.threadCount} outdated={row.outdatedCount} p={p} />
@@ -326,8 +326,8 @@ function HeaderThreads({ open, outdated, p }: { open: number; outdated: number; 
       accessibilityLabel={outdated > 0 ? `${open} open threads, ${outdated} outdated` : `${open} open threads`}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
     >
-      <Icon name="MessageSquare" size={13} color={color} />
-      <Text style={{ color, fontSize: p.fontSize.sm, fontWeight: "600" }}>{open}</Text>
+      <Icon name="MessageSquare" size={14} color={color} />
+      <Text style={{ color, fontSize: p.fontSize.sm, fontWeight: "500" }}>{open}</Text>
     </View>
   );
 }

@@ -277,7 +277,7 @@ function CodeCell({
             backgroundColor: p.accent,
           }}
         >
-          <Icon name="Plus" size={13} color={p.accentForeground} />
+          <Icon name="Plus" size={14} color={p.accentForeground} />
         </View>
       ) : null}
     </>

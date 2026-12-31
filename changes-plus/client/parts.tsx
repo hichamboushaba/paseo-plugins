@@ -24,18 +24,18 @@ export const FILE_STATUS: Record<DiffFile["status"], { letter: string; label: st
   untracked: { letter: "U", label: "Untracked", tone: "success" },
 };
 
-export function toneColors(p: Palette, tone: StatusTone): { background: string; foreground: string } {
+export function toneColors(p: Palette, tone: StatusTone): { background: string; foreground: string; border: string } {
   switch (tone) {
     case "neutral":
-      return { background: p.surface2, foreground: p.foreground };
+      return { background: p.surface2, foreground: p.foreground, border: p.border };
     case "info":
-      return { background: p.infoTint, foreground: p.infoText };
+      return { background: p.softTint(p.infoText), foreground: p.infoText, border: "transparent" };
     case "success":
-      return { background: p.successTint, foreground: p.statusSuccess };
+      return { background: p.softTint(p.statusSuccess), foreground: p.statusSuccess, border: "transparent" };
     case "warning":
-      return { background: p.warnTint, foreground: p.statusWarning };
+      return { background: p.softTint(p.statusWarning), foreground: p.statusWarning, border: "transparent" };
     case "danger":
-      return { background: p.dangerTint, foreground: p.statusDanger };
+      return { background: p.softTint(p.statusDanger), foreground: p.statusDanger, border: "transparent" };
   }
 }
 
@@ -44,11 +44,11 @@ function pillColors(p: Palette, tone: PillTone): { background: string; foregroun
     case "primary":
       return { background: p.accent, foreground: p.accentForeground };
     case "secondary":
-      return { background: p.surface2, foreground: p.foreground };
+      return { background: p.surface3, foreground: p.foreground };
     case "ghost":
-      return { background: "transparent", foreground: p.foreground };
+      return { background: "transparent", foreground: p.foregroundMuted };
     case "danger":
-      return { background: p.dangerTint, foreground: p.statusDanger };
+      return { background: p.destructive, foreground: p.accentForeground };
   }
 }
 
@@ -61,6 +61,7 @@ const NOTICE_ICON: Record<NoticeTone, string> = {
 
 export function PillButton({
   tone,
+  size = "sm",
   icon,
   label,
   disabled = false,
@@ -68,6 +69,7 @@ export function PillButton({
   theme,
 }: {
   tone: PillTone;
+  size?: "sm" | "md";
   icon?: string;
   label: string;
   disabled?: boolean;
@@ -77,6 +79,8 @@ export function PillButton({
   const p = palette(theme);
   const touch = useTouchTargets();
   const colors = pillColors(p, tone);
+  const compact = size === "sm";
+  const paddingHorizontal = compact ? 12 : 16;
   return (
     <Pressable
       accessibilityRole="button"
@@ -89,17 +93,18 @@ export function PillButton({
         alignItems: "center",
         justifyContent: "center",
         gap: 6,
-        minHeight: touch ? 44 : 28,
-        paddingHorizontal: touch ? 14 : 10,
-        borderRadius: 8,
+        minHeight: touch ? 44 : compact ? 28 : 32,
+        paddingHorizontal,
+        ...(icon === undefined ? null : { paddingLeft: paddingHorizontal - 2 }),
+        borderRadius: 999,
         backgroundColor: colors.background,
-        opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
+        opacity: disabled ? 0.5 : pressed ? 0.75 : 1,
       })}
     >
       {icon === undefined ? null : <Icon name={icon} size={14} color={colors.foreground} />}
       <Text
         numberOfLines={1}
-        style={{ color: colors.foreground, fontSize: touch ? p.fontSize.base : p.fontSize.sm, fontWeight: "500" }}
+        style={{ color: colors.foreground, fontSize: compact ? p.fontSize.sm : p.fontSize.base, fontWeight: "500" }}
       >
         {label}
       </Text>
@@ -126,7 +131,7 @@ export function IconButton({
 }) {
   const p = palette(theme);
   const touch = useTouchTargets();
-  const size = touch ? 44 : 28;
+  const size = touch ? 32 : 26;
   return (
     <Pressable
       ref={buttonRef}
@@ -141,12 +146,12 @@ export function IconButton({
         height: size,
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: 8,
+        borderRadius: 6,
         backgroundColor: active ? p.surface2 : "transparent",
-        opacity: disabled ? 0.35 : pressed ? 0.6 : 1,
+        opacity: disabled ? 0.5 : pressed ? 0.6 : 1,
       })}
     >
-      <Icon name={icon} size={touch ? 18 : 15} color={active ? p.foreground : p.foregroundMuted} />
+      <Icon name={icon} size={16} color={active ? p.foreground : p.foregroundMuted} />
     </Pressable>
   );
 }
@@ -172,20 +177,23 @@ export function StatusBadge({
         flexShrink: 0,
         flexDirection: "row",
         alignItems: "center",
+        justifyContent: "center",
         gap: 4,
+        height: 20,
         backgroundColor: colors.background,
-        borderRadius: 6,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: 999,
+        paddingHorizontal: 8,
       }}
     >
-      {icon === undefined ? null : <Icon name={icon} size={12} color={colors.foreground} />}
+      {icon === undefined ? null : <Icon name={icon} size={14} color={colors.foreground} />}
       <Text
         numberOfLines={1}
         style={{
           color: colors.foreground,
           fontSize: p.fontSize.sm,
-          fontWeight: "500",
+          fontWeight: "400",
           fontFamily: mono ? p.mono : undefined,
         }}
       >
@@ -241,9 +249,9 @@ export function SegmentedPill<Value extends string>({
         flexShrink: 0,
         flexDirection: "row",
         backgroundColor: p.surface2,
-        borderRadius: 8,
+        borderRadius: 999,
         padding: 2,
-        opacity: disabled ? 0.45 : 1,
+        opacity: disabled ? 0.5 : 1,
       }}
     >
       {options.map((option) => {
@@ -259,7 +267,7 @@ export function SegmentedPill<Value extends string>({
               minHeight: touch ? 40 : 24,
               justifyContent: "center",
               paddingHorizontal: touch ? 14 : 10,
-              borderRadius: 6,
+              borderRadius: 999,
               backgroundColor: selected ? p.surface0 : "transparent",
             }}
           >
@@ -268,7 +276,7 @@ export function SegmentedPill<Value extends string>({
               style={{
                 color: selected ? p.foreground : p.foregroundMuted,
                 fontSize: touch ? p.fontSize.base : p.fontSize.sm,
-                fontWeight: selected ? "600" : "500",
+                fontWeight: "500",
               }}
             >
               {option.label}
@@ -301,10 +309,12 @@ export function InlineNotice({
         flexWrap: "wrap",
         alignItems: "center",
         gap: 8,
-        backgroundColor: colors.background,
-        borderRadius: 8,
+        backgroundColor: "transparent",
+        borderWidth: 1,
+        borderColor: `${colors.foreground}80`,
+        borderRadius: 12,
         paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingVertical: 10,
       }}
     >
       <Icon name={NOTICE_ICON[tone]} size={14} color={colors.foreground} />

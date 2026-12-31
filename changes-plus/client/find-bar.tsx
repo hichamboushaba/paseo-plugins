@@ -96,12 +96,12 @@ export function FindBar({
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
-          height: touch ? 36 : 28,
-          paddingHorizontal: 8,
-          borderRadius: 6,
+          minHeight: Platform.OS === "web" ? 32 : 44,
+          paddingHorizontal: 10,
+          borderRadius: 8,
           borderWidth: 1,
-          borderColor: p.border,
-          backgroundColor: p.surface0,
+          borderColor: p.borderStrong,
+          backgroundColor: p.surface2,
         }}
       >
         <Icon name="Search" size={14} color={p.foregroundMuted} />

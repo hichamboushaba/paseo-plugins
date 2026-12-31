@@ -156,7 +156,7 @@ export function Composer({
 
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {inSheet ? null : (
-          <Text style={{ flexShrink: 0, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+          <Text style={{ flexShrink: 0, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
             {`Comment on ${lineRange}`}
           </Text>
         )}
@@ -179,7 +179,7 @@ export function Composer({
           <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
             {`Context: ${contextLabel}`}
           </Text>
-          <Icon name={choosingContext ? "ChevronUp" : "ChevronDown"} size={13} color={p.foregroundMuted} />
+          <Icon name={choosingContext ? "ChevronUp" : "ChevronDown"} size={14} color={p.foregroundMuted} />
         </Pressable>
       </View>
       {choosingContext ? (
@@ -219,8 +219,8 @@ export function Composer({
           textAlignVertical: "top",
           borderRadius: 8,
           borderWidth: 1,
-          borderColor: p.border,
-          backgroundColor: p.surface0,
+          borderColor: p.borderStrong,
+          backgroundColor: p.surface2,
           color: p.foreground,
           fontSize: inSheet ? 16 : p.fontSize.base,
           paddingHorizontal: 10,
@@ -252,6 +252,7 @@ export function Composer({
           />
           <PillButton
             tone="primary"
+            size={inSheet ? "md" : "sm"}
             label={submitting ? "Starting…" : "Start thread"}
             disabled={submitting || draft.trim() === "" || (mode === "edit" && editBlocked !== null)}
             onPress={startThread}
