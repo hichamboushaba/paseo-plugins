@@ -49,14 +49,22 @@ async function resolveUsagePaths(
   deps: UsageSourcesDeps,
   input: unknown,
   provider: ManagedProviderId,
-): Promise<{ paths: ResolvedProfilePaths } | { report: UsageReport }> {
+): Promise<{ paths: ResolvedProfilePaths; profileName: string | null } | { report: UsageReport }> {
   const parsed = usageInputSchema.safeParse(input);
   if (!parsed.success) return { report: { status: "error", error: "This account profile reference is not valid." } };
   const paths = await deps.preparedIsolatedPaths(parsed.data.profileId, provider);
   if (paths === null) {
     return { report: unavailable({ kind: "no_quota", detail: "This account profile is not ready yet. Try again shortly." }) };
   }
-  return { paths };
+  const profiles = await deps.listIsolatedProfiles(provider);
+  const profileName = profiles.find((profile) => profile.id === parsed.data.profileId)?.name ?? null;
+  return { paths, profileName };
+}
+
+/** Sidebar cards do not render account labels, so the plan badge carries the profile name instead. */
+function withProfilePlanBadge(report: UsageReport, profileName: string | null): UsageReport {
+  if (report.status !== "available" || profileName === null) return report;
+  return { ...report, planLabel: report.planLabel ? `${profileName} · ${report.planLabel}` : profileName };
 }
 
 async function fetchWithTimeout(fetchFn: typeof fetch, url: string, headers: Record<string, string>): Promise<Response> {
@@ -151,10 +159,13 @@ export function claudeUsageSource(deps: UsageSourcesDeps): UsageSourceRegistrati
       } catch {
         return { status: "error", error: "Claude usage response was malformed." };
       }
-      return parseClaudeOAuthUsage(body, {
-        subscriptionType: creds.subscriptionType,
-        rateLimitTier: creds.rateLimitTier,
-      });
+      return withProfilePlanBadge(
+        parseClaudeOAuthUsage(body, {
+          subscriptionType: creds.subscriptionType,
+          rateLimitTier: creds.rateLimitTier,
+        }),
+        target.profileName,
+      );
     },
   };
 }
@@ -232,7 +243,7 @@ export function codexUsageSource(deps: UsageSourcesDeps): UsageSourceRegistratio
       } catch {
         return { status: "error", error: "Codex usage response was malformed." };
       }
-      return parseCodexWhamUsageReport(body, { planType: auth.planType });
+      return withProfilePlanBadge(parseCodexWhamUsageReport(body, { planType: auth.planType }), target.profileName);
     },
   };
 }
@@ -267,7 +278,7 @@ export function antigravityUsageSource(deps: UsageSourcesDeps): UsageSourceRegis
     async fetch(input): Promise<UsageReport> {
       const target = await resolveUsagePaths(deps, input, "antigravity");
       if ("report" in target) return target.report;
-      return deps.probeAntigravityUsage(target.paths);
+      return withProfilePlanBadge(await deps.probeAntigravityUsage(target.paths), target.profileName);
     },
   };
 }

@@ -93,12 +93,13 @@ Decided in the source thread, in order:
   symlink). Only that single chat's saved session is copied to the target
   profile — Claude transcript including subagent transcripts and saved tool
   output, the Codex rollout file, or the Antigravity conversation database —
-  never credentials or settings, then the session reloads under the new
+  never credentials or settings (the copy on the old profile is never removed
+  by switching), then the session reloads under the new
   account with rollback to the old profile if the restart fails. The target
   must be signed in to the chat's provider, and switching is refused while
   non-Paseo background work is running. **While a turn is running, the switch
-  is queued instead of refused** (frame 08 design): the pill shows
-  "Work → Personal", the queued switch can be canceled, and it applies itself
+  is queued instead of refused** (frame 08 design): the pill or chip
+  shows "Work → Personal", the queued switch can be canceled, and it applies itself
   at the turn boundary with a toast on success or failure. Queued switches
   are kept in memory only, so a daemon restart drops them.
 - **Carry over conversation** (on Continue in a new chat) is an explicit
@@ -140,7 +141,10 @@ Decided during the build, superseding the v1 plan:
   duplicate Usage cards and Anthropic rate-limit risk.
 - **Current:** Account Profiles registers usage sources for all three
   providers for **isolated profiles**, labeled `<Profile> · <email>`, shown
-  only while that profile is signed in. Claude and Codex refresh automatically
+  only while that profile is signed in. Because the app does not render
+  account labels on sidebar cards, the profile name is also prefixed to the
+  report's plan badge (`<Profile> · <plan>`, or just the profile name when a
+  provider has no plan label). Claude and Codex refresh automatically
   (Claude backs off on `Retry-After`); Antigravity refreshes on demand and
   also supplies per-chat session usage for isolated Antigravity chats.
   Paseo's own cards continue to cover the host-default logins.
@@ -159,8 +163,12 @@ and cross-vendor review. Do not "simplify" them away.
   reseed state or fall back to another account.
 - **Scrub, then apply.** Before every launch, managed environment variables
   (`CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, `CODEX_HOME`,
-  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, `PASEO_PROFILE_*`) are removed, and only
-  what the chosen profile requires is applied. The `agy` shim directory is
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, `PASEO_PROFILE_*`) are removed from the
+  launch request, and only what the chosen profile requires is applied. A hook
+  cannot unset what the daemon itself inherited, and Paseo finds chat history
+  through the same variables, so an inherited `CLAUDE_CONFIG_DIR` or
+  `CODEX_HOME` defines where the existing CLI logins live: launches, probes,
+  login commands, and session copies all follow it, with a warning. The `agy` shim directory is
   stripped from `PATH` before the real binary is resolved.
 - **Sanitize once, never overwrite.** Config copied into a fresh isolated
   profile is sanitized one time (Claude strips credentials, login overrides,
@@ -177,7 +185,12 @@ and cross-vendor review. Do not "simplify" them away.
   archived. Archived and deleted chats do not count (user decision); archived
   chats of a deleted profile must not quietly reopen under a different account
   if the ID is later recreated. **Reset data** wipes an isolated profile's
-  sign-ins and history but keeps the profile, its rules, and its routing.
+  sign-ins and history but keeps the profile, its rules, and its routing. On
+  macOS that includes its Claude Keychain entry, removed first so a failure
+  resets nothing.
+- **Switch only to a confirmed sign-in.** Switching or continuing a chat is
+  refused unless the target's sign-in is confirmed; a failed check or a
+  missing CLI counts as unconfirmed.
 - **Conflicts are surfaced, not hidden.** Warnings appear for: the `zerosub`
   plugin also managing provider logins (`enabled` in Paseo config), provider
   API-key/config env vars already set on the daemon, and the same account
@@ -187,15 +200,24 @@ and cross-vendor review. Do not "simplify" them away.
 - **No automatic anything across accounts.** No auto-switch on usage limits,
   no carry-over by default, no guessing a profile when the picker cannot tell
   (see Known limits).
+- **MCP keys are withheld by default.** A server with a key, password, or
+  token stored in its settings is not copied to an isolated profile without
+  that profile's explicit per-server permission, and turning sharing off
+  removes previously copied servers on the next prepare. Detection is
+  best-effort heuristics, not a guarantee for unusual setups.
 
 ## UI surfaces
 
 - **Settings → Plugins → Account Profiles**, by tab: **Profiles** (existing
-  CLI logins and default profile pickers, per-provider sign-in status with
-  sign-in/copy-command actions, with code-based sign-in unless Paseo reports the
-  app is on the same computer, expandable folders, create/edit/delete/reset),
-  **Routing** (project assignments, folder and Git remote rules, a test-routing
-  checker), **Display** (show-the-default-profile toggles, usage explanation,
+  CLI logins and default profile pickers — changing the logins owner asks
+  first and shows how many open chats move or may lose their history —
+  per-provider sign-in status with sign-in/copy-command actions, with
+  code-based sign-in unless Paseo reports the app is on the same computer,
+  expandable folders, create/edit/delete/reset), **MCPs** (sharing switches,
+  Sync now, per-profile/per-provider server sign-in status, withheld key-carrying
+  servers with per-profile share permission), **Routing** (project
+  assignments, folder and Git remote rules, a test-routing checker),
+  **Display** (show-the-default-profile toggles, usage explanation,
   diagnostics, optional strict-mode command). Suggested folder rules appear at
   the top of Profiles and Routing: a folder named after a profile, or whose
   projects already share one profile, gets a suggestion with **Add rule** /
@@ -204,10 +226,17 @@ and cross-vendor review. Do not "simplify" them away.
   always say what **Auto** resolves to — e.g. `Auto · Work` plus the reason —
   before the chat starts. A bare "Auto" or "follows project assignments" with
   no profile name is a bug (raised twice in the source thread).
-- **Composer pill** above active chats (hidden for the default profile unless
-  the Display toggle is on) opening a popover with the active profile,
-  resolution reason, sign-in status, switch/continue actions, and a manage
-  link. `/profile` opens the same information as a status screen.
+- **Composer profile control**: drafts always get a picker inside the composer.
+  For running chats, the Display setting `composerProfilePlacement` picks
+  where the profile shows. **above** (default): the pill, hidden for the
+  default profile unless the Display toggle is on, opening a popover with the
+  active profile, resolution reason, sign-in status, switch and continue
+  actions, and a manage link. **inside**: a chip in the composer, opening a
+  floating panel with the same content; the pill shows only if setup failed.
+  Composer items are not told their chat, so the server writes
+  `account-profiles.agentId` into agent metadata after launch through the agent
+  handle (the host rejects metadata changes from the open hook). `/profile`
+  opens the same information as a status screen.
 - **Usage-limit notice** under a chat that hit its account limit.
 - **Sidebar workspace badge** showing the profiles of the workspace's open
   chats; the default profile shows there only when the Display toggle is on.
@@ -218,17 +247,16 @@ and cross-vendor review. Do not "simplify" them away.
   hierarchy consistent across tabs, and keep copy short — verbose messages
   were repeatedly sent back for tightening.
 
-The working tree at the time this spec was written also adds an **MCPs**
-settings tab plus host MCP-server sharing for isolated profiles
-(uncommitted): a **Sharing** section (share host definitions on launch, on by
-default; share Codex MCP sign-ins via the OS store, off by default, with a
-**Sync now** action) and a **Servers & sign-ins** section listing, per profile
-and provider, each MCP server with its status (actionable servers show copy /
-sign-in actions; ready ones collapse behind "N ready / local"; Antigravity
-adds **Copy from \<profile\>** when another profile is signed in). Frame 07 on
-the Doop canvas designs this tab, labelled in-progress. Until that work lands,
-treat the tab list above (Profiles, Routing, Display) as the shipped set and
-keep the MCP work consistent with it.
+The **MCPs** tab (part of 0.1.0) has a **Sharing** section (share host
+definitions on launch, on by default; share Codex MCP sign-ins via the OS
+store, off by default, with a **Sync now** action) and a **Servers &
+sign-ins** section listing, per profile and provider, each MCP server with
+its status (actionable servers show copy / sign-in actions; ready ones
+collapse behind "N ready / local"; Antigravity adds **Copy from \<profile\>**
+when another profile is signed in). Servers with a key or password stored in
+their settings are withheld unless shared with that specific profile, and
+turning sharing off removes copied servers (profile-added ones stay). Frame
+07 on the Doop canvas designs this tab.
 
 ## Non-goals and settled scope decisions
 
@@ -275,8 +303,14 @@ tokens.
 - Paseo does not tell plugins everything about running background subagents,
   so in-place switching warns/refuses conservatively around running
   background work instead of detecting every case.
-- Queued switches and the usage-limit notice are kept in memory; a Paseo
-  restart clears both (a restart also ends the running turn they wait on).
+- Queued switches, failed-switch notices, and the usage-limit notice are kept
+  in memory; a Paseo restart clears them (a restart also ends the running
+  turn they wait on).
+- Antigravity uses one shared MCP config for every profile, including any
+  keys stored in it; only MCP sign-ins stay separate. MCP servers that read a
+  key from an environment variable are copied to every profile and therefore
+  authenticate as the same account everywhere — sharing discloses this
+  instead of blocking the common safe pattern.
 - Account-change warnings fire when sign-in status is checked (opening a
   Profiles or status screen, or Refresh status), not in the background.
 - The usage-limit notice is kept in memory; a Paseo restart clears it.
@@ -310,6 +344,8 @@ file) and keep the canvas frames matching the shipped copy and layout.
   `server/transcript.ts` — single-chat session copy for in-place switching
   (per provider) and carry-over text.
 - `client/switch-notice.tsx` — toasts when a queued switch lands or fails.
+- `client/switch-failure-notice.tsx` — persistent in-chat notice for a failed
+  queued switch, until dismissed.
 - `server/usage-limit.ts`, `server/git-remote.ts` — limit detection and
   Git-remote rule matching.
 - `client/` — settings tabs, composer picker and pill, status screen,

@@ -74,7 +74,7 @@ function AgentProfileStatus({
           <CardRow vertical={14} gap={4}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <ColorDot color={current?.color ?? "neutral"} theme={theme} size={12} />
-              <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).lg, fontWeight: "600" }}>
+              <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).lg, fontWeight: "500" }}>
                 {resolved.profileName}
               </Text>
               {current?.isDefault ? <Badge label="Default" theme={theme} tone="success" /> : null}
@@ -148,7 +148,7 @@ function AllProfiles({ theme, layout, pluginHost }: PluginScreenProps & HostProp
       contentContainerStyle={{ padding: layout.compact ? 16 : 24, gap: 16, maxWidth: 680 }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.lg, fontWeight: "600" }}>Account Profiles</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.lg, fontWeight: "500" }}>Account Profiles</Text>
         <Button
           label="Manage profiles"
           icon="Settings"
@@ -206,7 +206,7 @@ function ProfileSummary({
       <CardRow vertical={12} gap={4}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <ColorDot color={profile.color} theme={theme} size={10} />
-          <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}>{profile.name}</Text>
+          <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>{profile.name}</Text>
           {profile.isDefault ? <Badge label="Default" theme={theme} tone="success" /> : null}
         </View>
         <Muted theme={theme}>{formatIsolationMode(profile.usesHostDefaults)}</Muted>
@@ -226,7 +226,7 @@ function ProfileSummary({
               <Badge label={formatAuthStatus(status.status)} tone={authStatusTone(status.status)} theme={theme} />
             </View>
             {detail === null ? null : (
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, paddingLeft: 23 }}>{detail}</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, paddingLeft: 23 }}>{detail}</Text>
             )}
             {changedFrom === null ? null : (
               <View style={{ paddingLeft: 23 }}>

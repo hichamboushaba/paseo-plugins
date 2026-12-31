@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { REQUESTED_PROFILE_METADATA_KEY, requestedProfileIdOf } from "../shared/providers.js";
 import { profileRemoveBlockReason, type ProfileDto, type ProviderAuthStatus } from "../shared/types.js";
 import {
+  advanceSwitchNotice,
   authStatusTone,
   changedAccountFrom,
+  describeHostLoginsChange,
   describeProfilesByProject,
   errorMessage,
   foldersChanged,
@@ -20,7 +22,7 @@ import {
   normalizeOverride,
   parsePriority,
   profileColorHex,
-  shouldShowComposerPill,
+  shouldShowProfileIndicator,
   slugifyProfileName,
   validateProfileId,
   validateProfileName,
@@ -169,21 +171,62 @@ test("priorities are whole numbers from -1000 to 1000", () => {
 
 test("the default profile's pill stays hidden unless the setting or an error asks for it", () => {
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: false }),
+    shouldShowProfileIndicator({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: false }),
     false,
   );
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: true, showDefaultPill: true, hasPreparationError: false }),
+    shouldShowProfileIndicator({ isDefaultProfile: true, showDefaultPill: true, hasPreparationError: false }),
     true,
   );
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: true }),
+    shouldShowProfileIndicator({ isDefaultProfile: true, showDefaultPill: false, hasPreparationError: true }),
     true,
   );
   assert.equal(
-    shouldShowComposerPill({ isDefaultProfile: false, showDefaultPill: false, hasPreparationError: false }),
+    shouldShowProfileIndicator({ isDefaultProfile: false, showDefaultPill: false, hasPreparationError: false }),
     true,
   );
+});
+
+test("describeHostLoginsChange explains ownership moves and returns null when nothing changes", () => {
+  const owner = profile({ id: "work", name: "Work", usesHostDefaults: true, pinnedAgentCount: 3 });
+  const target = profile({ id: "personal", name: "Personal", pinnedAgentCount: 0 });
+
+  assert.equal(describeHostLoginsChange(owner, owner), null);
+  assert.equal(describeHostLoginsChange(null, null), null);
+
+  const none = describeHostLoginsChange(owner, null);
+  assert.equal(none?.title, "Stop using existing CLI logins?");
+  assert.equal(none?.confirmLabel, "Make all profiles isolated");
+  assert.equal(none?.destructive, true);
+  assert.match(none?.lines.join("\n") ?? "", /Work's 3 open chats keep their history in those folders, so they may not continue\./u);
+
+  const give = describeHostLoginsChange(owner, target);
+  assert.equal(give?.title, "Give existing CLI logins to Personal?");
+  assert.equal(give?.confirmLabel, "Give logins to Personal");
+  assert.equal(give?.destructive, false);
+  assert.match(give?.lines.join("\n") ?? "", /Work will use|Personal will use ~\/\.claude/u);
+  assert.match(give?.lines.join("\n") ?? "", /Work's 3 open chats move to Personal\. They keep their history and sign-ins\./u);
+
+  const withTargetChats = describeHostLoginsChange(owner, profile({ id: "personal", name: "Personal", pinnedAgentCount: 2 }));
+  assert.equal(withTargetChats?.destructive, true);
+  assert.match(withTargetChats?.lines.join("\n") ?? "", /Personal's 2 open chats keep their history in Personal's own folders, so they may not continue/u);
+
+  const customOwner = profile({ id: "work", name: "Work", usesHostDefaults: true, pinnedAgentCount: 1, claudeDirOverride: "/elsewhere/claude" });
+  const custom = describeHostLoginsChange(customOwner, target);
+  assert.equal(custom?.destructive, true);
+  assert.match(custom?.lines.join("\n") ?? "", /Work keeps its 1 open chat, but chats for providers without a custom folder may not continue\./u);
+
+  const customTarget = describeHostLoginsChange(owner, profile({ id: "personal", name: "Personal", pinnedAgentCount: 0, claudeDirOverride: "/elsewhere/claude" }));
+  assert.equal(customTarget?.destructive, true);
+  assert.match(customTarget?.lines.join("\n") ?? "", /will use its custom folders where set/u);
+  assert.match(customTarget?.lines.join("\n") ?? "", /move to Personal\. Chats for providers with a custom folder on Personal may not continue/u);
+  assert.doesNotMatch(customTarget?.lines.join("\n") ?? "", /keep their history and sign-ins/u);
+
+  const noOwner = describeHostLoginsChange(null, target);
+  assert.equal(noOwner?.destructive, false);
+  assert.equal(noOwner?.lines.length, 1);
+  assert.doesNotMatch(noOwner?.lines[0] ?? "", /moves to its own folders/u);
 });
 
 test("deleting or resetting a profile is blocked while it is default, owns host logins, or has pinned chats", () => {
@@ -269,4 +312,11 @@ test("when Auto depends on the project, each profile says where it applies", () 
     describeProfilesByProject([preview("Work", "a"), preview("Work", "b"), preview("Work", "b"), preview("Personal", "blog")]),
     "Personal in blog. Work in 2 projects.",
   );
+});
+
+test("advanceSwitchNotice announces the first notice after load, but not one that was already there", () => {
+  assert.deepEqual(advanceSwitchNotice(null, 4), { seen: 4, isNew: false });
+  assert.deepEqual(advanceSwitchNotice(null, null), { seen: 0, isNew: false });
+  assert.deepEqual(advanceSwitchNotice(0, 1), { seen: 1, isNew: true });
+  assert.deepEqual(advanceSwitchNotice(1, 1), { seen: 1, isNew: false });
 });

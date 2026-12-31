@@ -5,6 +5,7 @@ import { createRuleRpc, updateRuleRpc } from "../shared/rpc.js";
 import type { ProfileDto, RoutingRuleDto, RoutingRuleKind } from "../shared/types.js";
 import { errorMessage, parsePriority, validateRulePattern } from "./helpers.js";
 import { Button, ColorDot, ErrorText, fieldStyle, Muted, type PluginTheme, sizes } from "./parts.js";
+import { extraColors } from "./theme.js";
 import { useProfileMutation } from "./state.js";
 
 export interface RuleModalTarget {
@@ -104,7 +105,7 @@ function RuleForm({
   return (
     <View style={{ gap: 16 }}>
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Match by</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Match by</Text>
         <View accessibilityRole="radiogroup" style={{ flexDirection: "row", gap: 8 }}>
           {KIND_OPTIONS.map((option) => (
             <Chip
@@ -119,7 +120,7 @@ function RuleForm({
       </View>
 
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Pattern</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Pattern</Text>
         <TextInput
           value={pattern}
           onChangeText={setPattern}
@@ -134,7 +135,7 @@ function RuleForm({
       </View>
 
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Profile</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Profile</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {profiles.map((profile) => (
             <Chip
@@ -150,7 +151,7 @@ function RuleForm({
       </View>
 
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Priority</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Priority</Text>
         <TextInput
           value={priorityText}
           onChangeText={setPriorityText}
@@ -200,16 +201,16 @@ function Chip({
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        borderWidth: selected ? 2 : 1,
-        borderColor: selected ? theme.colors.accent : theme.colors.border,
-        backgroundColor: selected ? theme.colors.surface2 : "transparent",
+        borderWidth: 1,
+        borderColor: selected ? "transparent" : extraColors(theme).borderStrong,
+        backgroundColor: selected ? extraColors(theme).surface3 : "transparent",
         borderRadius: 999,
         paddingHorizontal: 12,
-        paddingVertical: 6,
+        minHeight: 28,
       }}
     >
       {color === undefined ? null : <ColorDot color={color} theme={theme} size={8} />}
-      <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: selected ? "600" : "400" }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "400" }}>
         {label}
       </Text>
     </Pressable>

@@ -9,9 +9,8 @@ export type PluginTheme = PluginHostProps["theme"];
  * the host provides no dedicated code size.
  */
 export function sizes(theme: PluginTheme) {
-  const sm = theme.fontSize?.sm ?? 13;
+  const sm = theme.fontSize?.sm ?? 12;
   return {
-    xs: Math.max(11, sm - 1),
     sm,
     base: theme.fontSize?.base ?? 14,
     lg: theme.fontSize?.lg ?? 16,

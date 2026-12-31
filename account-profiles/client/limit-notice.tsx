@@ -1,9 +1,8 @@
 import type { PluginChatFooterItemProps } from "@getpaseo/plugin/client";
 import { useAgent } from "@getpaseo/plugin/client";
-import { Text, View } from "react-native";
 import { isManagedProvider, type ManagedProviderId, PROVIDER_DISPLAY_NAMES } from "../shared/providers.js";
 import type { HostProps } from "./host.js";
-import { Button, sizes } from "./parts.js";
+import { Button, WarningBanner } from "./parts.js";
 import { useAccountProfilesState, useAgentProfile, useStateInvalidationSubscription } from "./state.js";
 
 /**
@@ -33,32 +32,19 @@ function ManagedLimitNotice({
   if (!hasAnotherProfile) return null;
 
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        flexWrap: "wrap",
-        gap: 12,
-        marginHorizontal: 12,
-        marginVertical: 8,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderWidth: 1,
-        borderColor: theme.colors.statusWarning,
-        borderRadius: 10,
-        backgroundColor: theme.colors.surface1,
-      }}
-    >
-      <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: sizes(theme).sm }}>
-        {`${resolved.profileName} reached its ${PROVIDER_DISPLAY_NAMES[provider]} limit.`}
-      </Text>
-      <Button
-        label="Use another profile"
-        size="sm"
-        theme={theme}
-        onPress={() => openScreen({ screenId: "status", params: { agentId } })}
-      />
-    </View>
+    <WarningBanner
+      title={`${resolved.profileName} reached its ${PROVIDER_DISPLAY_NAMES[provider]} limit.`}
+      lines={[]}
+      theme={theme}
+      style={{ marginHorizontal: 12, marginVertical: 8 }}
+      action={
+        <Button
+          label="Use another profile"
+          size="sm"
+          theme={theme}
+          onPress={() => openScreen({ screenId: "status", params: { agentId } })}
+        />
+      }
+    />
   );
 }

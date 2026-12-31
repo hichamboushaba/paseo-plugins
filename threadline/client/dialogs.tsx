@@ -1,16 +1,15 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal as PaseoModal, ProjectIcon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import type { GroupColor } from "../shared/layout.js";
+import { Button } from "./button.js";
 import { GroupEditorBody, type GroupEditorValue } from "./group-editor.js";
 import type { ArchiveDecision } from "./menu-items.js";
-import { ROW_BORDER_RADIUS, type FontSizes } from "./metrics.js";
+import type { FontSizes } from "./metrics.js";
 import type { RemoveProjectInfo } from "./model/project-ops.js";
 import type { Thread, Workspace } from "./model/types.js";
-import { solidDangerColors } from "./status-indicator.js";
-
-const IS_WEB = Platform.OS === "web";
+import { extraColors } from "./theme.js";
 
 export type ArchivePromptDecision = Exclude<ArchiveDecision, { kind: "immediate" }>;
 
@@ -109,48 +108,22 @@ export function NamePromptBody({
           styles.input,
           {
             color: theme.colors.foreground,
-            backgroundColor: theme.colors.surface0,
-            borderColor: theme.colors.border,
-            fontSize: fontSizes.md,
+            backgroundColor: theme.colors.surface2,
+            borderColor: extraColors(theme).borderStrong,
+            fontSize: fontSizes.base,
           },
         ]}
       />
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onCancel}
-          style={[styles.button, { borderColor: theme.colors.border }]}
-        >
-          <Text style={[styles.buttonText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
-            {cancelLabel}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={!canSubmit}
+        <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" />
+        <Button
+          label={submitLabel}
           onPress={handleSubmit}
-          style={[
-            styles.button,
-            {
-              backgroundColor: theme.colors.accent,
-              borderColor: theme.colors.accent,
-              opacity: canSubmit ? 1 : 0.45,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.buttonText,
-              {
-                color: theme.colors.accentForeground,
-                fontSize: fontSizes.sm,
-                fontWeight: "600",
-              },
-            ]}
-          >
-            {submitLabel}
-          </Text>
-        </Pressable>
+          theme={theme}
+          fontSizes={fontSizes}
+          variant="primary"
+          disabled={!canSubmit}
+        />
       </View>
     </View>
   );
@@ -177,39 +150,8 @@ export function DeleteGroupBody({
         Delete group "{groupName}"? Its projects will move back to the ungrouped list.
       </Text>
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onCancel}
-          style={[styles.button, { borderColor: theme.colors.border }]}
-        >
-          <Text style={[styles.buttonText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
-            {cancelLabel}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onConfirm}
-          style={[
-            styles.button,
-            {
-              borderColor: theme.colors.statusDanger,
-              backgroundColor: theme.colors.surface0,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.buttonText,
-              {
-                color: theme.colors.statusDanger,
-                fontSize: fontSizes.sm,
-                fontWeight: "600",
-              },
-            ]}
-          >
-            Delete
-          </Text>
-        </Pressable>
+        <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" />
+        <Button label="Delete" onPress={onConfirm} theme={theme} fontSizes={fontSizes} variant="danger" />
       </View>
     </View>
   );
@@ -260,48 +202,9 @@ export function ArchiveThreadBody({
           </Text>
         ) : null}
         <View style={styles.stackedActions}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onArchiveThreadOnly}
-            style={[styles.fullButton, { borderColor: theme.colors.border, backgroundColor: theme.colors.surface0 }]}
-          >
-            <Text style={[styles.buttonText, { color: theme.colors.foreground, fontSize: fontSizes.sm, fontWeight: "500" }]}>
-              Archive thread only
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onArchiveThreadAndWorkspace}
-            style={[
-              styles.fullButton,
-              {
-                borderColor: theme.colors.statusDanger,
-                backgroundColor: theme.colors.surface0,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.buttonText,
-                {
-                  color: theme.colors.statusDanger,
-                  fontSize: fontSizes.sm,
-                  fontWeight: "600",
-                },
-              ]}
-            >
-              Archive thread and workspace
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onCancel}
-            style={[styles.fullButton, { borderColor: theme.colors.border }]}
-          >
-            <Text style={[styles.buttonText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
-              {cancelLabel}
-            </Text>
-          </Pressable>
+          <Button label="Archive thread only" onPress={onArchiveThreadOnly} theme={theme} fontSizes={fontSizes} variant="secondary" />
+          <Button label="Archive thread and workspace" onPress={onArchiveThreadAndWorkspace} theme={theme} fontSizes={fontSizes} variant="danger" />
+          <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" />
         </View>
       </View>
     );
@@ -318,39 +221,8 @@ export function ArchiveThreadBody({
         </Text>
       ) : null}
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onCancel}
-          style={[styles.button, { borderColor: theme.colors.border }]}
-        >
-          <Text style={[styles.buttonText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
-            {cancelLabel}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onArchiveThreadOnly}
-          style={[
-            styles.button,
-            {
-              borderColor: theme.colors.statusDanger,
-              backgroundColor: theme.colors.surface0,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.buttonText,
-              {
-                color: theme.colors.statusDanger,
-                fontSize: fontSizes.sm,
-                fontWeight: "600",
-              },
-            ]}
-          >
-            Archive
-          </Text>
-        </Pressable>
+        <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" />
+        <Button label="Archive" onPress={onArchiveThreadOnly} theme={theme} fontSizes={fontSizes} variant="danger" />
       </View>
     </View>
   );
@@ -393,39 +265,8 @@ export function ArchiveWorkspaceBody({
         </Text>
       ) : null}
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onCancel}
-          style={[styles.button, { borderColor: theme.colors.border }]}
-        >
-          <Text style={[styles.buttonText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
-            {cancelLabel}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onConfirm}
-          style={[
-            styles.button,
-            {
-              borderColor: theme.colors.statusDanger,
-              backgroundColor: theme.colors.surface0,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.buttonText,
-              {
-                color: theme.colors.statusDanger,
-                fontSize: fontSizes.sm,
-                fontWeight: "600",
-              },
-            ]}
-          >
-            Archive workspace
-          </Text>
-        </Pressable>
+        <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" />
+        <Button label="Archive workspace" onPress={onConfirm} theme={theme} fontSizes={fontSizes} variant="danger" />
       </View>
     </View>
   );
@@ -460,39 +301,8 @@ function ArchiveBlockedBody({
         </Text>
       ))}
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onCancel}
-          style={[styles.button, { borderColor: theme.colors.border }]}
-        >
-          <Text style={[styles.buttonText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
-            Cancel
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onConfirm}
-          style={[
-            styles.button,
-            {
-              borderColor: theme.colors.statusDanger,
-              backgroundColor: theme.colors.surface0,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.buttonText,
-              {
-                color: theme.colors.statusDanger,
-                fontSize: fontSizes.sm,
-                fontWeight: "600",
-              },
-            ]}
-          >
-            Archive anyway
-          </Text>
-        </Pressable>
+        <Button label="Cancel" onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" />
+        <Button label="Archive anyway" onPress={onConfirm} theme={theme} fontSizes={fontSizes} variant="danger" />
       </View>
     </View>
   );
@@ -517,8 +327,6 @@ export function RemoveProjectBody({
   onHideInstead?: () => void;
   onCancel: () => void;
 }) {
-  const [dangerHovered, setDangerHovered] = useState(false);
-  const dangerColors = solidDangerColors(theme);
   const wsNoun = info.workspaceCount === 1 ? "workspace" : "workspaces";
   const threadNoun = info.threadCount === 1 ? "thread" : "threads";
   const countsLine = `Paseo will archive ${info.workspaceCount} ${wsNoun} and ${info.threadCount} ${threadNoun} and close their terminals.`;
@@ -540,14 +348,14 @@ export function RemoveProjectBody({
 
   return (
     <View style={styles.body}>
-      <Text style={[styles.message, { color: theme.colors.foregroundMuted, fontSize: fontSizes.md }]}>
+      <Text style={[styles.message, { color: theme.colors.foregroundMuted, fontSize: fontSizes.base }]}>
         {countsLine}
       </Text>
-      <Text style={[styles.note, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
+      <Text style={[styles.message, { color: theme.colors.foregroundMuted, fontSize: fontSizes.base }]}>
         {diskLine}
       </Text>
       {refusalLine ? (
-        <Text style={[styles.note, { color: theme.colors.statusWarning, fontSize: fontSizes.sm }]}>
+        <Text style={[styles.message, { color: theme.colors.statusWarning, fontSize: fontSizes.base }]}>
           {refusalLine}
         </Text>
       ) : null}
@@ -563,190 +371,35 @@ export function RemoveProjectBody({
             ]}
           >
             <Icon name="Server" size={12} color={theme.colors.foregroundMuted} />
-            <Text style={[styles.hostPillText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.xs }]}>
+            <Text style={[styles.hostPillText, { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }]}>
               On: {hostEntries.join(", ")}
             </Text>
           </View>
         </View>
       ) : null}
       {info.blockedHosts.length > 0 ? (
-        <Text style={[styles.note, { color: theme.colors.statusWarning, fontSize: fontSizes.sm }]}>
+        <Text style={[styles.message, { color: theme.colors.statusWarning, fontSize: fontSizes.base }]}>
           Paseo can't remove the last project on {info.blockedHosts.join(", ")} from here. Use Settings, then Projects.
         </Text>
       ) : null}
       {compact ? (
         <View style={styles.stackedActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !info.canRemove }}
-            disabled={!info.canRemove}
-            onPress={onConfirm}
-            style={[
-              styles.fullButton,
-              styles.removeDangerButton,
-              {
-                minHeight: 42,
-                borderRadius: 10,
-                backgroundColor: dangerColors.background,
-                opacity: info.canRemove ? 1 : 0.45,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.buttonText,
-                {
-                  color: dangerColors.text,
-                  fontSize: fontSizes.md,
-                  fontWeight: "500",
-                },
-              ]}
-            >
-              Remove project
-            </Text>
-          </Pressable>
+          <Button label="Remove project" onPress={onConfirm} theme={theme} fontSizes={fontSizes} variant="danger" disabled={!info.canRemove} touch />
           {onHideInstead ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={onHideInstead}
-              style={[
-                styles.fullButton,
-                {
-                  minHeight: 42,
-                  borderRadius: 10,
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.surface1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.buttonText,
-                  {
-                    color: theme.colors.foreground,
-                    fontSize: fontSizes.md,
-                    fontWeight: "500",
-                  },
-                ]}
-              >
-                Hide instead
-              </Text>
-            </Pressable>
+            <Button label="Hide instead" onPress={onHideInstead} theme={theme} fontSizes={fontSizes} variant="secondary" touch />
           ) : null}
-          <Pressable
-            accessibilityRole="button"
-            onPress={onCancel}
-            style={[
-              styles.fullButton,
-              {
-                minHeight: 42,
-                borderRadius: 10,
-                borderColor: theme.colors.border,
-                backgroundColor: theme.colors.surface1,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.buttonText,
-                {
-                  color: theme.colors.foreground,
-                  fontSize: fontSizes.md,
-                  fontWeight: "500",
-                },
-              ]}
-            >
-              {cancelLabel}
-            </Text>
-          </Pressable>
+          <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" touch />
         </View>
       ) : (
         <View style={styles.splitActions}>
           {onHideInstead ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={onHideInstead}
-              style={[
-                styles.actionButton,
-                {
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.surface1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.buttonText,
-                  {
-                    color: theme.colors.foreground,
-                    fontSize: fontSizes.sm,
-                    fontWeight: "500",
-                  },
-                ]}
-              >
-                Hide instead
-              </Text>
-            </Pressable>
+            <Button label="Hide instead" onPress={onHideInstead} theme={theme} fontSizes={fontSizes} variant="secondary" touch={false} />
           ) : (
             <View />
           )}
           <View style={styles.actions}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onCancel}
-              style={[
-                styles.actionButton,
-                {
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.surface1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.buttonText,
-                  {
-                    color: theme.colors.foreground,
-                    fontSize: fontSizes.sm,
-                    fontWeight: "500",
-                  },
-                ]}
-              >
-                {cancelLabel}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !info.canRemove }}
-              disabled={!info.canRemove}
-              onPress={onConfirm}
-              onHoverIn={IS_WEB && info.canRemove ? () => setDangerHovered(true) : undefined}
-              onHoverOut={IS_WEB ? () => setDangerHovered(false) : undefined}
-              style={[
-                styles.actionButton,
-                styles.removeDangerButton,
-                {
-                  backgroundColor:
-                    dangerHovered && info.canRemove
-                      ? dangerColors.hoverBackground
-                      : dangerColors.background,
-                  opacity: info.canRemove ? 1 : 0.45,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.buttonText,
-                  {
-                    color: dangerColors.text,
-                    fontSize: fontSizes.sm,
-                    fontWeight: "500",
-                  },
-                ]}
-              >
-                Remove project
-              </Text>
-            </Pressable>
+            <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" touch={false} />
+            <Button label="Remove project" onPress={onConfirm} theme={theme} fontSizes={fontSizes} variant="danger" disabled={!info.canRemove} touch={false} />
           </View>
         </View>
       )}
@@ -952,9 +605,10 @@ const styles = StyleSheet.create({
   },
   input: {
     borderWidth: 1,
-    borderRadius: ROW_BORDER_RADIUS,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    minHeight: Platform.OS === "web" ? 32 : 44,
   },
   actions: {
     flexDirection: "row",
@@ -979,7 +633,7 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 999,
     borderWidth: 1,
   },
   hostPillText: {
@@ -987,33 +641,5 @@ const styles = StyleSheet.create({
   },
   stackedActions: {
     gap: 8,
-  },
-  button: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: ROW_BORDER_RADIUS,
-    borderWidth: 1,
-  },
-  actionButton: {
-    minHeight: 34,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  fullButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: ROW_BORDER_RADIUS,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  removeDangerButton: {
-    borderWidth: 0,
-  },
-  buttonText: {
-    textAlign: "center",
   },
 });

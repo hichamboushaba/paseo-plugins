@@ -12,6 +12,8 @@ Versions match the npm package and the `threadline/v<version>` tags.
 ### Changed
 
 - Requires Paseo 0.23.0 or later.
+- Refreshed the design to match Paseo's own controls: pill buttons and segmented controls, a taller
+  search box, and updated header buttons, menus, and dialogs.
 
 ## 0.2.1 - 2026-12-30
 
