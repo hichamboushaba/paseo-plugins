@@ -1,16 +1,7 @@
-import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-
-export type PluginTheme = PluginHostProps["theme"];
-
-export function sizes(theme: PluginTheme) {
-  return {
-    sm: theme.fontSize?.sm ?? 13,
-    base: theme.fontSize?.base ?? 14,
-  };
-}
+import { extraColors, type PluginTheme, sizes } from "./theme.js";
 
 export function Button({
   label,
@@ -18,6 +9,7 @@ export function Button({
   theme,
   compact,
   variant = "secondary",
+  small = false,
   disabled = false,
   fill = false,
 }: {
@@ -25,17 +17,27 @@ export function Button({
   onPress: () => unknown;
   theme: PluginTheme;
   compact: boolean;
-  variant?: "primary" | "secondary" | "danger";
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+  small?: boolean;
   disabled?: boolean;
   fill?: boolean;
 }) {
-  const primary = variant === "primary";
-  const danger = variant === "danger";
-  const color = primary
-    ? theme.colors.accentForeground
-    : danger
-      ? theme.colors.statusDanger
-      : theme.colors.foreground;
+  const extra = extraColors(theme);
+  const sz = sizes(theme);
+  // Touch targets stay 44px, so `small` only applies with a pointer.
+  const short = small && !compact;
+  const background = {
+    primary: theme.colors.accent,
+    secondary: extra.surface3,
+    ghost: "transparent",
+    danger: extra.destructive,
+  }[variant];
+  const color = {
+    primary: theme.colors.accentForeground,
+    secondary: theme.colors.foreground,
+    ghost: theme.colors.foregroundMuted,
+    danger: theme.colors.accentForeground,
+  }[variant];
   return (
     <Pressable
       accessibilityRole="button"
@@ -47,19 +49,18 @@ export function Button({
       }}
       style={({ pressed }) => ({
         flex: fill ? 1 : undefined,
-        alignSelf: "flex-start",
-        minHeight: compact ? 44 : 32,
+        minHeight: compact ? 44 : short ? 28 : 32,
         alignItems: "center",
         justifyContent: "center",
-        paddingHorizontal: 16,
+        paddingHorizontal: short ? 12 : 16,
         borderRadius: 999,
         borderWidth: 1,
-        borderColor: danger ? theme.colors.statusDanger : "transparent",
-        backgroundColor: primary ? theme.colors.accent : danger ? "transparent" : theme.colors.surface2,
-        opacity: disabled ? 0.5 : pressed ? 0.75 : 1,
+        borderColor: "transparent",
+        backgroundColor: background,
+        opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
       })}
     >
-      <Text style={{ color, fontSize: sizes(theme).base, fontWeight: "500" }}>{label}</Text>
+      <Text style={{ color, fontSize: short ? sz.sm : sz.base, fontWeight: "500" }}>{label}</Text>
     </Pressable>
   );
 }
@@ -70,8 +71,7 @@ export function RadioRow({
   hintTone = "muted",
   checked,
   disabled = false,
-  compact,
-  paddingVertical = 12,
+  tight = false,
   theme,
   onPress,
 }: {
@@ -80,8 +80,7 @@ export function RadioRow({
   hintTone?: "muted" | "warning";
   checked: boolean;
   disabled?: boolean;
-  compact: boolean;
-  paddingVertical?: number;
+  tight?: boolean;
   theme: PluginTheme;
   onPress: () => void;
 }) {
@@ -97,9 +96,9 @@ export function RadioRow({
         flexDirection: "row",
         alignItems: "flex-start",
         gap: 12,
-        minHeight: compact ? 44 : 40,
+        minHeight: tight ? 44 : 52,
         paddingHorizontal: 16,
-        paddingVertical,
+        paddingVertical: tight ? 12 : 16,
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
         opacity: disabled ? 0.5 : 1,
       })}
@@ -107,12 +106,13 @@ export function RadioRow({
       <View
         accessible={false}
         style={{
-          marginTop: 1,
+          // Centred on the title's first line at every text size.
+          marginTop: (sz.baseLine - 16) / 2,
           width: 16,
           height: 16,
           borderRadius: 8,
           borderWidth: 1,
-          borderColor: checked ? theme.colors.accent : theme.colors.foregroundMuted,
+          borderColor: checked ? theme.colors.accent : extraColors(theme).foregroundFaint,
           backgroundColor: checked ? theme.colors.accent : "transparent",
           alignItems: "center",
           justifyContent: "center",
@@ -122,14 +122,14 @@ export function RadioRow({
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.accentForeground }} />
         ) : null}
       </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>{title}</Text>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.baseLine }}>{title}</Text>
         {hint === undefined ? null : (
           <Text
             style={{
               color: hintTone === "warning" ? theme.colors.statusWarning : theme.colors.foregroundMuted,
               fontSize: sz.sm,
-              lineHeight: 18,
+              lineHeight: sz.smLine,
             }}
           >
             {hint}
@@ -155,36 +155,47 @@ export function Banner({
 }) {
   const color = theme.colors.statusDanger;
   const sz = sizes(theme);
+  const text = { fontSize: sz.sm, lineHeight: sz.baseLine };
   return (
     <View
       accessibilityRole="alert"
       style={{
         flexDirection: compact ? "column" : "row",
-        alignItems: compact ? "stretch" : "center",
+        alignItems: compact ? "flex-start" : "center",
         gap: 12,
-        marginBottom: 16,
+        marginBottom: 24,
         borderWidth: 1,
-        borderColor: color,
-        backgroundColor: theme.colors.surface1,
-        borderRadius: 10,
-        paddingHorizontal: 14,
+        // Paseo's status colours are six-digit hex, so this is the colour at 50%.
+        borderColor: `${color}80`,
+        borderRadius: 12,
+        paddingHorizontal: 16,
         paddingVertical: 12,
       }}
     >
-      <View style={{ flex: compact ? undefined : 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-        <View accessible={false} style={{ paddingTop: 2 }}>
-          <Icon name="AlertTriangle" size={16} color={color} />
+      <View
+        style={{
+          flex: compact ? undefined : 1,
+          alignSelf: compact ? "stretch" : undefined,
+          minWidth: 0,
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: 12,
+        }}
+      >
+        <View accessible={false} style={{ paddingTop: (sz.baseLine - 14) / 2 }}>
+          <Icon name="OctagonAlert" size={14} color={color} />
         </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}>{title}</Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ ...text, color, fontWeight: "500" }}>{title}</Text>
           {detail === undefined ? null : (
-            <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: 18 }}>
+            <Text selectable style={{ ...text, color: theme.colors.foregroundMuted }}>
               {detail}
             </Text>
           )}
         </View>
       </View>
-      <View style={{ alignSelf: compact ? "flex-start" : "center" }}>{action}</View>
+      {/* On phones the button starts under the text, past the icon and its gap. */}
+      <View style={compact ? { marginLeft: 26 } : { marginVertical: -4, marginRight: -4 }}>{action}</View>
     </View>
   );
 }
@@ -200,15 +211,44 @@ export function ErrorRow({
   compact: boolean;
   theme: PluginTheme;
 }) {
+  const sz = sizes(theme);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
       <Text
         selectable
-        style={{ flex: 1, minWidth: 0, color: theme.colors.statusDanger, fontSize: sizes(theme).sm, lineHeight: 18 }}
+        style={{ flex: 1, minWidth: 0, color: theme.colors.statusDanger, fontSize: sz.sm, lineHeight: sz.baseLine }}
       >
         {message}
       </Text>
-      <Button label="Reload" compact={compact} theme={theme} onPress={onReload} />
+      <Button label="Reload" small compact={compact} theme={theme} onPress={onReload} />
+    </View>
+  );
+}
+
+export function DialogFooter({
+  error,
+  compact,
+  theme,
+  children,
+}: {
+  error: ReactNode;
+  compact: boolean;
+  theme: PluginTheme;
+  children: ReactNode;
+}) {
+  return (
+    <View
+      style={{
+        gap: 8,
+        borderTopWidth: 1,
+        borderTopColor: theme.colors.border,
+        paddingHorizontal: 24,
+        paddingTop: 12,
+        paddingBottom: compact ? 24 : 12,
+      }}
+    >
+      {error}
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>{children}</View>
     </View>
   );
 }

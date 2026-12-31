@@ -5,9 +5,10 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { listReposRpc } from "../shared/rpc.js";
 import { type Rules, rulesSettings } from "../shared/rules.js";
-import { Banner, Button, ErrorRow, RadioRow, sizes, type PluginTheme } from "./parts.js";
+import { Banner, Button, DialogFooter, ErrorRow, RadioRow } from "./parts.js";
 import { ProviderDialog } from "./provider-dialog.js";
 import { type ProviderRow, providerRows, type SummarySegment, ruleSummary } from "./provider-rules.js";
+import { type PluginTheme, sizes } from "./theme.js";
 
 const APPLIES_OPTIONS: { value: Rules["appliesTo"]; title: string; hint: string }[] = [
   {
@@ -69,13 +70,14 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     await settings.reload();
   };
 
+  // A SettingsSection adds 24px below itself, so the gap only makes up the rest of the design's space.
   return (
-    <View style={{ gap: compact ? 16 : 20 }}>
+    <View style={{ gap: compact ? 8 : 12 }}>
       {settings.status === "error" ? (
         <Banner
           title="The rules could not be loaded"
           detail={settings.error}
-          action={<Button label="Retry" compact={compact} theme={theme} onPress={() => settings.reload()} />}
+          action={<Button label="Retry" small compact={compact} theme={theme} onPress={() => settings.reload()} />}
           compact={compact}
           theme={theme}
         />
@@ -88,7 +90,7 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           action={
             <Button
               label="Reset rules"
-              variant="danger"
+              small
               compact={compact}
               theme={theme}
               onPress={() => {
@@ -108,7 +110,14 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           info="An agent that tries to start a blocked provider is told to use a different one. Agents that already exist can still be reopened."
         >
           {settings.status === "ready" && Object.keys(savedRules).length === 0 ? (
-            <Text style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: 20, marginLeft: 4 }}>
+            <Text
+              style={{
+                color: theme.colors.foreground,
+                fontSize: sz.base,
+                lineHeight: sz.baseLine,
+                marginHorizontal: 4,
+              }}
+            >
               No limits yet. Every provider is allowed in all repositories. Choose one to change that.
             </Text>
           ) : null}
@@ -119,7 +128,7 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
                 <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: sz.base }}>
                   Could not load the providers.
                 </Text>
-                <Button label="Retry" compact={compact} theme={theme} onPress={() => providers.refetch()} />
+                <Button label="Retry" small compact={compact} theme={theme} onPress={() => providers.refetch()} />
               </View>
             )}
             {loading
@@ -134,7 +143,6 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
                         ? ruleSummary(savedRules[row.id], projectRepos.data ?? [])
                         : [{ text: "Cannot be read", tone: "muted" }]
                     }
-                    compact={compact}
                     theme={theme}
                     onPress={() => setEditing(row)}
                   />
@@ -154,8 +162,6 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
                   hint={option.hint}
                   checked={settings.status === "ready" && settings.values.appliesTo === option.value}
                   disabled={settings.status !== "ready" || settings.saving}
-                  compact={compact}
-                  paddingVertical={16}
                   theme={theme}
                   onPress={() => {
                     void setAppliesTo(option.value);
@@ -194,26 +200,39 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           if (!open) setResetOpen(false);
         }}
       >
-        <Modal.Content>
-          <View style={{ gap: 16 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: 20 }}>
+        <Modal.Content contentContainerStyle={{ flexGrow: 1, padding: 0, gap: 0 }}>
+          <View style={{ flexGrow: 1, padding: 24 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.baseLine }}>
               This removes all limits. Every provider will be allowed in all repositories.
             </Text>
-            {resetFailed && settings.saveError !== null ? (
-              <ErrorRow message={settings.saveError} onReload={reloadRules} compact={compact} theme={theme} />
-            ) : null}
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-              <Button label="Cancel" compact={compact} theme={theme} onPress={() => setResetOpen(false)} />
-              <Button
-                label="Reset rules"
-                variant="danger"
-                compact={compact}
-                theme={theme}
-                disabled={settings.saving}
-                onPress={resetRules}
-              />
-            </View>
           </View>
+          <DialogFooter
+            compact={compact}
+            theme={theme}
+            error={
+              resetFailed && settings.saveError !== null ? (
+                <ErrorRow message={settings.saveError} onReload={reloadRules} compact={compact} theme={theme} />
+              ) : null
+            }
+          >
+            <Button
+              label="Cancel"
+              variant="ghost"
+              compact={compact}
+              fill={compact}
+              theme={theme}
+              onPress={() => setResetOpen(false)}
+            />
+            <Button
+              label="Reset rules"
+              variant="danger"
+              compact={compact}
+              fill={compact}
+              theme={theme}
+              disabled={settings.saving}
+              onPress={resetRules}
+            />
+          </DialogFooter>
         </Modal.Content>
       </Modal>
     </View>
@@ -224,14 +243,12 @@ function ProviderRowButton({
   row,
   disabled,
   segments,
-  compact,
   theme,
   onPress,
 }: {
   row: ProviderRow;
   disabled: boolean;
   segments: SummarySegment[];
-  compact: boolean;
   theme: PluginTheme;
   onPress(): void;
 }) {
@@ -248,16 +265,16 @@ function ProviderRowButton({
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        minHeight: compact ? 44 : 40,
+        minHeight: 52,
         padding: 16,
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
         opacity: disabled ? 0.5 : 1,
       })}
     >
       <ProviderIcon provider={row.id} size={20} color={theme.colors.foreground} />
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>{row.name}</Text>
-        <Text style={{ fontSize: sz.sm, lineHeight: 18 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.baseLine }}>{row.name}</Text>
+        <Text style={{ fontSize: sz.sm, lineHeight: sz.smLine }}>
           {segments.map((segment, index) => (
             <Text
               key={index}

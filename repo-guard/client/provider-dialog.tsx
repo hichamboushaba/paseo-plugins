@@ -4,7 +4,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { ProviderRule, rulesSettings } from "../shared/rules.js";
-import { Button, ErrorRow, RadioRow, type PluginTheme, sizes } from "./parts.js";
+import { Button, DialogFooter, ErrorRow, RadioRow } from "./parts.js";
 import {
   type DraftMode,
   dialogRepos,
@@ -16,6 +16,7 @@ import {
   ruleRepos,
   withProviderRule,
 } from "./provider-rules.js";
+import { extraColors, type PluginTheme, sizes } from "./theme.js";
 
 /** A list row with 16px side padding, used by repository rows and the add row. */
 function listRowStyle(theme: PluginTheme, compact: boolean, pressed: boolean) {
@@ -53,9 +54,14 @@ export function ProviderDialog({
   const [added, setAdded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [saveFailed, setSaveFailed] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
 
   const sz = sizes(theme);
+  const extra = extraColors(theme);
   const muted = theme.colors.foregroundMuted;
+  const name = { color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.baseLine };
+  const detail = { color: muted, fontSize: sz.sm };
+  const note = { color: muted, fontSize: sz.sm, lineHeight: sz.baseLine };
   const everywhere = mode === "all";
   const listed = dialogRepos(added, selectedWhenOpened, projectRepos.data ?? []);
   const { rows, addable } = matchRepos(listed, query);
@@ -89,7 +95,7 @@ export function ProviderDialog({
     await settings.reload();
   };
 
-  const labelStyle = { color: muted, fontSize: sz.sm };
+  const labelStyle = { color: muted, fontSize: sz.sm, lineHeight: sz.baseLine };
 
   return (
     <Modal
@@ -113,7 +119,7 @@ export function ProviderDialog({
                 <RadioRow
                   title="All repositories"
                   checked={mode === "all"}
-                  compact={compact}
+                  tight
                   theme={theme}
                   onPress={() => setMode("all")}
                 />
@@ -126,7 +132,7 @@ export function ProviderDialog({
                   }
                   hintTone={mode === "only" && nothingSelected ? "warning" : "muted"}
                   checked={mode === "only"}
-                  compact={compact}
+                  tight
                   theme={theme}
                   onPress={() => setMode("only")}
                 />
@@ -138,7 +144,7 @@ export function ProviderDialog({
                       : "Allowed everywhere else."
                   }
                   checked={mode === "except"}
-                  compact={compact}
+                  tight
                   theme={theme}
                   onPress={() => setMode("except")}
                 />
@@ -149,37 +155,54 @@ export function ProviderDialog({
           <View style={{ gap: 8 }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <Text style={labelStyle}>Repositories</Text>
-              {everywhere ? null : <Text style={{ color: muted, fontSize: sz.sm }}>{selected.length} selected</Text>}
+              {everywhere ? null : <Text style={labelStyle}>{selected.length} selected</Text>}
             </View>
-            <View style={{ opacity: everywhere ? 0.5 : 1 }}>
-              <SettingsCard>
-                <View
+            <View style={{ opacity: everywhere ? 0.5 : 1, gap: 8 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  minHeight: compact ? 44 : 32,
+                  paddingHorizontal: 12,
+                  borderWidth: 1,
+                  borderColor: extra.borderStrong,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface2,
+                  outlineStyle: "solid",
+                  outlineWidth: searchFocused ? 2 : 0,
+                  outlineColor: extra.focus,
+                  outlineOffset: 1,
+                }}
+              >
+                <Icon name="Search" size={14} color={muted} />
+                <TextInput
+                  value={query}
+                  onChangeText={setQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  editable={!everywhere}
+                  placeholder="Search, or paste a URL to add a repository"
+                  placeholderTextColor={extra.foregroundFaint}
+                  accessibilityLabel="Search repositories"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  // The field draws the focus ring, so the browser's own one is off.
                   style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                    minHeight: compact ? 44 : 40,
-                    paddingHorizontal: 16,
+                    flex: 1,
+                    minWidth: 0,
+                    alignSelf: "stretch",
+                    paddingVertical: 0,
+                    outlineWidth: 0,
+                    color: theme.colors.foreground,
+                    fontSize: sz.base,
                   }}
-                >
-                  <Icon name="Search" size={16} color={muted} />
-                  <TextInput
-                    value={query}
-                    onChangeText={setQuery}
-                    editable={!everywhere}
-                    placeholder="Search, or paste a URL to add a repository"
-                    placeholderTextColor={muted}
-                    accessibilityLabel="Search repositories"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: sz.base, paddingVertical: 8 }}
-                  />
-                </View>
+                />
+              </View>
 
+              <SettingsCard>
                 {projectRepos.isPending ? (
-                  <Text style={{ color: muted, fontSize: sz.sm, paddingHorizontal: 16, paddingVertical: 12 }}>
-                    Loading repositories…
-                  </Text>
+                  <Text style={{ ...note, paddingHorizontal: 16, paddingVertical: 12 }}>Loading repositories…</Text>
                 ) : null}
 
                 {projectRepos.isError ? (
@@ -192,10 +215,10 @@ export function ProviderDialog({
                       paddingVertical: 12,
                     }}
                   >
-                    <Text style={{ flex: 1, color: muted, fontSize: sz.sm, lineHeight: 18 }}>
+                    <Text style={{ ...note, flex: 1 }}>
                       Could not load your project repositories. You can still add one by its URL.
                     </Text>
-                    <Button label="Retry" compact={compact} theme={theme} onPress={() => projectRepos.refetch()} />
+                    <Button label="Retry" small compact={compact} theme={theme} onPress={() => projectRepos.refetch()} />
                   </View>
                 ) : null}
 
@@ -210,10 +233,14 @@ export function ProviderDialog({
                     style={({ pressed }) => listRowStyle(theme, compact, pressed)}
                   >
                     <Checkbox checked={selected.includes(repo)} theme={theme} />
-                    <Text style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: sz.base }}>
-                      {repoPath(repo)} <Text style={{ color: muted, fontSize: sz.sm }}>{repoHost(repo)}</Text>
+                    <Text style={{ ...name, flex: 1, minWidth: 0 }}>
+                      {repoPath(repo)}
+                      {/* An en space at this size is the design's 6px gap. */}
+                      <Text style={detail}>{`\u2002${repoHost(repo)}`}</Text>
                     </Text>
-                    <Text style={{ color: allowed(repo) ? muted : theme.colors.statusDanger, fontSize: sz.sm }}>
+                    <Text
+                      style={{ ...detail, lineHeight: sz.smLine, color: allowed(repo) ? muted : theme.colors.statusDanger }}
+                    >
                       {allowed(repo) ? "Allowed" : "Blocked"}
                     </Text>
                   </Pressable>
@@ -228,12 +255,12 @@ export function ProviderDialog({
                     style={({ pressed }) => listRowStyle(theme, compact, pressed)}
                   >
                     <Icon name="Plus" size={16} color={theme.colors.foreground} />
-                    <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: sz.base }}>Add {addable}</Text>
+                    <Text style={{ ...name, flex: 1, minWidth: 0 }}>Add {addable}</Text>
                   </Pressable>
                 )}
 
                 {rows.length === 0 && addable === null && query.trim() !== "" ? (
-                  <Text style={{ color: muted, fontSize: sz.sm, lineHeight: 18, paddingHorizontal: 16, paddingVertical: 12 }}>
+                  <Text style={{ ...note, paddingHorizontal: 16, paddingVertical: 12 }}>
                     No repositories match. To add one, paste its URL.
                   </Text>
                 ) : null}
@@ -250,10 +277,13 @@ export function ProviderDialog({
                     paddingVertical: 8,
                   }}
                 >
-                  <Text style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: sz.base }}>
-                    Any other repository <Text style={{ color: muted, fontSize: sz.sm }}>also folders with no Git remote</Text>
+                  <Text style={{ ...name, flex: 1, minWidth: 0 }}>
+                    Any other repository
+                    <Text style={detail}>{"\u2002also folders with no Git remote"}</Text>
                   </Text>
-                  <Text style={{ color: mode === "only" ? theme.colors.statusDanger : muted, fontSize: sz.sm }}>
+                  <Text
+                    style={{ ...detail, lineHeight: sz.smLine, color: mode === "only" ? theme.colors.statusDanger : muted }}
+                  >
                     {mode === "only" ? "Blocked" : "Allowed"}
                   </Text>
                 </View>
@@ -262,36 +292,31 @@ export function ProviderDialog({
           </View>
         </ScrollView>
 
-        <View
-          style={{
-            gap: 8,
-            borderTopWidth: 1,
-            borderTopColor: theme.colors.border,
-            paddingHorizontal: 24,
-            paddingVertical: 12,
-          }}
+        <DialogFooter
+          compact={compact}
+          theme={theme}
+          error={
+            saveFailed && settings.saveError !== null ? (
+              <ErrorRow
+                message={`Could not save: ${settings.saveError}`}
+                onReload={reload}
+                compact={compact}
+                theme={theme}
+              />
+            ) : null
+          }
         >
-          {saveFailed && settings.saveError !== null ? (
-            <ErrorRow
-              message={`Could not save: ${settings.saveError}`}
-              onReload={reload}
-              compact={compact}
-              theme={theme}
-            />
-          ) : null}
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <Button label="Cancel" compact={compact} fill={compact} theme={theme} onPress={onClose} />
-            <Button
-              label="Save"
-              variant="primary"
-              compact={compact}
-              fill={compact}
-              theme={theme}
-              disabled={!ready || settings.saving}
-              onPress={save}
-            />
-          </View>
-        </View>
+          <Button label="Cancel" variant="ghost" compact={compact} fill={compact} theme={theme} onPress={onClose} />
+          <Button
+            label="Save"
+            variant="primary"
+            compact={compact}
+            fill={compact}
+            theme={theme}
+            disabled={!ready || settings.saving}
+            onPress={save}
+          />
+        </DialogFooter>
       </Modal.Content>
     </Modal>
   );
@@ -306,7 +331,7 @@ function Checkbox({ checked, theme }: { checked: boolean; theme: PluginTheme }) 
         height: 16,
         borderRadius: 4,
         borderWidth: 1,
-        borderColor: checked ? theme.colors.accent : theme.colors.foregroundMuted,
+        borderColor: checked ? theme.colors.accent : extraColors(theme).foregroundFaint,
         backgroundColor: checked ? theme.colors.accent : "transparent",
         alignItems: "center",
         justifyContent: "center",
