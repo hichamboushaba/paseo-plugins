@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PluginCleanup } from "@getpaseo/plugin";
@@ -17,6 +18,7 @@ import {
   PARENT_AGENT_LABEL,
   PROVIDER_DISPLAY_NAMES,
   REQUESTED_PROFILE_METADATA_KEY,
+  AGENT_ID_METADATA_KEY,
   isManagedProvider,
   requestedProfileIdOf,
   type ManagedProviderId,
@@ -38,6 +40,7 @@ import {
   type ProfileDto,
   type ProviderAuthStatus,
   type ProviderStatusMap,
+  type FailedSwitch,
   type QueuedSwitch,
   type ResolvePreview,
   type SwitchNotice,
@@ -55,6 +58,7 @@ import {
   getAgentProfileRpc,
   getAuthStatusRpc,
   getMcpStatusRpc,
+  allowMcpCredentialServerRpc,
   syncMcpRpc,
   getMcpLoginCommandRpc,
   openMcpLoginTerminalRpc,
@@ -66,6 +70,7 @@ import {
   resolvePreviewRpc,
   switchProfileRpc,
   cancelQueuedSwitchRpc,
+  dismissSwitchFailureRpc,
   updateProfileRpc,
   updateRuleRpc,
   updateSettingsRpc,
@@ -76,6 +81,7 @@ import { createGitRemoteLookup, type GitRemoteLookup } from "./git-remote.js";
 import { copyProviderSession } from "./session-copy.js";
 import { readTranscript, wrapHandoffPrompt } from "./transcript.js";
 import {
+  deleteClaudeKeychainCredentials,
   detectZeroSubActive,
   duplicateWarnings,
   probeAntigravityAuthStatus,
@@ -94,6 +100,7 @@ import {
 import {
   cleanupProfileData,
   ensureProfilePrepared,
+  hostDirsFromEnv,
   loginArgv,
   mcpLoginArgv,
   needsIsolation,
@@ -104,6 +111,7 @@ import {
   type ProfilePathInput,
 } from "./isolation.js";
 import { copyAntigravityMcpToken, probeMcpStatuses } from "./mcp-probes.js";
+import { claudeMcpCredentialReasons, codexMcpCredentialReasons, extractCodexMcpServers } from "./sanitize-config.js";
 import { registerUsageSources } from "./usage-source.js";
 import { isUsageLimitError } from "./usage-limit.js";
 import {
@@ -325,6 +333,7 @@ async function isCallerOnThisComputer(context: PluginHandlerContext): Promise<bo
 /** Creates the Account Profiles server plugin. Every dependency is injectable so tests can drive it without the daemon. */
 export function createServerPlugin(server: PluginServerContext, overrides: Partial<AccountProfilesDeps> = {}): PluginCleanup {
   const deps = resolveDeps(overrides);
+  const hostDirs = hostDirsFromEnv(deps.env);
   const stateFile = path.join(deps.dataDir, STATE_FILE_NAME);
   const shimBinDir = shimBinDirOf(deps.dataDir);
   const authCache = new Map<string, { providers: ProviderStatusMap; expiresAt: number }>();
@@ -332,6 +341,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   const mcpCache = new Map<string, { providers: McpStatusResponse["byProfile"][string]; expiresAt: number }>();
   let storePromise: Promise<ProfileStore> | null = null;
   let preparing: Promise<void> | null = null;
+  let startupSweepDone = false;
   let disposed = false;
   let diagnosticsCache: { value: Promise<HostDiagnostics>; expiresAt: number } | null = null;
   const taskChains = new Map<string, Promise<unknown>>();
@@ -343,6 +353,8 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   const queuedSwitchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Queued-switch outcomes by chat, toasted once by the client. Kept in memory only. */
   const switchNotices = new Map<string, SwitchNotice>();
+  /** Queued switches that could not be applied, shown in the chat until dismissed. Kept in memory only. */
+  const failedSwitches = new Map<string, FailedSwitch>();
   let switchNoticeSeq = 0;
 
   function getStore(): Promise<ProfileStore> {
@@ -360,6 +372,17 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     return { ...profileInputOf(profile), ...normalizedOverrides };
   }
 
+  /** Names the folder outright when the daemon's environment moves the existing logins: a pasted command may run without it. */
+  function loginInputOf(profile: StoredProfile): ProfilePathInput {
+    const input = effectiveInputOf(profile);
+    if (!input.usesHostDefaults) return input;
+    return {
+      ...input,
+      claudeDirOverride: input.claudeDirOverride ?? hostDirs.claudeDir,
+      codexDirOverride: input.codexDirOverride ?? hostDirs.codexDir,
+    };
+  }
+
   function probeDeps(): ProbeDeps {
     return {
       env: { ...deps.env, PATH: withoutShimDir(deps.env.PATH ?? "", shimBinDir) },
@@ -368,7 +391,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     };
   }
 
-  /** Refuses a profile whose sign-in for one provider has ended. Only that provider is probed. */
+  /** Refuses a profile unless its sign-in for one provider is confirmed. Only that provider is probed. */
   async function requireSignedIn(profile: StoredProfile, paths: ResolvedProfilePaths, providerId: ManagedProviderId): Promise<void> {
     const probe = probeDeps();
     const signIn =
@@ -377,28 +400,54 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
         : providerId === "codex"
           ? await probeCodexAuthStatus(paths, probe)
           : await probeAntigravityAuthStatus(paths, probe);
-    if (signIn.status === "unauthenticated" || signIn.status === "expired") {
-      throw storeError(
-        "conflict",
-        `"${profile.name}" is signed out of ${PROVIDER_DISPLAY_NAMES[providerId]}. Sign in from Settings first.`,
-      );
+    if (signIn.status === "authenticated") return;
+    const providerName = PROVIDER_DISPLAY_NAMES[providerId];
+    if (signIn.status === "not_installed") {
+      throw storeError("conflict", `${providerName} is not installed on the daemon host, so its sign-in could not be checked.`);
     }
+    if (signIn.status === "error") {
+      throw storeError("conflict", `Could not check whether "${profile.name}" is signed in to ${providerName}. Try again.`);
+    }
+    throw storeError("conflict", `"${profile.name}" is signed out of ${providerName}. Sign in from Settings first.`);
   }
 
   /** Creates or refreshes a profile's folders. Records the outcome on the profile and throws when preparation fails. */
   async function prepareProfile(profile: StoredProfile) {
     mcpCache.delete(profile.id);
     const store = await getStore();
+    // Permissions for servers that are gone, or no longer carry a key, would silently re-share a same-named
+    // server added later with a new key. Drop them so sharing is asked about again.
+    const allowances = store.snapshot().mcpCredentialAllowances[profile.id];
+    if (allowances !== undefined) {
+      const hostNames = {
+        claude: new Set((await hostCredentialServerList("claude")).map((entry) => entry.name)),
+        codex: new Set((await hostCredentialServerList("codex")).map((entry) => entry.name)),
+      };
+      const stale = (["claude", "codex"] as const).flatMap((providerId) =>
+        allowances[providerId]
+          .filter((name) => !hostNames[providerId].has(name))
+          .map((name) => ({ providerId, name })),
+      );
+      if (stale.length > 0) {
+        await store.mutate((draft) => {
+          for (const { providerId, name } of stale) {
+            profileDraftOps.setMcpCredentialAllowance(draft, profile.id, providerId, name, false);
+          }
+        });
+      }
+    }
     const expected = profileConfigSignature(profile);
     try {
       const prepared = await ensureProfilePrepared(profileInputOf(profile), {
         homeDir: deps.homeDir,
         dataDir: deps.dataDir,
         platform: deps.platform,
+        hostDirs,
       }, {
         shareMcpServers: store.snapshot().settings.shareMcpServers,
         shareCodexMcpSignIns: store.snapshot().settings.shareCodexMcpSignIns,
         previousMirrored: store.snapshot().mirroredMcpServers[profile.id],
+        allowedMcpServers: store.snapshot().mcpCredentialAllowances[profile.id],
       });
       const mirrored = { claude: prepared.mirroredClaudeKeys, codex: prepared.mirroredCodexKeys };
       const currentMirrored = store.snapshot().mirroredMcpServers[profile.id];
@@ -439,9 +488,17 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     if (disposed || preparing !== null) return;
     preparing = (async () => {
       const store = await getStore();
+      // The first run prepares every profile, so stale mirrored MCP copies (including keys copied before they
+      // were withheld) are cleaned up at startup instead of waiting for each profile's next chat.
+      const sweepAll = !startupSweepDone;
+      startupSweepDone = true;
       for (const profile of store.snapshot().profiles) {
         if (disposed) return;
-        if (!profileIsPrepared(profile)) await prepareBestEffort(profile.id);
+        if (sweepAll) {
+          await serialize(`profile:${profile.id}`, () => prepareBestEffort(profile.id));
+        } else if (!profileIsPrepared(profile)) {
+          await prepareBestEffort(profile.id);
+        }
       }
     })()
       .catch((error: unknown) => deps.log(`Preparing profiles failed: ${errorMessage(error)}`))
@@ -532,10 +589,19 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     const snapshot = store.snapshot();
     const { closed, workspaceProfiles } = await scanChats(paseo, snapshot);
     const host = await hostDiagnostics(fresh);
-    const warnings: PluginWarning[] = host.conflictEnvKeys.map((key) => ({
-      code: "conflict_env_var",
-      message: `${key} is set on the daemon host and may override profile sign-ins.`,
-    }));
+    const hostProfile = hostDefaultProfileOf(snapshot);
+    const warnings: PluginWarning[] = host.conflictEnvKeys.flatMap((key) => {
+      if (key !== "CLAUDE_CONFIG_DIR" && key !== "CODEX_HOME") {
+        return [{ code: "conflict_env_var" as const, message: `${key} is set on the daemon host and may override profile sign-ins.` }];
+      }
+      // Isolated launches set these themselves, so only the profile on the existing logins is affected.
+      if (hostProfile === null) return [];
+      const [dir, usual] = key === "CODEX_HOME" ? [hostDirs.codexDir, "~/.codex"] : [hostDirs.claudeDir, "~/.claude"];
+      return [{
+        code: "conflict_env_var" as const,
+        message: `${key} is set on the daemon host, so "${hostProfile.name}" uses ${dir} instead of ${usual}.`,
+      }];
+    });
     if (host.zerosubActive) {
       warnings.push({
         code: "zerosub_active",
@@ -553,6 +619,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       workspaceProfiles,
       queuedSwitches: Object.fromEntries(queuedSwitches),
       switchNotices: Object.fromEntries(switchNotices),
+      failedSwitches: Object.fromEntries(failedSwitches),
     };
   }
 
@@ -828,7 +895,11 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   async function handleAgentOpen(request: PluginSessionOpenRequest, paseo: PaseoApi): Promise<OpenResult | undefined> {
     const provider = request.provider;
     if (!isManagedProvider(provider)) return undefined;
-    return serialize(`chat:${request.agentId}`, () => openAgent(request, paseo, provider));
+    const result = await serialize(`chat:${request.agentId}`, () => openAgent(request, paseo, provider));
+    // Fire-and-forget: the identity stamp must never delay or fail the launch.
+    stampAgentIdentity(paseo, request.agentId, request.metadata);
+    stampLiveAgentsOnce(paseo);
+    return result;
   }
 
   async function openAgent(request: PluginSessionOpenRequest, paseo: PaseoApi, provider: ManagedProviderId): Promise<OpenResult> {
@@ -848,7 +919,9 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       requestedProfileId: requestedProfileIdOf(request.metadata),
     });
     // Takes turns with resetting the profile, so its folders are never removed under a starting chat.
-    const { profile, prepared } = await serialize(`profile:${resolution.profileId}`, async () => {
+    const opened = await serialize(`profile:${resolution.profileId}`, async () => {
+      const currentPin = store.snapshot().agentPins[request.agentId] ?? null;
+      if (currentPin?.profileId !== existingPin?.profileId) return null;
       // Read again after planning, so the profile and its folders reflect every change made while planning ran.
       // Fails closed: a missing profile or a folder that cannot be prepared stops the launch.
       const profile =
@@ -871,6 +944,9 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       }
       return { profile, prepared };
     });
+    // The chat moved to another profile while this open waited its turn: start over from the new pin.
+    if (opened === null) return openAgent(request, paseo, provider);
+    const { profile, prepared } = opened;
     const input: ProfilePathInput = { ...profileInputOf(profile), ...prepared.normalizedOverrides };
     return launchOverrides(request, input, prepared.paths, prepared.wrapPath, provider);
   }
@@ -880,7 +956,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     const paths = await pathsFor(requireProfile(store.snapshot(), profileId));
     // Read again after preparing, so the folders match what the prepare stored.
     const profile = requireProfile(store.snapshot(), profileId);
-    const argv = loginArgv(effectiveInputOf(profile), paths, providerId, withCode);
+    const argv = loginArgv(loginInputOf(profile), paths, providerId, withCode);
     return { profile, argv, commandPreview: argv.map(shellQuote).join(" ") };
   }
 
@@ -889,8 +965,31 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     const profile = requireProfile(store.snapshot(), profileId);
     const paths = await pathsFor(profile);
     const current = requireProfile(store.snapshot(), profileId);
-    const argv = mcpLoginArgv(effectiveInputOf(current), paths, providerId, serverName);
+    const argv = mcpLoginArgv(loginInputOf(current), paths, providerId, serverName);
     return { profile: current, argv, commandPreview: argv.map(shellQuote).join(" ") };
+  }
+
+  /** Host MCP servers carrying a key, with field labels only (never values), for one provider. */
+  async function hostCredentialServerList(providerId: "claude" | "codex"): Promise<Array<{ name: string; reasons: string[] }>> {
+    try {
+      if (providerId === "claude") {
+        const parsed: unknown = JSON.parse(await fs.readFile(path.join(deps.homeDir, ".claude.json"), "utf8"));
+        const servers =
+          parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as { mcpServers?: unknown }).mcpServers
+            : undefined;
+        if (servers === null || typeof servers !== "object" || Array.isArray(servers)) return [];
+        return Object.entries(servers as Record<string, unknown>)
+          .map(([name, definition]) => ({ name, reasons: claudeMcpCredentialReasons(definition) }))
+          .filter((entry) => entry.reasons.length > 0);
+      }
+      const raw = await fs.readFile(path.join(deps.homeDir, ".codex", "config.toml"), "utf8");
+      return [...extractCodexMcpServers(raw).entries()]
+        .map(([name, statements]) => ({ name, reasons: codexMcpCredentialReasons(statements) }))
+        .filter((entry) => entry.reasons.length > 0);
+    } catch {
+      return [];
+    }
   }
 
   async function mcpStatus(profileId: string | undefined, refresh: boolean): Promise<McpStatusResponse> {
@@ -907,6 +1006,27 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     const byProfile = Object.fromEntries(entries);
     for (const [id, providers] of Object.entries(byProfile)) {
       providers.antigravity.servers = providers.antigravity.servers.map((server) => server.canLogin ? { ...server, copyFromProfileIds: Object.entries(byProfile).filter(([otherId, other]) => otherId !== id && other.antigravity.servers.some((candidate) => candidate.name === server.name && candidate.status === "signed_in")).map(([otherId]) => otherId) } : server);
+    }
+    // Key-carrying host servers are listed per isolated profile after the cache lookup, so the list is never stale.
+    if (store.snapshot().settings.shareMcpServers) {
+      const hostLists = {
+        claude: await hostCredentialServerList("claude"),
+        codex: await hostCredentialServerList("codex"),
+      };
+      const allowancesByProfile = store.snapshot().mcpCredentialAllowances;
+      for (const [id, providers] of Object.entries(byProfile)) {
+        const profile = findProfile(store.snapshot(), id);
+        if (profile === null) continue;
+        for (const providerId of ["claude", "codex"] as const) {
+          providers[providerId].credentialServers = needsIsolation(effectiveInputOf(profile), providerId)
+            ? hostLists[providerId].map(({ name, reasons }) => ({
+                name,
+                reasons,
+                allowed: allowancesByProfile[id]?.[providerId]?.includes(name) ?? false,
+              }))
+            : [];
+        }
+      }
     }
     return { byProfile };
   }
@@ -931,6 +1051,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   }
 
   function setQueuedSwitch(agentId: string, profileId: string, fromProfileId: string): void {
+    failedSwitches.delete(agentId);
     const existing = queuedSwitches.get(agentId);
     queuedSwitches.set(agentId, {
       profileId,
@@ -954,7 +1075,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   /** Terminal switch failures drop the queue; anything else (background work, transient IO) is retried a bounded number of times. */
   function isTerminalSwitchError(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error);
-    return /signed out|expired|Could not find this chat's history|already uses|not set up yet|no profile yet|Invalid session id|integrity check|archived|changed while switching|No profile/iu.test(
+    return /signed out|expired|not installed|Could not find this chat's history|already uses|not set up yet|no profile yet|Invalid session id|integrity check|archived|changed while switching|No profile/iu.test(
       message,
     );
   }
@@ -981,6 +1102,11 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     options: { fromQueue?: boolean } = {},
   ): Promise<{ mode: "in_place" | "queued" }> {
     return serialize(`switch:${input.agentId}`, async () => {
+      // This attempt may have waited behind a cancel, or behind a switch to another profile. The caller sees its
+      // queue entry is gone and stops.
+      if (options.fromQueue === true && queuedSwitches.get(input.agentId)?.profileId !== input.profileId) {
+        return { mode: "queued" as const };
+      }
       const store = await getStore();
       const state = store.snapshot();
       const targetProfile = requireProfile(state, input.profileId);
@@ -994,7 +1120,9 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       if (previousPin.profileId === input.profileId) {
         if (options.fromQueue === true) {
           dropQueuedSwitch(input.agentId);
+          failedSwitches.delete(input.agentId);
           setSwitchNotice(input.agentId, "succeeded", `Switched to ${targetProfile.name}.`);
+          publishState();
           return { mode: "in_place" as const };
         }
         throw storeError("invalid", `This chat already uses "${targetProfile.name}".`);
@@ -1051,7 +1179,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
           const sourceProfile = requirePinnedProfile(state, previousPin);
           const sourcePaths =
             sourceProfile.resolvedPaths ??
-            resolveLayout(profileInputOf(sourceProfile), deps.homeDir, deps.dataDir, deps.platform).paths;
+            resolveLayout(profileInputOf(sourceProfile), deps.homeDir, deps.dataDir, deps.platform, hostDirs).paths;
           const copy = await copyProviderSession({
             provider,
             sourcePaths,
@@ -1105,6 +1233,8 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       }
 
       dropQueuedSwitch(input.agentId);
+      const hadFailedSwitch = failedSwitches.delete(input.agentId);
+      if (hadFailedSwitch && options.fromQueue !== true) publishState();
       if (options.fromQueue === true) {
         setSwitchNotice(input.agentId, "succeeded", `Switched to ${targetProfile.name}.`);
         publishState();
@@ -1121,16 +1251,22 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     if (disposed) return;
     const queued = queuedSwitches.get(agentId);
     if (queued === undefined) return;
+    clearQueuedSwitchTimer(agentId);
+    const stillQueued = () => queuedSwitches.get(agentId)?.profileId === queued.profileId;
     const attempt = (queuedSwitchAttempts.get(agentId) ?? 0) + 1;
     queuedSwitchAttempts.set(agentId, attempt);
     const fail = (message: string) => {
       dropQueuedSwitch(agentId);
+      failedSwitches.set(agentId, { profileId: queued.profileId, message, failedAt: deps.now() });
+      while (failedSwitches.size > 50) {
+        failedSwitches.delete(failedSwitches.keys().next().value as string);
+      }
       setSwitchNotice(agentId, "failed", message);
       publishState();
     };
     try {
       const result = await performSwitchInPlace({ agentId, profileId: queued.profileId }, paseo, { fromQueue: true });
-      if (result.mode === "queued") {
+      if (result.mode === "queued" && stillQueued()) {
         if (attempt >= MAX_QUEUED_SWITCH_ATTEMPTS) {
           fail("Could not switch this chat because it stayed busy. Switch again when it is idle.");
         } else {
@@ -1139,6 +1275,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
         }
       }
     } catch (error) {
+      if (!stillQueued()) return;
       if (!isTerminalSwitchError(error) && attempt < MAX_QUEUED_SWITCH_ATTEMPTS) {
         scheduleQueuedRetry(agentId, paseo);
         publishState();
@@ -1149,12 +1286,63 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
       fail(message);
     }
   }
+  const stampChains = new Map<string, Promise<void>>();
+  let stampSweepStarted = false;
+
+  /** Stamps this chat's agent ID into its metadata so composer items can identify their chat. */
+  function stampAgentIdentity(
+    paseo: PaseoApi,
+    agentId: string,
+    knownMetadata?: Readonly<Record<string, unknown>>,
+  ): void {
+    if (disposed || knownMetadata?.[AGENT_ID_METADATA_KEY] === agentId) return;
+    const previous = stampChains.get(agentId) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(async () => {
+      if (disposed) return;
+      const handle = paseo.agents.ref(agentId);
+      const refreshed = await handle.refresh().catch(() => null);
+      const agent = refreshed?.agent;
+      if (!agent || agent.archivedAt || !isManagedProvider(agent.provider)) return;
+      if (agent.metadata?.[AGENT_ID_METADATA_KEY] === agentId) return;
+      await handle.setMetadata({ [AGENT_ID_METADATA_KEY]: agentId }).catch(() => undefined);
+    });
+    stampChains.set(agentId, run);
+    void run
+      .catch(() => undefined)
+      .finally(() => {
+        if (stampChains.get(agentId) === run) stampChains.delete(agentId);
+      });
+  }
+
+  /** Stamps chats that were already live when the plugin loaded, once per plugin run. */
+  function stampLiveAgentsOnce(paseo: PaseoApi): void {
+    if (stampSweepStarted || disposed) return;
+    stampSweepStarted = true;
+    void paseo.agents
+      .list()
+      .then((listed) => {
+        for (const entry of listed.entries) {
+          const agent = entry.agent;
+          if (agent.archivedAt || agent.status === "closed" || !isManagedProvider(agent.provider)) continue;
+          stampAgentIdentity(paseo, agent.id, agent.metadata);
+        }
+      })
+      .catch(() => {
+        stampSweepStarted = false;
+      });
+  }
+
   const unhooks: Array<() => void> = [
     server.addHook("agent.open.before", async ({ request }, context) => handleAgentOpen(request, context.paseo)),
     // A chat is pinned before Paseo lists it, so the sidebar badges are refreshed once it appears.
-    server.addHook("agent.create.after", async () => publishState()),
-    server.addHook("agent.turn.before", async ({ agent }) => {
+    server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
+      publishState();
+      stampAgentIdentity(paseo, agent.id, agent.metadata);
+      stampLiveAgentsOnce(paseo);
+    }),
+    server.addHook("agent.turn.before", async ({ agent }, { paseo }) => {
       forgetUsageLimit(agent.id);
+      stampAgentIdentity(paseo, agent.id, agent.metadata);
     }),
     server.addHook("agent.turn.after", async ({ agent, outcome }, context) => {
       clearAuthCaches();
@@ -1169,6 +1357,7 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     server.addHook("agent.archive.after", async ({ agent }) => {
       usageLimitedChats.delete(agent.id);
       dropQueuedSwitch(agent.id);
+      failedSwitches.delete(agent.id);
       publishState();
     }),
   ];
@@ -1218,6 +1407,35 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
   server.handle(getMcpStatusRpc, async (input) => {
     if (input.refresh) { if (input.profileId === undefined) mcpCache.clear(); else mcpCache.delete(input.profileId); }
     return mcpStatus(input.profileId, input.refresh ?? false);
+  });
+  server.handle(allowMcpCredentialServerRpc, async (input) => {
+    const store = await getStore();
+    const profile = requireProfile(store.snapshot(), input.profileId);
+    if (input.allowed) {
+      if (!needsIsolation(effectiveInputOf(profile), input.providerId)) {
+        throw storeError(
+          "conflict",
+          `"${profile.name}" uses your existing CLI logins for ${PROVIDER_DISPLAY_NAMES[input.providerId]}, so there is nothing to share into it.`,
+        );
+      }
+      const listed = await hostCredentialServerList(input.providerId);
+      if (!listed.some((entry) => entry.name === input.serverName)) {
+        throw storeError(
+          "conflict",
+          `"${input.serverName}" was not found on this computer with a key in its settings. Refresh and try again.`,
+        );
+      }
+    }
+    const allowed = await serialize(`profile:${profile.id}`, async () => {
+      const result = await store.mutate((draft) =>
+        profileDraftOps.setMcpCredentialAllowance(draft, profile.id, input.providerId, input.serverName, input.allowed),
+      );
+      const current = findProfile(store.snapshot(), profile.id);
+      if (current !== null) await prepareProfile(current);
+      return result;
+    });
+    mcpCache.delete(profile.id);
+    return { allowed };
   });
   server.handle(syncMcpRpc, async () => {
     const store = await getStore();
@@ -1319,6 +1537,12 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
         const closed = await closedChats(context.paseo, store.snapshot(), input.id);
         const blocked = removeBlockReason(store.snapshot(), profile, closed);
         if (blocked !== null) throw storeError("conflict", blocked);
+      }
+      // First, so a Keychain failure leaves the profile as it was instead of half reset.
+      if (deps.platform === "darwin") {
+        const isolated = { profileId: input.id, usesHostDefaults: false, claudeDirOverride: null, codexDirOverride: null, agyDirOverride: null };
+        const { claudeDir } = resolveLayout(isolated, deps.homeDir, deps.dataDir, deps.platform).paths;
+        await deleteClaudeKeychainCredentials(claudeDir, { env: probeDeps().env, runCommand: deps.runCommand });
       }
       const result = await cleanupProfileData(input.id, deps.dataDir);
       if (profile !== null) {
@@ -1503,6 +1727,12 @@ export function createServerPlugin(server: PluginServerContext, overrides: Parti
     const canceled = await serialize(`switch:${input.agentId}`, async () => dropQueuedSwitch(input.agentId));
     if (canceled) publishState();
     return { agentId: input.agentId, canceled };
+  });
+
+  server.handle(dismissSwitchFailureRpc, async (input) => {
+    const dismissed = await serialize(`switch:${input.agentId}`, async () => failedSwitches.delete(input.agentId));
+    if (dismissed) publishState();
+    return { agentId: input.agentId, dismissed };
   });
 
   server.handle(getLoginCommandRpc, async (input) => {

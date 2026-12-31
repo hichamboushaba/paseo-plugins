@@ -1,10 +1,11 @@
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, Switch, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { PROFILE_COLORS, type ProfileColor } from "../shared/providers.js";
 import { createProfileRpc, updateProfileRpc } from "../shared/rpc.js";
 import type { ProfileDto } from "../shared/types.js";
 import {
+  describeHostLoginsChange,
   errorMessage,
   foldersChanged,
   normalizeOverride,
@@ -14,7 +15,8 @@ import {
   validateProfileName,
 } from "./helpers.js";
 import { Button, ColorDot, ErrorText, fieldStyle, Muted, type PluginTheme, sizes } from "./parts.js";
-import { useProfileMutation } from "./state.js";
+import { Toggle } from "./toggle.js";
+import { useAccountProfilesState, useProfileMutation } from "./state.js";
 
 export interface ProfileModalTarget {
   /** Null creates a profile. */
@@ -49,6 +51,7 @@ export function ProfileModal({
 }
 
 function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; theme: PluginTheme; onClose(): void }) {
+  const accountState = useAccountProfilesState();
   const createProfile = useProfileMutation(createProfileRpc);
   const updateProfile = useProfileMutation(updateProfileRpc);
   const [name, setName] = useState(profile?.name ?? "");
@@ -77,6 +80,26 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
     agyDirOverride: normalizeOverride(agyDir),
   };
   const pathsChanging = profile !== null && foldersChanged(profile, folders);
+  const currentOwner = (accountState.data?.profiles ?? []).find((candidate) => candidate.usesHostDefaults) ?? null;
+  const hostLoginsChanging = usesHostDefaults !== (profile?.usesHostDefaults ?? false);
+  const hostChange = hostLoginsChanging
+    ? describeHostLoginsChange(
+        currentOwner,
+        usesHostDefaults
+          ? (profile ?? {
+              id,
+              name: name.trim() || "this profile",
+              pinnedAgentCount: 0,
+              claudeDirOverride: normalizeOverride(claudeDir),
+              codexDirOverride: normalizeOverride(codexDir),
+              agyDirOverride: normalizeOverride(agyDir),
+            })
+          : null,
+      )
+    : null;
+  const folderWarning =
+    pathsChanging && profile !== null && profile.pinnedAgentCount > 0 ? pinnedWarning(profile.pinnedAgentCount) : null;
+  const warningText = [hostChange?.lines.join("\n"), folderWarning].filter(Boolean).join("\n") || null;
   const busy = createProfile.isPending || updateProfile.isPending;
   const canSave = !busy && nameError === null && idError === null;
 
@@ -101,7 +124,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
   return (
     <View style={{ gap: 16 }}>
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Name</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Name</Text>
         <TextInput
           value={name}
           onChangeText={setName}
@@ -114,7 +137,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
       </View>
 
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>ID</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>ID</Text>
         <TextInput
           value={id}
           editable={profile === null}
@@ -137,7 +160,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
       </View>
 
       <View style={{ gap: 8 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Color</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Color</Text>
         <View accessibilityRole="radiogroup" style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
           {PROFILE_COLORS.map((option) => {
             const selected = color === option;
@@ -204,7 +227,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
             size={14}
             color={theme.colors.foregroundMuted}
           />
-          <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
             Custom folders (advanced)
           </Text>
         </Pressable>
@@ -232,7 +255,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
         ) : null}
       </View>
 
-      {pathsChanging && profile !== null && profile.pinnedAgentCount > 0 ? (
+      {warningText !== null ? (
         <View
           style={{
             borderWidth: 1,
@@ -242,7 +265,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
           }}
         >
           <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, lineHeight: 19 }}>
-            {pinnedWarning(profile.pinnedAgentCount)}
+            {warningText}
           </Text>
         </View>
       ) : null}
@@ -281,15 +304,15 @@ function SwitchRow({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "600" }}>{label}</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}>{label}</Text>
         <Muted theme={theme}>{hint}</Muted>
       </View>
-      <Switch
-        accessibilityLabel={label}
+      <Toggle
+        label={label}
         value={value}
         disabled={disabled}
         onValueChange={onValueChange}
-        trackColor={{ false: theme.colors.border, true: theme.colors.accent }}
+        theme={theme}
       />
     </View>
   );
@@ -314,7 +337,7 @@ function OverrideField({
 }) {
   return (
     <View style={{ gap: 4 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sizes(theme).xs }}>{label}</Text>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sizes(theme).sm }}>{label}</Text>
       <TextInput
         value={value}
         onChangeText={onChangeText}

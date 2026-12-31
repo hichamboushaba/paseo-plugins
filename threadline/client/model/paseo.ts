@@ -26,6 +26,7 @@ export interface ThreadSnapshotFields {
   attentionReason: PluginAgentSnapshot["attentionReason"];
   createdAt: number;
   lastActivityAt?: number;
+  updatedAt?: string;
   labels: Record<string, string>;
 }
 
@@ -126,6 +127,7 @@ export function threadFields(agent: PluginAgentSnapshot): ThreadSnapshotFields {
   };
   if (!running) {
     fields.lastActivityAt = parseTime(agent.lastActivityAt);
+    fields.updatedAt = agent.updatedAt;
   }
   return fields;
 }

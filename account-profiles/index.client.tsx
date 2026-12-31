@@ -4,6 +4,7 @@ import { NewWorkspaceProjectTracker, ProfileComposerControl } from "./client/com
 import { createProfilePill } from "./client/composer-pill.js";
 import { createFocusTracker, createStateFanout, createValueStore, type PluginHost } from "./client/host.js";
 import { LimitNotice } from "./client/limit-notice.js";
+import { SwitchFailureNotice } from "./client/switch-failure-notice.js";
 import { SwitchNotice } from "./client/switch-notice.js";
 import { DisplaySettingsScreen } from "./client/settings-display.js";
 import { ProfilesSettingsScreen } from "./client/settings-profiles.js";
@@ -102,6 +103,7 @@ export default function contribute(client: PluginClientContext) {
   stops.push(client.addComposerItem({ id: "profile", Component: bindHost(ProfileComposerControl, host) }));
   stops.push(client.addChatFooterItem({ id: "limit-notice", Component: bindHost(LimitNotice, host) }));
   stops.push(client.addChatFooterItem({ id: "switch-notice", Component: bindHost(SwitchNotice, host) }));
+  stops.push(client.addChatFooterItem({ id: "switch-failure-notice", Component: bindHost(SwitchFailureNotice, host) }));
   stops.push(client.addComposerPillItem({ id: "profile", title: "Account profile", Component: createProfilePill(host) }));
   stops.push(
     client.addWorkspaceRowBadgeItem({

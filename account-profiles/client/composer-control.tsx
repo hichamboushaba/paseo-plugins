@@ -1,7 +1,19 @@
-import { type PluginComposer, useComposer, useNewWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
-import { Select } from "@getpaseo/plugin/client/ui";
+import {
+  type PluginComposer,
+  type PluginComposerItemProps,
+  useComposer,
+  useNewWorkspace,
+  useWorkspaces,
+} from "@getpaseo/plugin/client";
+import { Icon, Select } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { isManagedProvider, REQUESTED_PROFILE_METADATA_KEY, requestedProfileIdOf } from "../shared/providers.js";
+import { Pressable, Text } from "react-native";
+import {
+  isManagedProvider,
+  REQUESTED_PROFILE_METADATA_KEY,
+  requestedProfileIdOf,
+  stampedAgentIdOf,
+} from "../shared/providers.js";
 import type { ResolvePreview } from "../shared/types.js";
 import {
   AUTO_VALUE,
@@ -11,8 +23,12 @@ import {
   joinProfileNames,
 } from "./helpers.js";
 import { type HostProps, listActiveDraftWorkspaceIds, pickActiveDraftWorkspaceId, type PluginHost } from "./host.js";
+import { ProfilePopover } from "./composer-pill.js";
+import { FloatingPopover } from "./floating-popover.js";
+import { sizes } from "./parts.js";
 import {
   useAccountProfilesState,
+  useAgentProfile,
   useResolvePreview,
   useResolvePreviews,
   useStateInvalidationSubscription,
@@ -37,13 +53,82 @@ export function NewWorkspaceProjectTracker({ pluginHost }: HostProps) {
   return null;
 }
 
-/** Composer control for a new chat or the New workspace screen. Running chats keep the profile they were pinned to. */
-export function ProfileComposerControl({ pluginHost }: HostProps) {
+/**
+ * Picker in drafts. In running chats with inside placement, a chip for the pinned profile, found
+ * through the server's metadata stamp. Renders nothing until the stamp lands.
+ */
+export function ProfileComposerControl({ theme, pluginHost }: PluginComposerItemProps & HostProps) {
   const composer = useComposer();
+  const state = useAccountProfilesState();
+  useStateInvalidationSubscription(pluginHost);
   // Read once, as the composer appears: that is the only moment a tab switch says which workspace it is in.
   const [openedIn] = useState(() => pluginHost.focusTracker.justSwitchedIn());
-  if (composer.context === "agent" || !isManagedProvider(composer.agent.provider)) return null;
+  if (!isManagedProvider(composer.agent.provider)) return null;
+  if (composer.context === "agent") {
+    if (state.data?.settings.composerProfilePlacement !== "inside") return null;
+    const agentId = stampedAgentIdOf(composer.agent.metadata);
+    if (agentId === null) return null;
+    return <AgentProfileChip agentId={agentId} theme={theme} pluginHost={pluginHost} />;
+  }
   return <ProfileSelect composer={composer} pluginHost={pluginHost} openedIn={openedIn} />;
+}
+
+function AgentProfileChip({
+  agentId,
+  theme,
+  pluginHost,
+}: {
+  agentId: string;
+  theme: PluginComposerItemProps["theme"];
+  pluginHost: PluginHost;
+}) {
+  const view = useAgentProfile(agentId);
+  const state = useAccountProfilesState();
+  useStateInvalidationSubscription(pluginHost);
+  const profiles = state.data?.profiles ?? [];
+  const profileId = view.data?.resolved?.profileId ?? null;
+  const profile = profiles.find((candidate) => candidate.id === profileId) ?? null;
+  if (profile === null) return null;
+  const queued = state.data?.queuedSwitches[agentId] ?? null;
+  const queuedName =
+    queued === null ? null : (profiles.find((candidate) => candidate.id === queued.profileId)?.name ?? null);
+  const label = queuedName === null ? profile.name : `${profile.name} → ${queuedName}`;
+  const sz = sizes(theme);
+  return (
+    <FloatingPopover
+      popoverKey={`profile-chip:${agentId}`}
+      theme={theme}
+      trigger={(toggle) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Account profile: ${label}`}
+          onPress={toggle}
+          style={(state) => {
+            const hovered = (state as { hovered?: boolean }).hovered ?? false;
+            return {
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              height: 28,
+              paddingHorizontal: 8,
+              borderRadius: 999,
+              backgroundColor: state.pressed || hovered ? theme.colors.surface2 : "transparent",
+            };
+          }}
+        >
+          <Icon name="Users" size={16} color={theme.colors.foregroundMuted} />
+          <Text numberOfLines={1} style={{ fontSize: sz.base, color: theme.colors.foregroundMuted, flexShrink: 1 }}>
+            {label}
+          </Text>
+          <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      )}
+    >
+      {(close) => (
+        <ProfilePopover agentId={agentId} theme={theme} close={close} pluginHost={pluginHost} density="floating" />
+      )}
+    </FloatingPopover>
+  );
 }
 
 const BY_PROJECT_NAME = {

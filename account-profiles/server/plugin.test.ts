@@ -6,9 +6,10 @@ import test, { type TestContext } from "node:test";
 import type { PluginHookContext, PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { hashAccountKey } from "@getpaseo/plugin/server/usage";
 import { createServerPlugin, type AccountProfilesDeps } from "./plugin.js";
-import type { RunCommand } from "./auth-probes.js";
+import { claudeKeychainService, type RunCommand } from "./auth-probes.js";
 import type { GitRemoteLookup } from "./git-remote.js";
 import { PARENT_AGENT_LABEL } from "../shared/providers.js";
+import { seedState } from "./store.js";
 
 type PaseoApi = PluginHookContext["paseo"];
 type AnyHandler = (input: unknown, context: unknown) => unknown;
@@ -55,7 +56,13 @@ interface Scenario {
   fetch?: typeof fetch;
   now?: () => number;
   preWrite?: (stateFile: string) => void;
+  prepareIntervalMs?: number;
   onReload?: (agentId: string) => Promise<void>;
+  /** Installs the Claude and Codex CLIs and signs both seeded profiles in to every provider. */
+  signedIn?: boolean;
+  /** Extra daemon environment. */
+  env?: (home: string) => Record<string, string>;
+  platform?: NodeJS.Platform;
 }
 
 const DEFAULT_WORKSPACES: Record<string, FakeWorkspaceRecord> = {
@@ -133,6 +140,7 @@ function createFakePaseo(scenario: Scenario) {
   const terminalCreates: Array<Record<string, unknown>> = [];
   const reloadCalls: string[] = [];
   const timelineCalls: Array<{ agentId: string; options: unknown }> = [];
+  const metadataWrites: Array<{ agentId: string; patch: Record<string, unknown> }> = [];
   const api = {
     workspaces: {
       ref(id: string) {
@@ -179,6 +187,11 @@ function createFakePaseo(scenario: Scenario) {
             if (scenario.onReload !== undefined) await scenario.onReload(id);
             return agents[id] === undefined ? null : { agent: agents[id], project: null };
           },
+          setMetadata: async (patch: Record<string, unknown>) => {
+            metadataWrites.push({ agentId: id, patch });
+            const agent = agents[id] as { metadata?: Record<string, unknown> } | undefined;
+            if (agent) agent.metadata = { ...(agent.metadata ?? {}), ...patch };
+          },
           backgroundWork: {
             list: async () => {
               const work = agents[id]?.backgroundWorkIds;
@@ -208,7 +221,12 @@ function createFakePaseo(scenario: Scenario) {
       },
     },
   };
-  return { paseo: api as unknown as PaseoApi, agentCreates, terminalCreates, reloadCalls, timelineCalls };
+  return { paseo: api as unknown as PaseoApi, agentCreates, terminalCreates, reloadCalls, timelineCalls, metadataWrites };
+}
+
+function installCli(binDir: string, name: string): void {
+  writeFileSync(path.join(binDir, name), "#!/bin/sh\nexit 0\n");
+  chmodSync(path.join(binDir, name), 0o755);
 }
 
 async function harness(t: TestContext, scenario: Scenario = {}) {
@@ -222,6 +240,13 @@ async function harness(t: TestContext, scenario: Scenario = {}) {
   // The usage source only needs `agy` to exist on PATH; its runs are answered by the fake runCommand.
   writeFileSync(path.join(binDir, "agy"), "#!/bin/sh\nexit 0\n");
   chmodSync(path.join(binDir, "agy"), 0o755);
+  if (scenario.signedIn === true) {
+    for (const name of ["claude", "codex"]) installCli(binDir, name);
+    for (const codexDir of [path.join(home, ".codex"), path.join(dataDir, "profiles", "work", "codex")]) {
+      mkdirSync(codexDir, { recursive: true });
+      writeFileSync(path.join(codexDir, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "test-key" }));
+    }
+  }
   const stateFile = path.join(dataDir, "state.json");
   if (scenario.preWrite !== undefined) {
     mkdirSync(dataDir, { recursive: true });
@@ -234,19 +259,21 @@ async function harness(t: TestContext, scenario: Scenario = {}) {
   const git = scenario.gitRemote ?? { kind: "none" as const };
   const defaultRunCommand: RunCommand = async (_file, args) => {
     if (args[0] === "usage") return { exitCode: 0, stdout: AGENT_USAGE_JSON, stderr: "" };
+    if (scenario.signedIn === true && args[0] === "auth") return { exitCode: 0, stdout: JSON.stringify({ loggedIn: true }), stderr: "" };
+    if (scenario.signedIn === true && args[0] === "login") return { exitCode: 0, stdout: "Signed in as alex@example.com", stderr: "" };
     throw new Error(`unexpected command ${args.join(" ")}`);
   };
   const deps: Partial<AccountProfilesDeps> = {
-    env: { PATH: binDir },
+    env: { PATH: binDir, ...scenario.env?.(home) },
     homeDir: home,
     paseoHome: path.join(root, "paseo"),
     dataDir,
-    platform: "linux",
+    platform: scenario.platform ?? "linux",
     runCommand: scenario.runCommand ?? defaultRunCommand,
     gitRemote: scenario.gitRemoteFn ?? (async () => git),
     fetch: scenario.fetch,
     now: scenario.now ?? (() => 1_000),
-    prepareIntervalMs: 0,
+    prepareIntervalMs: scenario.prepareIntervalMs ?? 0,
     log: (message) => logs.push(message),
   };
   const dispose = createServerPlugin(fake.server, deps);
@@ -322,6 +349,37 @@ test("a new Codex agent in a project assigned to Work pins Work and runs in Work
     { profileId: pin.profileId, source: pin.source },
     { profileId: "work", source: "project_assignment" },
   );
+});
+
+test("the identity stamper writes the agent ID to agent metadata once", async (t) => {
+  const h = await harness(t, {
+    agents: {
+      "agent-1": {
+        id: "agent-1",
+        provider: "codex",
+        cwd: "/repos/app",
+        labels: {},
+        metadata: {},
+        model: null,
+        currentModeId: null,
+        thinkingOptionId: null,
+      },
+    },
+  });
+  await assignWork(h);
+  await h.open({});
+  const turnBefore = h.hooks.get("agent.turn.before");
+  if (turnBefore === undefined) throw new Error("agent.turn.before is not registered");
+  await turnBefore({ agent: { id: "agent-1" } }, { paseo: h.paseo });
+  for (let attempt = 0; attempt < 50 && h.metadataWrites.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.deepEqual(h.metadataWrites, [
+    { agentId: "agent-1", patch: { "account-profiles.agentId": "agent-1" } },
+  ]);
+  await turnBefore({ agent: { id: "agent-1" } }, { paseo: h.paseo });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(h.metadataWrites.length, 1);
 });
 
 test("a resumed agent with no pin goes to the host-default profile and gets no isolated folders", async (t) => {
@@ -514,6 +572,7 @@ test("archiving a chat keeps its pin, so it reopens on the same profile", async 
 
 test("a turn that hits a usage limit marks its chat until the next turn starts, a switch, or archive", async (t) => {
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "limit-1": { id: "limit-1", provider: "claude", cwd: "/repos/app", workspaceId: "ws-1", labels: {}, metadata: {}, model: null, currentModeId: null, thinkingOptionId: null, status: "idle", persistence: null },
     },
@@ -581,6 +640,7 @@ test("agent.continue-with-profile refuses a profile signed out of the chat's pro
 
 test("continue in a new chat opens a chat in the same workspace under the target profile, and leaves the original pinned", async (t) => {
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "source-1": {
         id: "source-1",
@@ -787,7 +847,7 @@ test("settings.update changes only the setting it names, so saving dismissed sug
   await h.rpc("settings.update", { showDefaultPill: true });
   const saved = await h.rpc("settings.update", { dismissSuggestion: "~/DevProjects/personal=>personal" });
   assert.deepEqual(saved, {
-    settings: { showDefaultPill: true, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: ["~/DevProjects/personal=>personal"] },
+    settings: { showDefaultPill: true, composerProfilePlacement: "above", shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: ["~/DevProjects/personal=>personal"] },
   });
 });
 
@@ -827,6 +887,118 @@ test("MCP RPCs report sanitized status, sync isolated profiles, and open a safel
   assert.deepEqual(opened, { terminalId: "terminal-1" });
   assert.equal(h.terminalCreates.at(-1)?.command, "env");
   assert.ok(calls.some((call) => call.startsWith("claude mcp list")));
+});
+
+test("MCP status lists key-carrying host servers per isolated profile without leaking values", async (t) => {
+  const h = await harness(t);
+  writeFileSync(
+    path.join(h.home, ".claude.json"),
+    JSON.stringify({
+      mcpServers: {
+        ctx: { command: "ctx-mcp", headers: { Authorization: "Bearer literal-secret-123456" } },
+        plain: { command: "plain-mcp" },
+      },
+    }),
+  );
+  mkdirSync(path.join(h.home, ".codex"), { recursive: true });
+  writeFileSync(
+    path.join(h.home, ".codex", "config.toml"),
+    '[mcp_servers.ctxcodex]\ncommand = "ctx"\nhttp_headers = { Authorization = "Bearer literal-secret-123456" }\n',
+  );
+  const status = (await h.rpc("mcp.status", { profileId: "work", refresh: true })) as {
+    byProfile: Record<string, { claude: { credentialServers: Array<{ name: string; reasons: string[]; allowed: boolean }> }; codex: { credentialServers: Array<{ name: string; reasons: string[]; allowed: boolean }> } }>;
+  };
+  const work = status.byProfile.work!;
+  assert.deepEqual(work.claude.credentialServers.map((s) => s.name), ["ctx"]);
+  assert.deepEqual(work.claude.credentialServers[0]!.allowed, false);
+  assert.ok(work.claude.credentialServers[0]!.reasons.some((r) => r.startsWith("headers")));
+  assert.deepEqual(work.codex.credentialServers.map((s) => s.name), ["ctxcodex"]);
+  assert.doesNotMatch(JSON.stringify(status), /literal-secret|Bearer literal/u);
+});
+
+test("mcp.allow-credential-server refuses host profiles and unknown servers, and shares or removes on toggle", async (t) => {
+  const h = await harness(t);
+  writeFileSync(
+    path.join(h.home, ".claude.json"),
+    JSON.stringify({
+      mcpServers: {
+        ctx: { command: "ctx-mcp", headers: { Authorization: "Bearer literal-secret-123456" } },
+        plain: { command: "plain-mcp" },
+      },
+    }),
+  );
+  await h.rpc("profiles.prepare", { id: "work" });
+  const target = path.join(h.dataDir, "profiles", "work", "claude", ".claude.json");
+  assert.doesNotMatch(readFileSync(target, "utf8"), /ctx/u);
+
+  // The host-defaults owner uses the host config itself, so there is nothing to share into it.
+  await assert.rejects(
+    h.rpc("mcp.allow-credential-server", { profileId: "personal", providerId: "claude", serverName: "ctx", allowed: true }),
+    /existing CLI logins/u,
+  );
+  await assert.rejects(
+    h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "nope", allowed: true }),
+    /Refresh and try again/u,
+  );
+  await assert.rejects(
+    h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "plain", allowed: true }),
+    /Refresh and try again/u,
+  );
+
+  assert.deepEqual(
+    await h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "ctx", allowed: true }),
+    { allowed: true },
+  );
+  assert.match(readFileSync(target, "utf8"), /ctx-mcp/u);
+  assert.deepEqual(
+    await h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "ctx", allowed: false }),
+    { allowed: false },
+  );
+  assert.doesNotMatch(readFileSync(target, "utf8"), /ctx-mcp/u);
+
+  // A permission whose server has left this computer is forgotten at the next prepare, so a same-named
+  // server added later with a new key is withheld again instead of silently re-shared.
+  await h.rpc("mcp.allow-credential-server", { profileId: "work", providerId: "claude", serverName: "ctx", allowed: true });
+  writeFileSync(path.join(h.home, ".claude.json"), JSON.stringify({ mcpServers: {} }));
+  await h.rpc("profiles.prepare", { id: "work" });
+  assert.deepEqual(h.readState().mcpCredentialAllowances?.work?.claude ?? [], []);
+  writeFileSync(
+    path.join(h.home, ".claude.json"),
+    JSON.stringify({ mcpServers: { ctx: { command: "ctx-mcp", headers: { Authorization: "Bearer rotated-secret-999" } } } }),
+  );
+  await h.rpc("profiles.prepare", { id: "work" });
+  assert.doesNotMatch(readFileSync(target, "utf8"), /ctx-mcp/u);
+});
+
+test("startup sweep removes a previously copied key-carrying server before any chat opens", async (t) => {
+  const h = await harness(t, {
+    prepareIntervalMs: 60_000,
+    preWrite: (stateFile) => {
+      const dataDir = path.dirname(stateFile);
+      const home = path.join(path.dirname(dataDir), "home");
+      const seed = seedState(1_000);
+      seed.mirroredMcpServers = { work: { claude: [], codex: ["ctx"] } };
+      writeFileSync(stateFile, JSON.stringify(seed));
+      mkdirSync(path.join(home, ".codex"), { recursive: true });
+      writeFileSync(
+        path.join(home, ".codex", "config.toml"),
+        '[mcp_servers.ctx]\ncommand = "ctx"\nhttp_headers = { Authorization = "Bearer literal-secret-123456" }\n',
+      );
+      const codexDir = path.join(dataDir, "profiles", "work", "codex");
+      mkdirSync(codexDir, { recursive: true });
+      writeFileSync(
+        path.join(codexDir, "config.toml"),
+        '[mcp_servers.ctx]\ncommand = "ctx"\nhttp_headers = { Authorization = "Bearer literal-secret-123456" }\n',
+      );
+    },
+  });
+  const configPath = path.join(h.dataDir, "profiles", "work", "codex", "config.toml");
+  let cleaned = false;
+  for (let attempt = 0; attempt < 200 && !cleaned; attempt++) {
+    cleaned = existsSync(configPath) && !readFileSync(configPath, "utf8").includes("ctx");
+    if (!cleaned) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(cleaned, true);
 });
 
 test("Antigravity MCP status offers signed-in source profiles, token copy invalidates cache, and opens /mcp terminal", async (t) => {
@@ -1161,7 +1333,7 @@ test("agent.switch-profile switches Codex in place, queues while running, applie
       activeTurn: { turnId: "t-1", startedAt: null },
     },
   };
-  const h = await harness(t, { agents });
+  const h = await harness(t, { signedIn: true, agents });
 
   await h.open({ agentId: "codex-1", provider: "codex" });
   await h.open({ agentId: "running-1", provider: "claude" });
@@ -1234,7 +1406,7 @@ test("agent.switch-profile retries a queued switch past background work instead 
       status: "running",
     },
   };
-  const h = await harness(t, { agents });
+  const h = await harness(t, { signedIn: true, agents });
   await h.open({ agentId: "turn-1", provider: "claude" });
   await h.rpc("profiles.prepare", { id: "work" });
   const queued = await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" });
@@ -1270,6 +1442,7 @@ test("agent.switch-profile retries a queued switch past background work instead 
 
 test("agent.switch-profile copies a Codex rollout and an Antigravity conversation to the target profile", async (t) => {
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "codex-1": {
         id: "codex-1",
@@ -1319,7 +1492,7 @@ test("agent.switch-profile copies a Codex rollout and an Antigravity conversatio
   });
   const workCodex = path.join(h.dataDir, "profiles", "work", "codex");
   assert.equal(readFileSync(path.join(workCodex, rolloutRel), "utf8"), "codex-rollout\n");
-  assert.equal(existsSync(path.join(workCodex, "auth.json")), false);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(workCodex, "auth.json"), "utf8")), { OPENAI_API_KEY: "test-key" });
 
   assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "agy-1", profileId: "work" }), {
     agentId: "agy-1",
@@ -1376,9 +1549,106 @@ test("agent.switch-profile reports a queued switch that fails at turn end and st
   }
   assert.equal(state.switchNotices["turn-1"].status, "failed");
   assert.match(state.switchNotices["turn-1"].message, /signed out of Claude Code/u);
-  assert.equal(state.queuedSwitches["turn-1"], undefined);
+  assert.equal(state.failedSwitches["turn-1"].profileId, "work");
+  assert.match(state.failedSwitches["turn-1"].message, /signed out of Claude Code/u);
+  assert.deepEqual(await h.rpc("agent.dismiss-switch-failure", { agentId: "turn-1" }), {
+    agentId: "turn-1",
+    dismissed: true,
+  });
+  assert.deepEqual(await h.rpc("agent.dismiss-switch-failure", { agentId: "turn-1" }), {
+    agentId: "turn-1",
+    dismissed: false,
+  });
   assert.equal(h.readState().agentPins["turn-1"].profileId, pinBefore);
   assert.deepEqual(h.reloadCalls, []);
+});
+
+test("a failed switch entry clears when a new switch queues, succeeds, or the chat is archived", async (t) => {
+  const signedIn = { value: true };
+  const agents: Record<string, FakeAgentRecord> = {
+    "turn-1": {
+      id: "turn-1",
+      provider: "claude",
+      cwd: "/repos/app",
+      workspaceId: "ws-1",
+      labels: {},
+      metadata: {},
+      model: null,
+      currentModeId: null,
+      thinkingOptionId: null,
+      status: "running",
+    },
+  };
+  const h = await harness(t, {
+    agents,
+    runCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ loggedIn: signedIn.value }), stderr: "" }),
+  });
+  const claudeBin = path.join(h.binDir, "claude");
+  writeFileSync(claudeBin, "#!/bin/sh\nexit 0\n");
+  chmodSync(claudeBin, 0o755);
+  await h.open({ agentId: "turn-1", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+  await h.rpc("profiles.prepare", { id: "personal" });
+
+  const fireTurnAfter = async () => {
+    await h.hooks.get("agent.turn.after")?.(
+      { agent: { id: "turn-1" }, turnId: "t-x", outcome: { kind: "completed" } },
+      { paseo: h.paseo, signal: new AbortController().signal },
+    );
+  };
+  const waitForState = async (check: (state: any) => boolean) => {
+    let state: any;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      state = ((await h.rpc("state.get", null)) as { state: any }).state;
+      if (check(state)) return state;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`state never matched: ${JSON.stringify({ failed: state?.failedSwitches, queued: state?.queuedSwitches, notices: state?.switchNotices })}`);
+  };
+
+  // Queue, then fail at turn end because the target signed out meanwhile.
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" }), {
+    agentId: "turn-1",
+    profileId: "work",
+    mode: "queued",
+  });
+  signedIn.value = false;
+  agents["turn-1"]!.status = "idle";
+  await fireTurnAfter();
+  await waitForState((state) => state.failedSwitches["turn-1"]?.profileId === "work");
+
+  // Queuing a new switch clears the failure entry immediately.
+  signedIn.value = true;
+  agents["turn-1"]!.status = "running";
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "work" }), {
+    agentId: "turn-1",
+    profileId: "work",
+    mode: "queued",
+  });
+  let state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.failedSwitches["turn-1"], undefined);
+
+  // The queued switch then lands and the entry stays gone.
+  agents["turn-1"]!.status = "idle";
+  await fireTurnAfter();
+  state = await waitForState((s) => s.switchNotices["turn-1"]?.status === "succeeded" && s.failedSwitches["turn-1"] === undefined);
+  assert.equal(h.readState().agentPins["turn-1"].profileId, "work");
+
+  // A second failure is recorded, and archiving the chat clears it.
+  agents["turn-1"]!.status = "running";
+  assert.deepEqual(await h.rpc("agent.switch-profile", { agentId: "turn-1", profileId: "personal" }), {
+    agentId: "turn-1",
+    profileId: "personal",
+    mode: "queued",
+  });
+  signedIn.value = false;
+  agents["turn-1"]!.status = "idle";
+  await fireTurnAfter();
+  await waitForState((s) => s.failedSwitches["turn-1"]?.profileId === "personal");
+  await h.hooks.get("agent.archive.after")?.({ agent: { id: "turn-1" }, archivedAt: "2026-12-21T00:00:00Z" }, { paseo: h.paseo, signal: new AbortController().signal });
+  state = ((await h.rpc("state.get", null)) as { state: any }).state;
+  assert.equal(state.failedSwitches["turn-1"], undefined);
+  assert.equal(state.queuedSwitches["turn-1"], undefined);
 });
 
 test("agent.switch-profile refuses a switch that would stop background work, lose history, or land signed out", async (t) => {
@@ -1429,6 +1699,7 @@ test("agent.switch-profile copies session, repins as switched, and reloads witho
   const reopen: { outcome: OpenOutcome } = { outcome: undefined };
   let holder: Harness | undefined;
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "claude-1": {
         id: "claude-1",
@@ -1480,6 +1751,7 @@ test("agent.switch-profile copies session, repins as switched, and reloads witho
 test("agent.switch-profile restores the previous pin and keeps copied files when reload throws", async (t) => {
   const sessionId = "claude-sess-fail";
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "claude-1": {
         id: "claude-1",
@@ -1519,6 +1791,7 @@ test("agent.switch-profile restores the previous pin and keeps copied files when
 
 test("agent.switch-profile repins and reloads without copying when agent has no session ID", async (t) => {
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "claude-fresh": {
         id: "claude-fresh",
@@ -1548,6 +1821,7 @@ test("agent.switch-profile repins and reloads without copying when agent has no 
 
 test("agent.continue-with-profile carries transcript when requested and degrades when timeline fails", async (t) => {
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "src-ok": {
         id: "src-ok",
@@ -1606,6 +1880,7 @@ test("agent.continue-with-profile carries transcript when requested and degrades
 
 test("agent.switch-profile moves a chat with a session ID but no messages", async (t) => {
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       rewound: {
         id: "rewound",
@@ -1631,6 +1906,7 @@ test("agent.switch-profile moves a chat with a session ID but no messages", asyn
 
 test("agent.continue-with-profile does not repeat messages when the timeline resets while paging", async (t) => {
   const h = await harness(t, {
+    signedIn: true,
     agents: {
       "src-reset": {
         id: "src-reset",
@@ -1751,4 +2027,165 @@ test("a sign-in check that finishes after its profile was reset does not bring b
   release();
   await check;
   assert.equal(h.readState().knownAccounts.work, undefined);
+});
+
+function idleChat(id: string, provider: string): FakeAgentRecord {
+  return {
+    id,
+    provider,
+    cwd: "/repos/app",
+    workspaceId: "ws-1",
+    labels: {},
+    metadata: {},
+    model: null,
+    currentModeId: null,
+    thinkingOptionId: null,
+    status: "idle",
+  };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("a queued switch canceled while another attempt waits its turn never happens", async (t) => {
+  const chat: FakeAgentRecord = { ...idleChat("a1", "claude"), status: "running" };
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let probes = 0;
+  const h = await harness(t, {
+    signedIn: true,
+    agents: { a1: chat },
+    runCommand: async () => {
+      probes += 1;
+      if (probes === 2) await held;
+      // Only an attempt that outlived the cancel gets this far, and it would find the chat idle.
+      if (probes === 3) chat.status = "idle";
+      return { exitCode: 0, stdout: JSON.stringify({ loggedIn: true }), stderr: "" };
+    },
+  });
+  await h.open({ agentId: "a1", provider: "claude" });
+  await h.rpc("profiles.prepare", { id: "work" });
+  await h.rpc("agent.switch-profile", { agentId: "a1", profileId: "work" });
+
+  const endTurn = () =>
+    h.hooks.get("agent.turn.after")?.(
+      { agent: { id: "a1" }, turnId: "t", outcome: { kind: "completed" } },
+      { paseo: h.paseo, signal: new AbortController().signal },
+    );
+  await endTurn();
+  await settle();
+  const cancel = h.rpc("agent.cancel-queued-switch", { agentId: "a1" });
+  await endTurn();
+  release();
+  assert.deepEqual(await cancel, { agentId: "a1", canceled: true });
+  await settle();
+
+  assert.equal(h.readState().agentPins.a1.profileId, "personal");
+  assert.deepEqual(h.reloadCalls, []);
+  const { state } = (await h.rpc("state.get", null)) as { state: any };
+  assert.deepEqual([state.queuedSwitches, state.failedSwitches, state.switchNotices], [{}, {}, {}]);
+});
+
+test("resetting a profile on macOS removes its Claude sign-in from the Keychain, and resets nothing when that fails", async (t) => {
+  const deletes: string[][] = [];
+  const exitCodes = [1, 0, 44];
+  const h = await harness(t, {
+    platform: "darwin",
+    runCommand: async (file, args) => {
+      assert.equal(file, "security");
+      deletes.push([...args]);
+      return { exitCode: exitCodes.shift() ?? 44, stdout: "", stderr: "" };
+    },
+  });
+  await h.rpc("profiles.prepare", { id: "work" });
+  const claudeDir = profileDir(h, "work", "claude");
+
+  await assert.rejects(h.rpc("profiles.cleanup", { id: "work" }), /Keychain/u);
+  assert.equal(existsSync(claudeDir), true);
+
+  await h.rpc("profiles.cleanup", { id: "work" });
+  assert.equal(existsSync(claudeDir), false);
+  assert.deepEqual(deletes, Array(3).fill(["delete-generic-password", "-s", claudeKeychainService(claudeDir)]));
+});
+
+test("when the daemon's environment moves the existing CLI logins, the profile that uses them follows and a warning says so", async (t) => {
+  const h = await harness(t, {
+    signedIn: true,
+    env: (home) => ({ CLAUDE_CONFIG_DIR: path.join(home, "claude-alt"), CODEX_HOME: path.join(home, "codex-alt") }),
+    agents: { c1: { ...idleChat("c1", "codex"), persistence: { provider: "codex", sessionId: "thread-1" } } },
+  });
+  const rollout = path.join("sessions", "2026", "01", "02", "rollout-2026-01-02T00-00-00-thread-1.jsonl");
+  mkdirSync(path.join(h.home, "codex-alt", path.dirname(rollout)), { recursive: true });
+  writeFileSync(path.join(h.home, "codex-alt", rollout), "history\n");
+
+  await h.open({ agentId: "c1" });
+  await h.rpc("profiles.prepare", { id: "personal" });
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  const { state } = (await h.rpc("state.get", null)) as { state: { warnings: Array<{ message: string }> } };
+  assert.deepEqual(
+    state.warnings.map((warning) => warning.message),
+    [
+      `CLAUDE_CONFIG_DIR is set on the daemon host, so "Personal" uses ${h.home}/claude-alt instead of ~/.claude.`,
+      `CODEX_HOME is set on the daemon host, so "Personal" uses ${h.home}/codex-alt instead of ~/.codex.`,
+    ],
+  );
+  const login = async (profileId: string) => ((await h.rpc("login.command", { profileId, providerId: "claude" })) as { argv: string[] }).argv[1];
+  assert.equal(await login("personal"), `CLAUDE_CONFIG_DIR=${h.home}/claude-alt`);
+  assert.equal(await login("work"), `CLAUDE_CONFIG_DIR=${profileDir(h, "work", "claude")}`);
+
+  await h.rpc("agent.switch-profile", { agentId: "c1", profileId: "work" });
+  assert.equal(readFileSync(path.join(profileDir(h, "work", "codex"), rollout), "utf8"), "history\n");
+});
+
+test("a chat does not switch to a profile whose sign-in cannot be confirmed", async (t) => {
+  const h = await harness(t, {
+    agents: { "claude-1": idleChat("claude-1", "claude"), "codex-1": idleChat("codex-1", "codex") },
+    runCommand: async () => {
+      throw new Error("timed out");
+    },
+  });
+  installCli(h.binDir, "claude");
+  await h.open({ agentId: "claude-1", provider: "claude" });
+  await h.open({ agentId: "codex-1" });
+  await h.rpc("profiles.prepare", { id: "work" });
+
+  await assert.rejects(h.rpc("agent.switch-profile", { agentId: "claude-1", profileId: "work" }), /Could not check whether "Work" is signed in/u);
+  await assert.rejects(h.rpc("agent.switch-profile", { agentId: "codex-1", profileId: "work" }), /Codex is not installed/u);
+  assert.deepEqual(h.reloadCalls, []);
+});
+
+test("a chat that switches profiles while it is reopening opens on the new one", async (t) => {
+  const clock = { now: 1_000 };
+  const h = await harness(t, {
+    signedIn: true,
+    now: () => clock.now,
+    agents: { c1: idleChat("c1", "codex"), other: idleChat("other", "codex") },
+  });
+  await assignWork(h);
+  await h.open({ agentId: "other" });
+  await h.open({ agentId: "c1" });
+  clock.now += 60_000;
+  await h.rpc("profiles.prepare", { id: "personal" });
+
+  // A reset holds the profile's turn while it looks up each chat, so the reopening chat has to wait behind it.
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const agents = h.paseo.agents as unknown as { ref: (id: string) => { refresh: () => Promise<unknown> } };
+  const ref = agents.ref;
+  agents.ref = (id) => {
+    const handle = ref(id);
+    return id === "other" ? { ...handle, refresh: () => held.then(() => handle.refresh()) } : handle;
+  };
+  const reset = assert.rejects(h.rpc("profiles.cleanup", { id: "work" }), /used by/u);
+  const reopening = h.open({ agentId: "c1", reason: "refresh" });
+  await settle();
+  await h.rpc("agent.switch-profile", { agentId: "c1", profileId: "personal" });
+  release();
+  await reset;
+
+  assert.equal((await reopening)?.env.CODEX_HOME, undefined);
 });

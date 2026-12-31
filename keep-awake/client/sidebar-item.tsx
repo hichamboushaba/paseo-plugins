@@ -31,7 +31,7 @@ function StatusIndicator({
         style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dotColor }}
       />
       <Text
-        style={{ color: textColor, fontSize: sz.xs, lineHeight: sz.xs + 4, fontWeight: "500" }}
+        style={{ color: textColor, fontSize: sz.sm, lineHeight: sz.sm + 4, fontWeight: "500" }}
       >
         {label}
       </Text>
@@ -103,8 +103,8 @@ export function createKeepAwakeSidebarItem(
         <Text
           style={{
             color: theme.colors.foregroundMuted,
-            fontSize: sz.xs,
-            lineHeight: sz.xs + 4,
+            fontSize: sz.sm,
+            lineHeight: sz.sm + 4,
           }}
         >
           {"Off"}

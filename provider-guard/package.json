@@ -1,0 +1,49 @@
+{
+  "name": "paseo-provider-guard",
+  "version": "0.1.0",
+  "description": "Lets you choose which Git repositories each provider may start agents in.",
+  "keywords": [
+    "paseo",
+    "paseo-plugin",
+    "provider-guard"
+  ],
+  "author": "Hicham Boushaba",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hichamboushaba/paseo-plugins.git",
+    "directory": "provider-guard"
+  },
+  "type": "module",
+  "files": [
+    "paseo-plugin.json",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "images/",
+    "!images/*.svg",
+    "!**/*.test.ts",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "OVERVIEW.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test shared/*.test.ts server/*.test.ts client/*.test.ts"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.22.4",
+    "@getpaseo/plugin": "0.22.4",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}

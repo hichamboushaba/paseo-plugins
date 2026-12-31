@@ -124,13 +124,13 @@ function FilterOptionRow({
       accessibilityState={{ checked: selected }}
       aria-checked={selected}
       onPress={onToggle}
-      style={[styles.option, { minHeight: compact ? 42 : 28 }]}
+      style={[styles.option, { minHeight: compact ? 44 : 32 }]}
     >
       <View
         style={[
           styles.checkBox,
           {
-            borderColor: selected ? theme.colors.accent : theme.colors.border,
+            borderColor: selected ? theme.colors.accent : theme.colors.foregroundMuted,
             backgroundColor: selected ? theme.colors.accent : "transparent",
           },
         ]}
@@ -140,7 +140,7 @@ function FilterOptionRow({
       <View style={styles.optionIcon}>{icon}</View>
       <Text
         numberOfLines={1}
-        style={[styles.optionLabel, { color: theme.colors.foreground, fontSize: fontSizes.md }]}
+        style={[styles.optionLabel, { color: theme.colors.foreground, fontSize: fontSizes.base }]}
       >
         {label}
       </Text>
@@ -181,7 +181,7 @@ export function FilterPanelBody({
       <View style={styles.panelHeader}>
         {/* The compact sheet already has its own title. */}
         <Text
-          style={{ color: theme.colors.foreground, fontSize: fontSizes.md, fontWeight: "600" }}
+          style={{ color: theme.colors.foreground, fontSize: fontSizes.md, fontWeight: "500" }}
         >
           {compact ? "" : "Filter"}
         </Text>
@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   sectionLabel: {
-    fontWeight: "600",
+    fontWeight: "500",
     paddingHorizontal: 10,
     paddingVertical: 2,
   },

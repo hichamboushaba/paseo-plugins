@@ -4,6 +4,7 @@ import { FlatList, Icon, Modal as PaseoModal, useToast } from "@getpaseo/plugin/
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ArchiveWorkspaceResult } from "./actions.js";
+import { Button } from "./button.js";
 import { ROW_BORDER_RADIUS, type FontSizes } from "./metrics.js";
 import {
   pickBulkArchiveKeys,
@@ -395,9 +396,8 @@ export function BulkArchiveModal({
               />
             </View>
             <View style={styles.footerActions}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={run.cancelling}
+              <Button
+                label="Cancel"
                 onPress={() => {
                   if (activeRunRef.current) {
                     activeRunRef.current.cancelled = true;
@@ -408,18 +408,11 @@ export function BulkArchiveModal({
                       : current,
                   );
                 }}
-                style={[
-                  styles.button,
-                  {
-                    borderColor: theme.colors.border,
-                    opacity: run.cancelling ? 0.5 : 1,
-                  },
-                ]}
-              >
-                <Text style={{ color: theme.colors.foreground, fontSize: fontSizes.sm }}>
-                  Cancel
-                </Text>
-              </Pressable>
+                theme={theme}
+                fontSizes={fontSizes}
+                variant="secondary"
+                disabled={run.cancelling}
+              />
             </View>
           </View>
         ) : run?.phase === "summary" ? (
@@ -438,7 +431,7 @@ export function BulkArchiveModal({
                   style={{
                     color: theme.colors.statusWarning,
                     fontSize: fontSizes.sm,
-                    fontWeight: "600",
+                    fontWeight: "500",
                   }}
                 >
                   Skipped ({run.skipped.length})
@@ -462,7 +455,7 @@ export function BulkArchiveModal({
                   style={{
                     color: theme.colors.statusDanger,
                     fontSize: fontSizes.sm,
-                    fontWeight: "600",
+                    fontWeight: "500",
                   }}
                 >
                   Not archived ({run.failed.length})
@@ -478,31 +471,15 @@ export function BulkArchiveModal({
               </View>
             ) : null}
             <View style={styles.footerActions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={onClose}
-                style={[styles.button, { borderColor: theme.colors.border }]}
-              >
-                <Text style={{ color: theme.colors.foreground, fontSize: fontSizes.sm }}>
-                  Close
-                </Text>
-              </Pressable>
+              <Button label="Close" onPress={onClose} theme={theme} fontSizes={fontSizes} variant="secondary" />
               {blockedItems.length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
+                <Button
+                  label={`Archive ${blockedItems.length} anyway`}
                   onPress={() => void startArchive(blockedItems, true)}
-                  style={[styles.button, { borderColor: theme.colors.statusDanger }]}
-                >
-                  <Text
-                    style={{
-                      color: theme.colors.statusDanger,
-                      fontSize: fontSizes.sm,
-                      fontWeight: "600",
-                    }}
-                  >
-                    Archive {blockedItems.length} anyway
-                  </Text>
-                </Pressable>
+                  theme={theme}
+                  fontSizes={fontSizes}
+                  variant="danger"
+                />
               ) : null}
             </View>
           </View>
@@ -571,45 +548,20 @@ export function BulkArchiveModal({
               >
                 {selectedCount} selected
               </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={onClose}
-                style={[styles.button, { borderColor: theme.colors.border }]}
-              >
-                <Text
-                  style={{ color: theme.colors.foregroundMuted, fontSize: fontSizes.sm }}
-                >
-                  Cancel
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                disabled={selectedCount === 0}
+              <Button label="Cancel" onPress={onClose} theme={theme} fontSizes={fontSizes} variant="ghost" />
+              <Button
+                label={`Archive ${selectedCount}`}
                 onPress={() =>
                   void startArchive(
                     items.filter((item) => validSelected.has(item.workspace.key)),
                     false,
                   )
                 }
-                style={[
-                  styles.button,
-                  {
-                    borderColor: theme.colors.statusDanger,
-                    backgroundColor: theme.colors.surface0,
-                    opacity: selectedCount === 0 ? 0.45 : 1,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: theme.colors.statusDanger,
-                    fontSize: fontSizes.sm,
-                    fontWeight: "600",
-                  }}
-                >
-                  Archive {selectedCount}
-                </Text>
-              </Pressable>
+                theme={theme}
+                fontSizes={fontSizes}
+                variant="danger"
+                disabled={selectedCount === 0}
+              />
             </View>
           </View>
         )}
@@ -702,12 +654,6 @@ const styles = StyleSheet.create({
   selectedLabel: {
     flex: 1,
     minWidth: 0,
-  },
-  button: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: ROW_BORDER_RADIUS,
-    borderWidth: 1,
   },
   statusBody: {
     gap: 12,

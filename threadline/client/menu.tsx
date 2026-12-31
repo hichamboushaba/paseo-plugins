@@ -24,16 +24,17 @@ import {
 import { GroupEditorBody, type GroupEditorValue } from "./group-editor.js";
 import type { GetMenuItemsOptions, MenuItem } from "./menu-items.js";
 import { getMenuItems } from "./menu-items.js";
-import { ROW_BORDER_RADIUS, type FontSizes } from "./metrics.js";
+import type { FontSizes } from "./metrics.js";
 import type { RemoveProjectInfo } from "./model/project-ops.js";
 import type { Project, Row, Thread, Workspace } from "./model/types.js";
+import { extraColors } from "./theme.js";
 import { attachEscapeListener, attachPopoverLayer } from "./web.js";
 
 const MENU_WIDTH = 220;
 const MENU_MARGIN = 8;
-const MENU_ITEM_HEIGHT = 30;
+const MENU_ITEM_HEIGHT = 32;
 const MENU_HEADER_HEIGHT = 28;
-const MENU_VERTICAL_PADDING = 10;
+const MENU_VERTICAL_PADDING = 8;
 
 type SheetPage =
   | "menu"
@@ -69,6 +70,9 @@ export interface RowMenuProps {
   onCommitGroupEdit: (groupId: string, value: GroupEditorValue) => void;
   onCopyBranch: (branch: string) => void;
   onCopyPath: (path: string) => void;
+  onMarkThreadRead: (thread: Thread) => void;
+  onMarkWorkspaceRead: (workspace: Workspace) => void;
+  onMarkWorkspaceUnread: (workspace: Workspace) => void;
   onPin: (threadKey: string) => void;
   onUnpin: (threadKey: string) => void;
   onNewThread: (rowKey: string) => void;
@@ -181,7 +185,7 @@ function PopoverItemRow({
       onHoverOut={() => setHovered(false)}
       style={[
         styles.popoverItem,
-        hovered && !item.disabled ? { backgroundColor: theme.colors.surface1 } : undefined,
+        hovered && !item.disabled ? { backgroundColor: theme.colors.surface2 } : undefined,
         item.disabled ? styles.disabledItem : undefined,
       ]}
     >
@@ -190,13 +194,13 @@ function PopoverItemRow({
         numberOfLines={1}
         style={[
           styles.itemText,
-          { color: textColor, fontSize: fontSizes.md },
+          { color: textColor, fontSize: fontSizes.base },
         ]}
       >
         {item.label}
       </Text>
       {item.children ? (
-        <Icon name="ChevronRight" size={13} color={theme.colors.foregroundMuted} />
+        <Icon name="ChevronRight" size={14} color={theme.colors.foregroundMuted} />
       ) : null}
     </Pressable>
   );
@@ -235,18 +239,18 @@ function SheetItemRow({
         item.disabled ? styles.disabledItem : undefined,
       ]}
     >
-      <Icon name={item.icon} size={16} color={iconColor} />
+      <Icon name={item.icon} size={14} color={iconColor} />
       <Text
         numberOfLines={1}
         style={[
           styles.itemText,
-          { color: textColor, fontSize: Math.round(15 * (fontSizes.base / 14)) },
+          { color: textColor, fontSize: fontSizes.base },
         ]}
       >
         {item.label}
       </Text>
       {item.children ? (
-        <Icon name="ChevronRight" size={15} color={theme.colors.foregroundMuted} />
+        <Icon name="ChevronRight" size={14} color={theme.colors.foregroundMuted} />
       ) : null}
     </Pressable>
   );
@@ -311,6 +315,9 @@ export function RowMenu({
   onCommitGroupEdit,
   onCopyBranch,
   onCopyPath,
+  onMarkThreadRead,
+  onMarkWorkspaceRead,
+  onMarkWorkspaceUnread,
   onPin,
   onUnpin,
   onNewThread,
@@ -399,6 +406,30 @@ export function RowMenu({
           const targetKey = row.key;
           onClose();
           setTimeout(() => onStartInlineRename(targetKey, target), 0);
+        }
+        return;
+      }
+      case "mark_read": {
+        if (row.kind === "thread") {
+          const thread = row.thread;
+          onClose();
+          onMarkThreadRead(thread);
+        } else if (row.kind === "workspace") {
+          const workspace = row.workspace;
+          onClose();
+          onMarkWorkspaceRead(workspace);
+        } else {
+          onClose();
+        }
+        return;
+      }
+      case "mark_unread": {
+        if (row.kind === "thread" || row.kind === "workspace") {
+          const workspace = row.workspace;
+          onClose();
+          onMarkWorkspaceUnread(workspace);
+        } else {
+          onClose();
         }
         return;
       }
@@ -627,8 +658,8 @@ export function RowMenu({
                   left,
                   top,
                   maxHeight,
-                  backgroundColor: theme.colors.surface2,
-                  borderColor: theme.colors.border,
+                  backgroundColor: theme.colors.surface1,
+                  borderColor: extraColors(theme).borderStrong,
                 },
               ]}
             >
@@ -925,13 +956,13 @@ const styles = StyleSheet.create({
     position: "absolute",
     width: MENU_WIDTH,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 5,
+    borderRadius: 12,
+    padding: 4,
   },
   popoverHeading: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 5,
-    fontWeight: "600",
+    fontWeight: "500",
   },
   popoverBack: {
     flexDirection: "row",
@@ -951,17 +982,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10,
-    borderRadius: 6,
+    gap: 8,
+    borderRadius: 8,
     minHeight: MENU_ITEM_HEIGHT,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
   },
   itemText: {
     flex: 1,
   },
   disabledItem: {
-    opacity: 0.45,
+    opacity: 0.5,
   },
   sheetStack: {
     gap: 8,
@@ -985,9 +1016,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 14,
-    minHeight: 46,
-    borderRadius: ROW_BORDER_RADIUS + 2,
+    gap: 8,
+    minHeight: 44,
+    borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 11,
   },

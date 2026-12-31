@@ -49,7 +49,7 @@ test("a state.json saved before dismissed suggestions and account labels existed
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ ...rest, settings: { showDefaultPill: true } }));
   const store = await openProfileStore({ filePath: file, now: () => 999 });
-  assert.deepEqual(store.snapshot().settings, { showDefaultPill: true, shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: [] });
+  assert.deepEqual(store.snapshot().settings, { showDefaultPill: true, composerProfilePlacement: "above", shareMcpServers: true, shareCodexMcpSignIns: false, dismissedSuggestions: [] });
   assert.deepEqual(store.snapshot().knownAccounts, {});
 });
 
@@ -103,6 +103,18 @@ test("a displaced profile with folder overrides keeps its agents on that profile
   });
   await store.mutate((draft) => profileDraftOps.updateProfile(draft, "work", { usesHostDefaults: true }, 200));
   assert.equal(store.snapshot().agentPins["a1"]!.profileId, "personal");
+});
+
+test("choosing None for existing CLI logins leaves the old owner's chats on that profile", async (t) => {
+  const { file } = setup(t);
+  const store = await openProfileStore({ filePath: file, now: () => 100 });
+  await store.mutate((draft) => {
+    draft.agentPins["a1"] = pin("a1", "personal");
+  });
+  await store.mutate((draft) => profileDraftOps.updateProfile(draft, "personal", { usesHostDefaults: false }, 200));
+  const state = store.snapshot();
+  assert.equal(state.profiles.some((p) => p.usesHostDefaults), false);
+  assert.equal(state.agentPins["a1"]!.profileId, "personal");
 });
 
 test("turning off the default profile is refused until another profile becomes the default", async (t) => {

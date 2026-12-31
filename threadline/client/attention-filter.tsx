@@ -232,7 +232,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   chipCount: {
-    fontWeight: "600",
+    fontWeight: "500",
     fontVariant: ["tabular-nums"],
   },
   unreadDot: {

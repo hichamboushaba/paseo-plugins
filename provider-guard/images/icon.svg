@@ -1,0 +1,32 @@
+<svg viewBox="0 0 128 128" width="512" height="512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#272523"/>
+      <stop offset="100%" stop-color="#141312"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="60%" cy="32%" r="48%">
+      <stop offset="0%" stop-color="#f2a649" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#f2a649" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2efe9"/>
+      <stop offset="100%" stop-color="#cfc9c0"/>
+    </linearGradient>
+    <linearGradient id="dot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffbe6b"/>
+      <stop offset="100%" stop-color="#e59235"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#bg)"/>
+  <rect width="128" height="128" fill="url(#glow)"/>
+
+  <!-- Shield -->
+  <path d="M 64 23 C 73 30.5 84 34 95 34.5 Q 98 34.7 98 38 L 98 62 C 98 83 85 98 64 106 C 43 98 30 83 30 62 L 30 38 Q 30 34.7 33 34.5 C 44 34 55 30.5 64 23 Z" fill="url(#shield)" stroke="url(#shield)" stroke-width="5" stroke-linejoin="round"/>
+
+  <!-- Git branch with an amber tip -->
+  <path d="M 50 76 L 50 48" fill="none" stroke="#1f1d1b" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M 78 52 L 78 55 Q 78 65 68 65 L 50 65" fill="none" stroke="#1f1d1b" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="50" cy="45" r="7.5" fill="#1f1d1b"/>
+  <circle cx="50" cy="80" r="7.5" fill="#1f1d1b"/>
+  <circle cx="78" cy="46" r="9.5" fill="url(#dot)"/>
+</svg>
