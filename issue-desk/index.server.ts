@@ -9,6 +9,7 @@ import {
   fetchViewer,
   createComment,
   transitionToInProgress,
+  updateIssue,
 } from "./server/linear.js";
 import { inspectProjectGit, matchProjectsToPrs } from "./server/git.js";
 import { issueDeskSettings } from "./shared/settings.js";
@@ -24,6 +25,7 @@ import {
   matchProjectsToPrsRpc,
   saveApiKeyRpc,
   teamFacetsRpc,
+  updateIssueRpc,
 } from "./shared/rpc.js";
 
 /** Project folders come from the caller's own project list, so the caller cannot name an arbitrary path. */
@@ -81,6 +83,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(getIssueDetailRpc, async (input) => fetchIssueDetail(await requireApiKey(), input.id));
 
   server.handle(addCommentRpc, async (input) => createComment(await requireApiKey(), input.issueId, input.body));
+
+  server.handle(updateIssueRpc, async (input) => updateIssue(await requireApiKey(), input));
 
   server.handle(markInProgressRpc, async (input) =>
     transitionToInProgress(await requireApiKey(), input.issueId),

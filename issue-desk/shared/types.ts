@@ -187,6 +187,8 @@ export type FilterCatalog = z.infer<typeof FilterCatalogSchema>;
 export const TeamFacetsSchema = z.object({
   cycles: z.array(CatalogCycleSchema),
   labels: z.array(CatalogLabelSchema),
+  states: z.array(IssueStateSchema),
+  members: z.array(IssuePersonSchema),
 });
 export type TeamFacets = z.infer<typeof TeamFacetsSchema>;
 

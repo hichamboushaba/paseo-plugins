@@ -5,6 +5,8 @@ import {
   FilterCatalogSchema,
   IssueCommentSchema,
   IssueDetailSchema,
+  IssuePersonSchema,
+  IssueStateSchema,
   IssueSummarySchema,
   LinkedPrSchema,
   ProjectGitInfoSchema,
@@ -101,6 +103,25 @@ export const markInProgressRpc = defineRpc({
     changed: z.boolean(),
     stateName: z.string().nullable(),
     warning: z.string().nullable(),
+  }),
+});
+
+export const updateIssueRpc = defineRpc({
+  name: "linear.issues.update",
+  permissions: ["workspace.write"],
+  input: z
+    .object({
+      issueId: z.string().min(1),
+      stateId: z.string().min(1).optional(),
+      assigneeId: z.string().nullable().optional(),
+    })
+    .refine((value) => value.stateId !== undefined || value.assigneeId !== undefined, {
+      message: "Provide stateId or assigneeId",
+    }),
+  output: z.object({
+    id: z.string(),
+    state: IssueStateSchema,
+    assignee: IssuePersonSchema.nullable(),
   }),
 });
 

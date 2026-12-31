@@ -9,6 +9,7 @@ import {
   fetchTeamFacets,
   parseGitHubPrUrl,
   transitionToInProgress,
+  updateIssue,
   type IssueListFilters,
   type LinearOptions,
 } from "./linear.js";
@@ -601,6 +602,10 @@ describe("fetchCatalog", () => {
   });
 });
 
+function facetState(id: string, name: string, type: string, position: number) {
+  return { id, name, type, color: "#888888", position };
+}
+
 describe("fetchTeamFacets", () => {
   it("returns the team's cycles and reads every page of its labels, sorted by name", async () => {
     const { options, calls } = fakeLinear((call) => {
@@ -611,6 +616,8 @@ describe("fetchTeamFacets", () => {
               id: "t-c",
               key: "CCC",
               cycles: pageOf([catalogCycle("c-1", 3)]),
+              states: pageOf([]),
+              members: pageOf([]),
               labels: pageOf([{ id: "l-2", name: "Bug", color: "#f00" }], "p2"),
             },
           },
@@ -635,8 +642,143 @@ describe("fetchTeamFacets", () => {
     ]);
   });
 
+  it("sorts states in workflow order, then by position, then by name, and normalizes unknown types", async () => {
+    const { options } = fakeLinear(() => ({
+      data: {
+        team: {
+          id: "t-c",
+          key: "CCC",
+          cycles: pageOf([]),
+          states: pageOf([
+            facetState("s-done", "Done", "completed", 3),
+            facetState("s-prog", "In Progress", "started", 1),
+            facetState("s-todo", "Todo", "unstarted", 0),
+            facetState("s-triage", "Triage", "triage", 5),
+            facetState("s-paused", "Paused", "paused", 0),
+            facetState("s-review", "Review", "started", 1),
+          ]),
+          members: pageOf([]),
+          labels: pageOf([]),
+        },
+      },
+    }));
+
+    const facets = await fetchTeamFacets("lin_test_key", "t-c", options);
+
+    assert.deepEqual(
+      facets.states.map((state) => [state.name, state.type]),
+      [
+        ["Triage", "triage"],
+        ["Paused", "unstarted"],
+        ["Todo", "unstarted"],
+        ["In Progress", "started"],
+        ["Review", "started"],
+        ["Done", "completed"],
+      ],
+    );
+  });
+
+  it("lists only active members once each, sorted by display name", async () => {
+    const { options } = fakeLinear(() => ({
+      data: {
+        team: {
+          id: "t-c",
+          key: "CCC",
+          cycles: pageOf([]),
+          states: pageOf([]),
+          members: pageOf([
+            { id: "u-z", name: "zed", displayName: "Zed", active: true },
+            { id: "u-old", name: "old", displayName: "Former", active: false },
+            { id: "u-a", name: "ana", displayName: "Ana", active: true },
+            { id: "u-a", name: "ana", displayName: "Ana", active: true },
+          ]),
+          labels: pageOf([]),
+        },
+      },
+    }));
+
+    const facets = await fetchTeamFacets("lin_test_key", "t-c", options);
+
+    assert.deepEqual(facets.members, [
+      { id: "u-a", name: "ana", displayName: "Ana" },
+      { id: "u-z", name: "zed", displayName: "Zed" },
+    ]);
+  });
+
   it("reports a team that Linear does not return", async () => {
     const { options } = fakeLinear(() => ({ data: { team: null } }));
     await assert.rejects(fetchTeamFacets("lin_test_key", "t-missing", options), /Linear team not found/);
+  });
+});
+
+describe("updateIssue", () => {
+  const progressState = { id: "s-prog", name: "In Progress", type: "started", color: "#f2c94c", position: 2 };
+  const ana = { id: "u-a", name: "ana", displayName: "Ana" };
+
+  function updateLinear(issue: Record<string, unknown> | null, success = true) {
+    return fakeLinear(() => ({ data: { issueUpdate: { success, issue } } }));
+  }
+
+  it("moves the issue to a new state and leaves the assignee alone", async () => {
+    const { options, calls } = updateLinear({ id: "issue-1", state: progressState, assignee: null });
+
+    const result = await updateIssue("lin_test_key", { issueId: "issue-1", stateId: "s-prog" }, options);
+
+    assert.deepEqual(calls[0].variables, { id: "issue-1", input: { stateId: "s-prog" } });
+    assert.deepEqual(result, { id: "issue-1", state: progressState, assignee: null });
+  });
+
+  it("assigns the issue to a user", async () => {
+    const { options, calls } = updateLinear({ id: "issue-1", state: progressState, assignee: ana });
+
+    const result = await updateIssue("lin_test_key", { issueId: "issue-1", assigneeId: "u-a" }, options);
+
+    assert.deepEqual(calls[0].variables.input, { assigneeId: "u-a" });
+    assert.deepEqual(result.assignee, ana);
+  });
+
+  it("unassigns the issue when the assignee is null", async () => {
+    const { options, calls } = updateLinear({ id: "issue-1", state: progressState, assignee: null });
+
+    const result = await updateIssue("lin_test_key", { issueId: "issue-1", assigneeId: null }, options);
+
+    assert.deepEqual(calls[0].variables.input, { assigneeId: null });
+    assert.equal(result.assignee, null);
+  });
+
+  it("sends the state and assignee together when both are given", async () => {
+    const { options, calls } = updateLinear({ id: "issue-1", state: progressState, assignee: ana });
+
+    await updateIssue("lin_test_key", { issueId: "issue-1", stateId: "s-prog", assigneeId: "u-a" }, options);
+
+    assert.deepEqual(calls[0].variables.input, { stateId: "s-prog", assigneeId: "u-a" });
+  });
+
+  it("normalizes a state type this plugin does not know", async () => {
+    const { options } = updateLinear({
+      id: "issue-1",
+      state: { id: "s-x", name: "Paused", type: "paused", color: "#999", position: 4 },
+      assignee: null,
+    });
+
+    const result = await updateIssue("lin_test_key", { issueId: "issue-1", stateId: "s-x" }, options);
+
+    assert.equal(result.state.type, "unstarted");
+  });
+
+  it("throws when Linear reports the update did not succeed", async () => {
+    const { options } = updateLinear(null, false);
+
+    await assert.rejects(
+      updateIssue("lin_test_key", { issueId: "issue-1", stateId: "s-prog" }, options),
+      (error: unknown) => error instanceof LinearApiError && error.message === "Linear did not update the issue",
+    );
+  });
+
+  it("throws a LinearApiError when Linear rejects the key with 403", async () => {
+    await assert.rejects(
+      updateIssue("lin_test_key", { issueId: "issue-1", assigneeId: null }, statusLinear(403)),
+      (error: unknown) => error instanceof LinearApiError && error.status === 403,
+    );
   });
 });

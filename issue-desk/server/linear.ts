@@ -11,13 +11,14 @@ import type {
   IssueRef,
   IssueRelation,
   IssueCycle,
+  IssueState,
   IssueSummary,
   IssueTeam,
   LinkedPr,
   SortField,
   TeamFacets,
 } from "../shared/types.js";
-import { normalizeStateType } from "../shared/types.js";
+import { normalizeStateType, STATE_TYPE_ORDER } from "../shared/types.js";
 import { sortIssues } from "../shared/sort.js";
 
 const LINEAR_ENDPOINT = "https://api.linear.app/graphql";
@@ -75,6 +76,13 @@ interface RawState {
   type: string;
   color: string;
   position: number;
+}
+
+interface RawMember {
+  id: string;
+  name: string;
+  displayName: string;
+  active?: boolean;
 }
 
 interface RawAttachment {
@@ -186,6 +194,8 @@ const TEAM_FACETS_QUERY = `
     team(id: $id) {
       id key
       cycles(first: 10, ${CYCLE_FILTER}) { nodes { ${CYCLE_FIELDS} } }
+      states(first: 100) { nodes { id name type color position } }
+      members(first: 100) { nodes { id name displayName active } }
       labels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after) {
         nodes { id name color }
         pageInfo { hasNextPage endCursor }
@@ -241,6 +251,19 @@ const ISSUE_UPDATE_MUTATION = `
     issueUpdate(id: $id, input: $input) {
       success
       issue { id state { name } }
+    }
+  }
+`;
+
+const UPDATE_ISSUE_MUTATION = `
+  mutation IssueDeskUpdateIssue($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) {
+      success
+      issue {
+        id
+        state { id name type color position }
+        assignee { id name displayName }
+      }
     }
   }
 `;
@@ -474,26 +497,79 @@ export async function fetchTeamFacets(
   teamId: string,
   options: LinearOptions = {},
 ): Promise<TeamFacets> {
-  // Cycles are read with the first page only; the holder keeps them out of the closure's type narrowing.
-  const found = { key: "", cycles: [] as RawCycle[] };
+  // Cycles, states, and members are read with the first page only; the holder keeps them out of the closure's type narrowing.
+  const found = { key: "", cycles: [] as RawCycle[], states: [] as RawState[], members: [] as RawMember[] };
   const labelNodes = await readAllPages(
     async (after) => {
       const data = await request<{
-        team: { id: string; key: string; cycles: Connection<RawCycle>; labels: Page<{ id: string; name: string; color: string }> } | null;
+        team: {
+          id: string;
+          key: string;
+          cycles: Connection<RawCycle>;
+          states: Connection<RawState>;
+          members: Connection<RawMember>;
+          labels: Page<{ id: string; name: string; color: string }>;
+        } | null;
       }>(apiKey, TEAM_FACETS_QUERY, { id: teamId, after }, options);
       if (!data.team) throw new LinearApiError("Linear team not found", null);
       found.key = data.team.key;
-      if (after === null) found.cycles = data.team.cycles.nodes;
+      if (after === null) {
+        found.cycles = data.team.cycles.nodes;
+        found.states = data.team.states.nodes;
+        found.members = data.team.members.nodes;
+      }
       return data.team.labels;
     },
     CATALOG_LABEL_MAX_PAGES,
   );
+
+  const states: IssueState[] = found.states
+    .map((state) => ({ ...state, type: normalizeStateType(state.type) }))
+    .sort(
+      (a, b) =>
+        STATE_TYPE_ORDER[a.type] - STATE_TYPE_ORDER[b.type] || a.position - b.position || a.name.localeCompare(b.name),
+    );
+
+  const membersById = new Map<string, IssuePerson>();
+  for (const member of found.members) {
+    if (member.active === false || membersById.has(member.id)) continue;
+    membersById.set(member.id, { id: member.id, name: member.name, displayName: member.displayName });
+  }
+  const members = [...membersById.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
     cycles: found.cycles.map((cycle) => ({ ...cycle, teamId, teamKey: found.key })),
     labels: labelNodes
       .map((label) => ({ id: label.id, name: label.name, color: label.color, teamId }))
       .sort((a, b) => a.name.localeCompare(b.name)),
+    states,
+    members,
+  };
+}
+
+/** Sets a new workflow state and/or assignee. Pass `assigneeId: null` to unassign. */
+export async function updateIssue(
+  apiKey: string,
+  input: { issueId: string; stateId?: string; assigneeId?: string | null },
+  options: LinearOptions = {},
+): Promise<{ id: string; state: IssueState; assignee: IssuePerson | null }> {
+  const update: Record<string, unknown> = {};
+  if (input.stateId !== undefined) update.stateId = input.stateId;
+  if (input.assigneeId !== undefined) update.assigneeId = input.assigneeId;
+
+  const data = await request<{
+    issueUpdate: {
+      success: boolean;
+      issue: { id: string; state: RawState; assignee: IssuePerson | null } | null;
+    };
+  }>(apiKey, UPDATE_ISSUE_MUTATION, { id: input.issueId, input: update }, options);
+
+  const { success, issue } = data.issueUpdate;
+  if (!success || !issue) throw new LinearApiError("Linear did not update the issue", null);
+  return {
+    id: issue.id,
+    state: { ...issue.state, type: normalizeStateType(issue.state.type) },
+    assignee: issue.assignee,
   };
 }
 
