@@ -557,7 +557,7 @@ function RepoItem({
           gap: 12,
           paddingHorizontal: 16,
           paddingVertical: 12,
-          borderRadius: 10,
+          borderRadius: 8,
           borderWidth: 1,
           borderColor: theme.colors.border,
           backgroundColor: open || pressed ? theme.colors.surface2 : theme.colors.surface1,

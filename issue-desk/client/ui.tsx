@@ -12,6 +12,7 @@ import {
   type StatusTab,
   type Tone,
 } from "./helpers.js";
+import { extraColors, softTint } from "./theme.js";
 
 export type PluginTheme = PluginHostProps["theme"];
 
@@ -55,11 +56,6 @@ function Fill({ color, opacity }: { color: string; opacity: number }) {
   );
 }
 
-/** The raised shade of a selected segment, a selected chip and a secondary button. */
-function RaisedFill({ theme }: { theme: PluginTheme }) {
-  return <Fill color={theme.colors.foreground} opacity={0.12} />;
-}
-
 function useHover() {
   const [hovered, setHovered] = useState(false);
   // A press can open a modal or switch views before the pointer leaves, so the tint is cleared on press.
@@ -71,11 +67,12 @@ function useHover() {
 function fieldBoxStyle(theme: PluginTheme) {
   return {
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: extraColors(theme).borderStrong,
     backgroundColor: theme.colors.surface2,
     borderRadius: 8,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 6,
+    minHeight: Platform.OS === "web" ? 32 : 44,
   };
 }
 
@@ -111,7 +108,7 @@ export function Card({
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
-        borderRadius: 10,
+        borderRadius: 8,
       }}
     >
       {title === undefined ? null : (
@@ -191,7 +188,7 @@ export function EmptyState({
       >
         <Icon name={icon} size={20} color={theme.colors.foregroundMuted} />
       </View>
-      <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600", textAlign: "center" }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500", textAlign: "center" }}>
         {title}
       </Text>
       <Text
@@ -228,16 +225,15 @@ export function ErrorBanner({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
+        gap: 12,
         borderWidth: 1,
-        borderColor: toneColor(theme, tone),
-        backgroundColor: theme.colors.surface1,
-        borderRadius: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
+        borderColor: `${toneColor(theme, tone)}80`,
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
       }}
     >
-      <Icon name="TriangleAlert" size={16} color={toneColor(theme, tone)} />
+      <Icon name="TriangleAlert" size={14} color={toneColor(theme, tone)} />
       <Text
         selectable
         style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}
@@ -292,7 +288,7 @@ export function Button({
     primary: theme.colors.accentForeground,
     secondary: theme.colors.foreground,
     subtle: theme.colors.foregroundMuted,
-    danger: theme.colors.statusDanger,
+    danger: theme.colors.accentForeground,
   }[variant];
   const blocked = disabled || loading;
   return (
@@ -313,28 +309,21 @@ export function Button({
         paddingHorizontal: small ? 12 : 16,
         paddingVertical: 4,
         borderRadius: 999,
-        overflow: "hidden",
-        borderWidth: 1,
-        borderColor:
-          variant === "danger"
-            ? theme.colors.statusDanger
-            : variant === "secondary"
-              ? theme.colors.border
-              : "transparent",
         backgroundColor:
           variant === "primary"
             ? theme.colors.accent
             : variant === "secondary"
-              ? theme.colors.surface2
-              : "transparent",
+              ? extraColors(theme).surface3
+              : variant === "danger"
+                ? extraColors(theme).destructive
+                : "transparent",
         opacity: blocked ? 0.5 : pressed ? 0.75 : 1,
       })}
     >
-      {variant === "secondary" ? <RaisedFill theme={theme} /> : null}
       {loading ? (
         <ActivityIndicator size="small" color={color} />
       ) : icon === undefined ? null : (
-        <Icon name={icon} size={small ? 13 : 15} color={color} />
+        <Icon name={icon} size={14} color={color} />
       )}
       <Text numberOfLines={1} style={{ color, fontSize: small ? sz.sm : sz.base, fontWeight: "500" }}>
         {label}
@@ -349,12 +338,14 @@ export function IconButton({
   label,
   onPress,
   disabled = false,
+  compact = false,
 }: {
   theme: PluginTheme;
   icon: string;
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   return (
     <Pressable
@@ -365,13 +356,13 @@ export function IconButton({
       hitSlop={6}
       onPress={onPress}
       style={({ pressed }) => ({
-        width: 32,
-        height: 32,
+        width: compact ? 32 : 26,
+        height: compact ? 32 : 26,
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: 16,
+        borderRadius: 6,
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
-        opacity: disabled ? 0.45 : 1,
+        opacity: disabled ? 0.5 : 1,
       })}
     >
       <Icon name={icon} size={16} color={theme.colors.foregroundMuted} />
@@ -418,14 +409,12 @@ export function Chip({
         paddingHorizontal: 12,
         paddingVertical: 4,
         borderRadius: 999,
-        overflow: "hidden",
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface1,
+        borderColor: selected ? "transparent" : extraColors(theme).borderStrong,
+        backgroundColor: selected ? extraColors(theme).surface3 : "transparent",
         opacity: pressed ? 0.75 : 1,
       })}
     >
-      {selected ? <RaisedFill theme={theme} /> : null}
       {leading}
       <Text
         numberOfLines={1}
@@ -433,13 +422,13 @@ export function Chip({
           maxWidth: 200,
           color: value === undefined ? color : theme.colors.foregroundMuted,
           fontSize: sz.sm,
-          fontWeight: "500",
+          fontWeight: "400",
         }}
       >
         {label}
       </Text>
       {value === undefined ? null : (
-        <Text numberOfLines={1} style={{ maxWidth: 160, color, fontSize: sz.sm, fontWeight: "500" }}>
+        <Text numberOfLines={1} style={{ maxWidth: 160, color, fontSize: sz.sm, fontWeight: "400" }}>
           {value}
         </Text>
       )}
@@ -448,7 +437,7 @@ export function Chip({
           {count}
         </Text>
       )}
-      {trailingIcon === undefined ? null : <Icon name={trailingIcon} size={13} color={color} />}
+      {trailingIcon === undefined ? null : <Icon name={trailingIcon} size={14} color={color} />}
     </Pressable>
   );
 }
@@ -479,7 +468,6 @@ export function SegmentedControl<Value extends string>({
       style={{
         alignSelf: "flex-start",
         flexDirection: "row",
-        gap: 2,
         maxWidth: "100%",
         padding: 2,
         borderRadius: 999,
@@ -505,12 +493,13 @@ export function SegmentedControl<Value extends string>({
               paddingHorizontal: 12,
               paddingVertical: 4,
               borderRadius: 999,
-              overflow: "hidden",
+              borderWidth: 1,
+              borderColor: selected ? theme.colors.border : "transparent",
+              backgroundColor: selected ? extraColors(theme).surface3 : "transparent",
             }}
           >
-            {selected ? <RaisedFill theme={theme} /> : null}
             {option.icon === undefined ? null : <Icon name={option.icon} size={14} color={color} />}
-            <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: sizes(theme).sm, fontWeight: "500" }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: sizes(theme).sm, fontWeight: "400" }}>
               {option.label}
             </Text>
           </Pressable>
@@ -551,9 +540,9 @@ export function OptionRow({
         gap: 10,
         paddingHorizontal: 12,
         paddingVertical: 9,
-        borderRadius: 9,
+        borderRadius: 8,
         borderWidth: 1,
-        borderColor: selected ? theme.colors.accent : theme.colors.border,
+        borderColor: selected ? extraColors(theme).borderStrong : theme.colors.border,
         backgroundColor: selected ? theme.colors.surface2 : "transparent",
         opacity: pressed ? 0.8 : 1,
       })}
@@ -570,7 +559,72 @@ export function OptionRow({
         ) : null}
       </View>
       {trailing}
-      {selected ? <Icon name="Check" size={15} color={theme.colors.foreground} /> : null}
+      {selected ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
+    </Pressable>
+  );
+}
+
+export function RadioRow({
+  theme,
+  title,
+  detail,
+  leading,
+  selected,
+  divider = false,
+  onPress,
+}: {
+  theme: PluginTheme;
+  title: string;
+  detail?: string;
+  leading?: ReactNode;
+  selected: boolean;
+  divider?: boolean;
+  onPress: () => void;
+}) {
+  const sz = sizes(theme);
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={detail ? `${title}, ${detail}` : title}
+      accessibilityState={{ checked: selected }}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 12,
+        paddingVertical: 12,
+        borderTopWidth: divider ? 1 : 0,
+        borderTopColor: theme.colors.border,
+        opacity: pressed ? 0.8 : 1,
+      })}
+    >
+      <View
+        accessible={false}
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 8,
+          borderWidth: 1,
+          marginTop: 2,
+          alignItems: "center",
+          justifyContent: "center",
+          borderColor: selected ? theme.colors.accent : extraColors(theme).foregroundFaint,
+          backgroundColor: selected ? theme.colors.accent : "transparent",
+        }}
+      >
+        {selected ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.accentForeground }} /> : null}
+      </View>
+      {leading ? <View style={{ paddingTop: 3 }}>{leading}</View> : null}
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: 20 }}>
+          {title}
+        </Text>
+        {detail ? (
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: 16 }}>
+            {detail}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -604,22 +658,20 @@ export function ToggleRow({
       </View>
       <View
         style={{
-          width: 36,
+          width: 34,
           height: 20,
           padding: 2,
           borderRadius: 10,
-          overflow: "hidden",
           alignItems: value ? "flex-end" : "flex-start",
-          backgroundColor: value ? theme.colors.accent : theme.colors.surface2,
+          backgroundColor: value ? theme.colors.accent : extraColors(theme).surface3,
         }}
       >
-        {value ? null : <RaisedFill theme={theme} />}
         <View
           style={{
             width: 16,
             height: 16,
             borderRadius: 8,
-            backgroundColor: value ? theme.colors.accentForeground : theme.colors.foregroundMuted,
+            backgroundColor: "#ffffff",
           }}
         />
       </View>
@@ -687,17 +739,19 @@ export function PickerModal({
           paddingHorizontal: 12,
           paddingVertical: 8,
           borderRadius: 8,
-          backgroundColor: selected || pressed ? theme.colors.surface2 : "transparent",
+          backgroundColor: pressed ? theme.colors.surface2 : "transparent",
         })}
       >
         {option.leading}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>{option.label}</Text>
+          <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: selected ? "500" : undefined }}>
+            {option.label}
+          </Text>
           {option.detail ? (
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{option.detail}</Text>
           ) : null}
         </View>
-        {selected ? <Icon name="Check" size={16} color={theme.colors.foreground} /> : null}
+        {selected ? <Icon name="Check" size={14} color={theme.colors.statusSuccess} /> : null}
       </Pressable>
     );
   };
@@ -835,7 +889,7 @@ export function SelectField({
         >
           {text}
         </Text>
-        <Icon name="ChevronDown" size={15} color={theme.colors.foregroundMuted} />
+        <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
       </Pressable>
       <PickerModal
         theme={theme}
@@ -874,16 +928,15 @@ export function Badge({
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
+        height: 20,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface2,
+        borderColor: tone === "muted" ? theme.colors.border : "transparent",
+        backgroundColor:
+          tone === "muted" ? theme.colors.surface2 : softTint(theme, toneColor(theme, tone)),
         borderRadius: 999,
-        overflow: "hidden",
         paddingHorizontal: 8,
-        paddingVertical: 2,
       }}
     >
-      {tone === "muted" ? null : <Fill color={toneColor(theme, tone)} opacity={0.14} />}
       {leading}
       <Text
         numberOfLines={1}
@@ -963,14 +1016,12 @@ export function ValueButton({
         paddingRight: 8,
         paddingVertical: 4,
         borderRadius: 999,
-        overflow: "hidden",
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface2,
+        borderColor: extraColors(theme).borderStrong,
+        backgroundColor: hovered && !saving ? extraColors(theme).surface3 : theme.colors.surface2,
         opacity: pressed ? 0.75 : 1,
       })}
     >
-      {hovered && !saving ? <RaisedFill theme={theme} /> : null}
       {/* The spinner takes the place of the leading node, so the pill keeps its width. */}
       <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
         {saving ? (
@@ -985,7 +1036,7 @@ export function ValueButton({
       >
         {value}
       </Text>
-      <Icon name="ChevronDown" size={13} color={theme.colors.foregroundMuted} />
+      <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
     </Pressable>
   );
 }
@@ -1019,13 +1070,13 @@ export function PriorityBadge({
                 width: 3,
                 height,
                 borderRadius: 1,
-                backgroundColor: index < filled ? color : theme.colors.border,
+                backgroundColor: index < filled ? color : extraColors(theme).borderStrong,
               }}
             />
           ))}
         </View>
       )}
-      <Text style={{ color, fontSize: sizes(theme).sm, fontWeight: "500" }}>{label}</Text>
+      <Text style={{ color, fontSize: sizes(theme).sm, fontWeight: "400" }}>{label}</Text>
     </View>
   );
 }
@@ -1111,7 +1162,7 @@ export function IssueCard({
         gap: 8,
         paddingHorizontal: 14,
         paddingVertical: 12,
-        borderRadius: 10,
+        borderRadius: 8,
         overflow: "hidden",
         borderWidth: 1,
         borderColor: theme.colors.border,

@@ -44,6 +44,7 @@ import {
   MONO,
   Muted,
   OptionRow,
+  RadioRow,
   type PluginTheme,
   SegmentedControl,
   SelectField,
@@ -207,15 +208,16 @@ function CheckoutOptions({
   const bases = [...new Set([baseBranch, ...gitInfo.branches])].filter(Boolean);
   return (
     <>
-      <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-        {availableCheckoutModes(gitInfo).map((option) => (
-          <OptionRow
+      <View accessibilityRole="radiogroup">
+        {availableCheckoutModes(gitInfo).map((option, index) => (
+          <RadioRow
             key={option}
             theme={theme}
             title={content[option].title}
             detail={content[option].detail}
             leading={<Icon name={content[option].icon} size={15} color={theme.colors.foregroundMuted} />}
             selected={option === mode}
+            divider={index > 0}
             onPress={() => onModeChange(option)}
           />
         ))}
@@ -272,15 +274,16 @@ function ExistingWorkspaces({
   }
   if (workspaces.data.length === 0) return <Muted theme={theme}>This project has no open workspaces.</Muted>;
   return (
-    <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-      {workspaces.data.map((workspace) => (
-        <OptionRow
+    <View accessibilityRole="radiogroup">
+      {workspaces.data.map((workspace, index) => (
+        <RadioRow
           key={workspace.id}
           theme={theme}
           title={workspace.name}
           detail={workspace.branch ?? workspace.workspaceDirectory}
           leading={<Icon name="PanelsTopLeft" size={15} color={theme.colors.foregroundMuted} />}
           selected={workspace.id === selectedId}
+          divider={index > 0}
           onPress={() => onSelect(workspace.id)}
         />
       ))}
@@ -863,7 +866,7 @@ function LaunchForm({
         {compact ? (
           <Text
             accessibilityRole="header"
-            style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "600" }}
+            style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "500" }}
           >
             {issue.title}
           </Text>

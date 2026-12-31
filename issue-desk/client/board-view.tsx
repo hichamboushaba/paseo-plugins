@@ -19,7 +19,7 @@ function ColumnTitle({ theme, group }: { theme: PluginTheme; group: StateGroup }
       >
         {group.state.name}
       </Text>
-      <View style={{ borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1, backgroundColor: theme.colors.surface2 }}>
+      <View style={{ borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1, backgroundColor: theme.colors.surface2, borderWidth: 1, borderColor: theme.colors.border }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
           {group.count}
         </Text>

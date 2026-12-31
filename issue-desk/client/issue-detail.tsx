@@ -451,7 +451,7 @@ export function IssueDetailView({
         }}
       >
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}>
-          {onBack ? <IconButton theme={theme} icon="ArrowLeft" label="Back" onPress={onBack} /> : null}
+          {onBack ? <IconButton theme={theme} icon="ArrowLeft" label="Back" compact={compact} onPress={onBack} /> : null}
           {issue ? (
             <>
               <Text
@@ -471,6 +471,7 @@ export function IssueDetailView({
             theme={theme}
             icon="ExternalLink"
             label="Open in Linear"
+            compact={compact}
             onPress={() => void openExternalUrl(issue.url)}
           />
         ) : null}
@@ -494,7 +495,7 @@ export function IssueDetailView({
           <Text
             selectable
             accessibilityRole="header"
-            style={{ color: theme.colors.foreground, fontSize: sz.xl, lineHeight: sz.xl * 1.35, fontWeight: "600" }}
+            style={{ color: theme.colors.foreground, fontSize: sz.xl, lineHeight: sz.xl * 1.35, fontWeight: "500" }}
           >
             {issue.title}
           </Text>

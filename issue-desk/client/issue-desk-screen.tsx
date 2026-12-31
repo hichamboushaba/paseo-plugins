@@ -167,8 +167,8 @@ function Toolbar({
 }) {
   const actions = (
     <View style={{ flexDirection: "row" }}>
-      <IconButton theme={theme} icon="RefreshCw" label="Refresh" disabled={refreshing} onPress={onRefresh} />
-      <IconButton theme={theme} icon="Settings" label="Linear settings" onPress={() => openSettings("connection")} />
+      <IconButton theme={theme} icon="RefreshCw" label="Refresh" disabled={refreshing} compact={compact} onPress={onRefresh} />
+      <IconButton theme={theme} icon="Settings" label="Linear settings" compact={compact} onPress={() => openSettings("connection")} />
     </View>
   );
   return (
