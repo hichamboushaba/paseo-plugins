@@ -21,10 +21,17 @@ function isLight(theme: PluginTheme) {
 
 /** Paseo does not pass these to plugins. The mixes land close to its own values in every built-in theme. */
 export function extraColors(theme: PluginTheme) {
-  const { surface2, foreground } = theme.colors;
-  return isLight(theme)
-    ? { surface3: mix(surface2, foreground, 0.07), borderStrong: mix(surface2, foreground, 0.14), destructive: "#b04138" }
-    : { surface3: mix(surface2, foreground, 0.12), borderStrong: mix(surface2, foreground, 0.12), destructive: "#c64f43" };
+  const { surface0, surface2, foreground } = theme.colors;
+  if (isLight(theme)) {
+    return {
+      surface3: mix(surface2, foreground, 0.07),
+      borderStrong: mix(surface2, foreground, 0.14),
+      segmentThumb: surface0,
+      destructive: "#b04138",
+    };
+  }
+  const raised = mix(surface2, foreground, 0.12);
+  return { surface3: raised, borderStrong: raised, segmentThumb: raised, destructive: "#c64f43" };
 }
 
 /** The soft fill behind a status colour. Paseo's status colours are six-digit hex, so the alpha is appended. */
