@@ -378,6 +378,115 @@ describe("agent-config", () => {
       undefined,
     );
   });
+
+  it("allows in-root search tools and strict read-only git/rg shell commands in Ask mode", () => {
+    const root = "/repo";
+    const cwd = "/repo/pkg";
+    const ask = { mode: "ask" as const, blocked: null, root, cwd };
+
+    for (const toolName of ["grep", "glob", "search"] as const) {
+      assert.deepEqual(
+        decidePermission(
+          makePermissionRequest({
+            detail: { type: "search", query: "QrLoginPayloadParser", toolName },
+            input: { path: "src" },
+          }),
+          ask,
+        ),
+        { type: "allow" },
+      );
+    }
+
+    assert.equal(
+      decidePermission(
+        makePermissionRequest({
+          detail: { type: "search", query: "secret", toolName: "grep" },
+          input: { path: "../../etc" },
+        }),
+        ask,
+      )?.type,
+      "deny",
+    );
+
+    assert.equal(
+      decidePermission(
+        makePermissionRequest({
+          detail: { type: "search", query: "paseo docs", toolName: "web_search" },
+        }),
+        ask,
+      )?.type,
+      "deny",
+    );
+
+    const allowedCommands = [
+      "git diff",
+      "git --no-pager diff HEAD~1 -- src/app.ts",
+      "git show abc1234",
+      "git log -n 5 --oneline",
+      "git status -s",
+      "git -C . diff",
+      "git branch --show-current",
+      'rg "foo|bar" src',
+      "rg --files",
+      "rg -n -e 'QrLoginPayloadParser' src",
+      "grep -rn foo src",
+      'find src -name "*.ts"',
+      "ls -la src",
+      "cat src/app.ts",
+      "head -n 20 src/app.ts",
+      "tail -n 20 src/app.ts",
+      "fd PayloadParser src",
+    ];
+    for (const command of allowedCommands) {
+      assert.deepEqual(
+        decidePermission(makePermissionRequest({ detail: { type: "shell", command } }), ask),
+        { type: "allow" },
+        `expected allow for: ${command}`,
+      );
+    }
+
+    const deniedCommands = [
+      "git -c core.pager=evil diff",
+      "git diff --output=out.txt",
+      "git diff --no-index /etc/hosts src/app.ts",
+      "git diff --ext-diff",
+      "git commit -m test",
+      "git checkout .",
+      "git branch new-branch",
+      "git -C ../../etc status",
+      "git diff && rm -rf .",
+      "git diff | head",
+      "git diff > out.txt",
+      "rg $(whoami)",
+      "rg `id`",
+      'rg "foo" ../../etc',
+      "rg --pre=evil foo",
+      "find . -delete",
+      "find . -exec rm {} +",
+      "fd -x rm",
+      "tail -f app.log",
+      "cat ~/secret",
+      "cat ../../etc/passwd",
+      "npm test",
+      "git diff\nrm -rf .",
+    ];
+    for (const command of deniedCommands) {
+      const decision = decidePermission(
+        makePermissionRequest({ detail: { type: "shell", command } }),
+        ask,
+      );
+      assert.equal(decision?.type, "deny", `expected deny for: ${command}`);
+      assert.ok((decision?.message.length ?? 0) <= 350);
+    }
+
+    assert.equal(
+      decidePermission(
+        makePermissionRequest({ detail: { type: "shell", command: "git diff", cwd: "/etc" } }),
+        ask,
+      )?.type,
+      "deny",
+    );
+  });
 });
 
 describe("context", () => {
