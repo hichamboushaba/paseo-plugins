@@ -1,15 +1,13 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execCommand } from "@getpaseo/plugin/server";
 import type { LinkedPr, ProjectGitInfo } from "../shared/types.js";
 
-const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 5000;
 const LS_REMOTE_TIMEOUT_MS = 4000;
 
 /** Runs git with argv (never a shell). Returns trimmed stdout, or null when git fails. */
 async function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync("git", args, {
+    const { stdout } = await execCommand("git", args, {
       cwd,
       timeout,
       encoding: "utf8",
@@ -56,11 +54,14 @@ export async function inspectProjectGit(input: {
   const insideWorkTree = await git(rootPath, ["rev-parse", "--is-inside-work-tree"]);
   if (insideWorkTree !== "true") return notRepo;
 
-  const originUrl = await git(rootPath, ["remote", "get-url", "origin"]);
+  // Full ref names, so a local branch called origin/x or a tag with the same name cannot be mistaken for another ref.
+  const [originUrl, refNames, originHead] = await Promise.all([
+    git(rootPath, ["remote", "get-url", "origin"]),
+    git(rootPath, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"]),
+    git(rootPath, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
+  ]);
   const originRepo = originUrl ? parseGitHubRepoFromRemote(originUrl) : null;
 
-  // Full ref names, so a local branch called origin/x or a tag with the same name cannot be mistaken for another ref.
-  const refNames = await git(rootPath, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"]);
   const localBranches = new Set<string>();
   const remoteBranches = new Set<string>();
   for (const line of (refNames ?? "").split("\n")) {
@@ -71,7 +72,6 @@ export async function inspectProjectGit(input: {
     }
   }
 
-  const originHead = await git(rootPath, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
   const defaultBranch =
     (originHead?.startsWith("origin/") ? originHead.slice("origin/".length) : null) ||
     (localBranches.has("main") ? "main" : localBranches.has("master") ? "master" : null);

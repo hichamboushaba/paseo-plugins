@@ -65,7 +65,7 @@ export const issueDeskSettings = defineSettings({
         sortField: z.enum(SORT_FIELDS).default("updated"),
         teamId: z.string().nullable().default(null),
         cycle: z.string().default("any"),
-        labelId: z.string().nullable().default(null),
+        labelName: z.string().nullable().default(null),
       })
       .prefault({}),
   }),

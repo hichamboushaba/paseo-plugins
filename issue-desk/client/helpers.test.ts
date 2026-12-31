@@ -109,7 +109,7 @@ describe("groupIssuesByState", () => {
       issue("ENG-5", PROGRESS),
     ]);
     assert.deepEqual(
-      groups.map((group) => [group.state.name, group.count, group.issues.map((entry) => entry.identifier)]),
+      groups.map((group) => [group.state.name, group.issues.length, group.issues.map((entry) => entry.identifier)]),
       [
         ["Todo", 1, ["ENG-4"]],
         ["In Progress", 2, ["ENG-3", "ENG-5"]],
@@ -130,7 +130,7 @@ describe("groupIssuesByState", () => {
     const otherTeam = { ...PROGRESS, id: "s-other", position: 0 };
     const groups = groupIssuesByState([issue("ENG-1", PROGRESS), issue("OPS-1", otherTeam)]);
     assert.equal(groups.length, 1);
-    assert.equal(groups[0].count, 2);
+    assert.equal(groups[0].issues.length, 2);
     assert.equal(groups[0].state.position, 0);
   });
 });
@@ -216,57 +216,56 @@ describe("dedupeCatalogLabels", () => {
 describe("filtersForTeam", () => {
   const catalog = [catalogLabel("ws", "Bug", null), catalogLabel("ship-bug", "Bug", "t-ship")];
 
-  it("drops a specific cycle and another team's label", () => {
-    assert.deepEqual(filtersForTeam("t2", { cycle: "cycle:c1", labelId: "ship-bug" }, [catalogLabel("ship-bug", "Bug", "t1")]), {
-      teamId: "t2",
-      cycle: "any",
-      labelId: null,
-    });
+  it("drops a specific cycle and a label that only another team has", () => {
+    assert.deepEqual(
+      filtersForTeam("t2", { cycle: "cycle:c1", labelName: "Bug" }, [catalogLabel("ship-bug", "Bug", "t1")]),
+      { teamId: "t2", cycle: "any", labelName: null },
+    );
   });
 
   it("keeps a relative cycle and a workspace label", () => {
-    assert.deepEqual(filtersForTeam("t2", { cycle: "current", labelId: "ws" }, catalog), {
+    assert.deepEqual(filtersForTeam("t2", { cycle: "current", labelName: "Bug" }, catalog), {
       teamId: "t2",
       cycle: "current",
-      labelId: "ws",
+      labelName: "Bug",
     });
   });
 
-  it("keeps a label that belongs to the chosen team", () => {
-    assert.equal(filtersForTeam("t-ship", { cycle: "any", labelId: "ship-bug" }, catalog).labelId, "ship-bug");
+  it("keeps a label that the chosen team has", () => {
+    assert.equal(filtersForTeam("t-ship", { cycle: "any", labelName: "Bug" }, catalog).labelName, "Bug");
   });
 
   it("drops a label whose team is not known yet when switching to a team", () => {
-    assert.equal(filtersForTeam("t2", { cycle: "any", labelId: "l1" }, []).labelId, null);
+    assert.equal(filtersForTeam("t2", { cycle: "any", labelName: "Bug" }, []).labelName, null);
   });
 
-  it("drops a team's label that was only loaded for another team when switching to Any", () => {
-    const loaded = [catalogLabel("l1", "Bug", "t1")];
-    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, [], loaded).labelId, null);
+  it("drops a label name that no loaded label has when switching to Any", () => {
+    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Gone" }, catalog).labelName, null);
   });
 
   it("keeps a workspace label when switching to Any", () => {
-    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "ws" }, catalog).labelId, "ws");
+    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Bug" }, catalog).labelName, "Bug");
   });
 
-  it("keeps a member team's label when switching to Any, because it is in the catalog", () => {
-    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "ship-bug" }, catalog).labelId, "ship-bug");
+  it("keeps a label that only a member team has when switching to Any", () => {
+    const memberOnly = [catalogLabel("ship-bug", "Bug", "t-ship")];
+    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Bug" }, memberOnly).labelName, "Bug");
   });
 
   it("keeps a label name when switching to a team that has a copy of it", () => {
     const labels = [catalogLabel("woosh-kiwi", "Kiwi", "t-ship"), catalogLabel("apiwoo-kiwi", "Other", "t-api")];
     const loaded = [catalogLabel("woomob-kiwi", "Kiwi", "t-mob")];
-    assert.equal(filtersForTeam("t-ship", { cycle: "any", labelId: "name:Kiwi" }, labels, loaded).labelId, "name:Kiwi");
+    assert.equal(filtersForTeam("t-ship", { cycle: "any", labelName: "Kiwi" }, labels, loaded).labelName, "Kiwi");
   });
 
   it("keeps a label name when switching to Any", () => {
     const loaded = [catalogLabel("woomob-kiwi", "Kiwi", "t-mob")];
-    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "name:Kiwi" }, [], loaded).labelId, "name:Kiwi");
+    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Kiwi" }, [], loaded).labelName, "Kiwi");
   });
 
   it("drops a label name that exists only in a team other than the chosen one", () => {
     const loaded = [catalogLabel("mob-backlog", "kiwi-backlog", "t-mob")];
-    assert.equal(filtersForTeam("t-api", { cycle: "any", labelId: "name:kiwi-backlog" }, catalog, loaded).labelId, null);
+    assert.equal(filtersForTeam("t-api", { cycle: "any", labelName: "kiwi-backlog" }, catalog, loaded).labelName, null);
   });
 });
 

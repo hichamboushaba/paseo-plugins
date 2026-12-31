@@ -1,11 +1,5 @@
 import type { RepoConfig } from "./settings.js";
-import type { IssueSummary } from "./types.js";
-
-export interface MappableProject {
-  id: string;
-  name: string;
-  rootPath: string;
-}
+import type { HostProject, IssueSummary } from "./types.js";
 
 export interface ProjectMatchResult {
   projectId: string | null;
@@ -18,7 +12,7 @@ function norm(value: string): string {
 
 export function resolveMappedProject(input: {
   issue: Pick<IssueSummary, "team" | "project" | "labels">;
-  projects: readonly MappableProject[];
+  projects: readonly HostProject[];
   repos: readonly RepoConfig[];
   lastProjectByTeam: Readonly<Record<string, string>>;
   prMatchedProjectIds?: readonly string[];

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 
@@ -11,20 +10,15 @@ export interface ResolvedCredential {
 
 const storedSchema = z.object({ apiKey: z.string().min(1) });
 
-export function defaultCredentialsFile(env: NodeJS.ProcessEnv = process.env): string {
-  const paseoHome = env.PASEO_HOME?.trim() || path.join(homedir(), ".paseo");
-  return path.join(paseoHome, "plugin-data", "issue-desk", "credentials.json");
-}
-
 /** Keeps the Linear API key on the daemon only. Saved keys win over LINEAR_API_KEY. */
 export class CredentialStore {
   private readonly file: string;
   private readonly env: NodeJS.ProcessEnv;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(options: { file?: string; env?: NodeJS.ProcessEnv } = {}) {
+  constructor(options: { file: string; env?: NodeJS.ProcessEnv }) {
     this.env = options.env ?? process.env;
-    this.file = options.file ?? defaultCredentialsFile(this.env);
+    this.file = options.file;
   }
 
   async resolve(): Promise<ResolvedCredential | null> {

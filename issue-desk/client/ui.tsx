@@ -1,6 +1,6 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { FlatList, Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { createContext, type ReactNode, type RefObject, useContext, useRef, useState } from "react";
+import { createContext, memo, type ReactNode, type RefObject, useContext, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal as RNModal,
@@ -11,13 +11,12 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import type { IssueLabel, IssueStateType, IssueSummary } from "../shared/types.js";
+import { type IssueLabel, type IssueStateType, type IssueSummary, isClosedState } from "../shared/types.js";
 import {
   cycleLabel,
   dueDateTone,
   formatDueDate,
   formatRelativeTime,
-  isClosedState,
   partitionPickerOptions,
   placeAnchoredPopover,
   type PopoverPlacement,
@@ -570,61 +569,6 @@ export function SegmentedControl<Value extends string>({
   );
 }
 
-/** One choice in a vertical radio list. */
-export function OptionRow({
-  theme,
-  title,
-  detail,
-  leading,
-  trailing,
-  selected,
-  onPress,
-}: {
-  theme: PluginTheme;
-  title: string;
-  detail?: string;
-  leading?: ReactNode;
-  trailing?: ReactNode;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const sz = sizes(theme);
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityLabel={detail ? `${title}, ${detail}` : title}
-      accessibilityState={{ checked: selected }}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: selected ? extraColors(theme).borderStrong : theme.colors.border,
-        backgroundColor: selected ? theme.colors.surface2 : "transparent",
-        opacity: pressed ? 0.8 : 1,
-      })}
-    >
-      {leading}
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
-          {title}
-        </Text>
-        {detail ? (
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
-            {detail}
-          </Text>
-        ) : null}
-      </View>
-      {trailing}
-      {selected ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
-    </Pressable>
-  );
-}
-
 export function RadioRow({
   theme,
   title,
@@ -857,8 +801,8 @@ export function PickerModal({
   clearLabel?: string;
   /** Shows the selected option above the others. */
   pinSelected?: boolean;
-  /** The trigger that the popover attaches to. Without it, the picker is always Paseo's dialog. */
-  anchorRef?: RefObject<View | null>;
+  /** The trigger that the popover attaches to on wide screens. */
+  anchorRef: RefObject<View | null>;
   /** The popover grows past this to match a wider trigger. */
   popoverWidth?: number;
   onClose: () => void;
@@ -867,60 +811,86 @@ export function PickerModal({
   const sz = sizes(theme);
   const compact = useContext(LayoutContext);
   const [query, setQuery] = useState("");
-  const { pinned, items } = partitionPickerOptions(options, value, { pinSelected, clearValue, query });
+  // A closed picker has nothing to list, so it skips the work of sorting and filtering its options.
+  const { pinned, items } = open
+    ? partitionPickerOptions(options, value, { pinSelected, clearValue, query })
+    : { pinned: null, items: [] };
   const close = () => {
     setQuery("");
     onClose();
   };
-  const row = (option: PickerOption, resetTo?: string) => {
+  const rowStyle = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  } as const;
+  const optionText = (option: PickerOption, selected: boolean) => (
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: selected ? "500" : undefined }}>
+        {option.label}
+      </Text>
+      {option.detail ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{option.detail}</Text>
+      ) : null}
+    </View>
+  );
+  const optionRow = (option: PickerOption) => {
     const selected = option.value === value;
-    const clears = resetTo !== undefined;
     return (
       <Pressable
         key={option.value}
-        accessibilityRole={clears ? "button" : "radio"}
-        accessibilityLabel={clears ? `${clearLabel} ${option.label}` : option.label}
-        accessibilityState={clears ? { selected } : { checked: selected }}
+        accessibilityRole="radio"
+        accessibilityLabel={option.label}
+        accessibilityState={{ checked: selected }}
         onPress={() => {
-          onChange(resetTo ?? option.value);
+          onChange(option.value);
           close();
         }}
         style={({ pressed }) => ({
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 10,
-          minHeight: 40,
-          paddingHorizontal: 12,
-          paddingVertical: 8,
+          ...rowStyle,
           borderRadius: 8,
           backgroundColor: pressed ? theme.colors.surface2 : "transparent",
         })}
       >
         {option.leading}
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: selected ? "500" : undefined }}>
-            {option.label}
-          </Text>
-          {option.detail ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{option.detail}</Text>
-          ) : null}
-        </View>
+        {optionText(option, selected)}
         {selected ? <Icon name="Check" size={14} color={theme.colors.statusSuccess} /> : null}
-        {clears ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontWeight: "500" }}>{clearLabel}</Text>
-            <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
-          </View>
-        ) : null}
       </Pressable>
     );
   };
+  // The selected option, shown with one action: a Check when nothing clears the picker, otherwise the clear action.
+  const pinnedRow = (option: PickerOption) => (
+    <View style={rowStyle}>
+      {option.leading}
+      {optionText(option, true)}
+      {clearValue === undefined ? (
+        <Icon name="Check" size={14} color={theme.colors.statusSuccess} />
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${clearLabel} ${option.label}`}
+          hitSlop={8}
+          onPress={() => {
+            onChange(clearValue);
+            close();
+          }}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, opacity: pressed ? 0.6 : 1 })}
+        >
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontWeight: "500" }}>{clearLabel}</Text>
+          <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      )}
+    </View>
+  );
   const pinnedSection = pinned ? (
     <View>
       <View style={{ paddingHorizontal: 12, paddingTop: 4 }}>
         <FieldLabel theme={theme}>Selected</FieldLabel>
       </View>
-      {row(pinned, clearValue)}
+      {pinnedRow(pinned)}
       {items.length > 0 ? (
         <View style={{ height: 1, marginVertical: 8, backgroundColor: theme.colors.border }} />
       ) : null}
@@ -960,26 +930,36 @@ export function PickerModal({
         </View>
       }
       ListFooterComponent={footer}
-      renderItem={({ item }) => row(item)}
+      renderItem={({ item }) => optionRow(item)}
     />
   );
-  if (!compact && anchorRef) {
+  // The options, shared by the popover and the bottom sheet.
+  const rows = (
+    <>
+      {pinnedSection}
+      {items.map((option) => optionRow(option))}
+      {footer}
+    </>
+  );
+  // A long list starts with a search field. In the popover the list is only as tall as its rows, so it scrolls once the
+  // popover reaches its maximum height. In the bottom sheet the list fills the dialog.
+  const searchableList = (fill: boolean) => (
+    <View style={fill ? { flex: 1, minHeight: 0 } : undefined}>
+      <View style={{ padding: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
+        {searchField(fill ? "Search" : `Search ${title.toLowerCase()}…`, !fill)}
+      </View>
+      {list(fill ? { flex: 1, minHeight: 0 } : { flexGrow: 0, flexShrink: 1 })}
+    </View>
+  );
+  if (!compact) {
     if (!open) return null;
-    // Without `flexGrow`, the lists are as tall as their rows and scroll once the popover reaches its maximum height.
     return (
       <AnchoredPopover theme={theme} title={title} anchorRef={anchorRef} minWidth={popoverWidth} onClose={close}>
         {long ? (
-          <>
-            <View style={{ padding: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
-              {searchField(`Search ${title.toLowerCase()}…`, true)}
-            </View>
-            {list({ flexGrow: 0, flexShrink: 1 })}
-          </>
+          searchableList(false)
         ) : (
           <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ padding: 8 }}>
-            {pinnedSection}
-            {items.map((option) => row(option))}
-            {footer}
+            {rows}
           </ScrollView>
         )}
       </AnchoredPopover>
@@ -990,17 +970,10 @@ export function PickerModal({
     <Modal title={title} open={open} onOpenChange={(next) => (next ? undefined : close())}>
       {long ? (
         <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
-          <View style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ paddingHorizontal: 16, paddingBottom: 8, paddingTop: 12 }}>{searchField("Search", false)}</View>
-            {list({ flex: 1, minHeight: 0 })}
-          </View>
+          {searchableList(true)}
         </Modal.Content>
       ) : (
-        <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
-          {pinnedSection}
-          {items.map((option) => row(option))}
-          {footer}
-        </Modal.Content>
+        <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>{rows}</Modal.Content>
       )}
     </Modal>
   );
@@ -1356,20 +1329,23 @@ export function DueDate({
   );
 }
 
-/** The issue card that the list and the board share. */
-export function IssueCard({
+/**
+ * The issue card that the list and the board share. It reports its own ID to `onSelect`, so a parent can pass the same
+ * function to every card and a memoized card skips re-rendering when the list changes.
+ */
+export const IssueCard = memo(function IssueCard({
   theme,
   issue,
   selected,
   showState,
-  onPress,
+  onSelect,
 }: {
   theme: PluginTheme;
   issue: IssueSummary;
   selected: boolean;
   /** The board leaves the state to its column header. */
   showState: boolean;
-  onPress: () => void;
+  onSelect: (issueId: string) => void;
 }) {
   const sz = sizes(theme);
   const { hovered, reset, handlers } = useHover();
@@ -1383,7 +1359,7 @@ export function IssueCard({
       accessibilityState={{ selected }}
       onPress={() => {
         reset();
-        onPress();
+        onSelect(issue.id);
       }}
       {...handlers}
       style={({ pressed }) => ({
@@ -1460,7 +1436,7 @@ export function IssueCard({
       </View>
     </Pressable>
   );
-}
+});
 
 export function StatusTabStrip({
   theme,

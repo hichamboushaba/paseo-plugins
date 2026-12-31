@@ -1,7 +1,7 @@
 import { type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Loading, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import { listIssuesRpc } from "../shared/rpc.js";
 import type { IssueDeskSettings } from "../shared/settings.js";
@@ -23,7 +23,6 @@ import {
   dedupeCatalogLabels,
   errorMessage,
   filtersForTeam,
-  labelFilterValue,
   RELATIVE_CYCLES,
 } from "./helpers.js";
 import { IssueDetailView } from "./issue-detail.js";
@@ -65,7 +64,7 @@ const SORTS: readonly { value: SortField; label: string }[] = [
   { value: "created", label: "Created" },
 ];
 
-const NO_FILTERS = { teamId: null, cycle: ANY, labelId: null, showClosed: false } satisfies Partial<UiSettings>;
+const NO_FILTERS = { teamId: null, cycle: ANY, labelName: null, showClosed: false } satisfies Partial<UiSettings>;
 
 function useDebounced(value: string, delay: number): string {
   const [settled, setSettled] = useState(value);
@@ -85,18 +84,13 @@ function useViewPreferences(settings: IssueDeskSettingsHandle) {
   const [unsaved, setUnsaved] = useState<UiSettings | null>(null);
   const toast = useToast();
   const { canSave, update } = settings;
-  // The last snapshot sent. A failed save is not retried on its own, or each failure would start another save; the next change retries.
-  const attempted = useRef<UiSettings | null>(null);
   useEffect(() => {
-    if (!unsaved || !canSave || attempted.current === unsaved) return;
-    attempted.current = unsaved;
+    if (!unsaved || !canSave) return;
     void update((current) => ({ ...current, ui: unsaved })).then((ok) => {
-      if (ok) {
-        // Keep a change made while this save was running, so it saves next.
-        setUnsaved((pending) => (pending === unsaved ? null : pending));
-      } else {
-        toast.error("Could not save view settings. Make another change to try again.");
-      }
+      // Once a save settles, its snapshot is done. A failed save is not retried until the next change.
+      // A change made while this save was running is kept, so it saves next.
+      setUnsaved((pending) => (pending === unsaved ? null : pending));
+      if (!ok) toast.error("Could not save view settings. Make another change to try again.");
     });
   }, [unsaved, canSave]);
   const ui = local ?? settings.values.ui;
@@ -257,10 +251,27 @@ function FilterBar({
   const { teamId } = ui;
   // The catalog covers the viewer's teams and workspace labels. Picking any other team loads its own cycles and labels.
   const facets = useTeamFacets(teamId);
-  const cycles = mergeById(catalog?.cycles ?? [], facets.data?.cycles ?? []);
-  const allLabels = mergeById(catalog?.labels ?? [], facets.data?.labels ?? []);
+  const cycles = useMemo(
+    () => mergeById(catalog?.cycles ?? [], facets.data?.cycles ?? []),
+    [catalog?.cycles, facets.data?.cycles],
+  );
+  const allLabels = useMemo(
+    () => mergeById(catalog?.labels ?? [], facets.data?.labels ?? []),
+    [catalog?.labels, facets.data?.labels],
+  );
   const teamCycles = teamId ? cycles.filter((cycle) => cycle.teamId === teamId) : [];
-  const labels = dedupeCatalogLabels(allLabels, teamId);
+  const labelOptions = useMemo(
+    () => [
+      { value: ANY, label: "Any" },
+      ...dedupeCatalogLabels(allLabels, teamId).map((label) => ({
+        value: label.name,
+        label: label.name,
+        detail: label.groupName ?? undefined,
+        leading: <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: label.color }} />,
+      })),
+    ],
+    [allLabels, teamId],
+  );
   const facetsStatus = facets.isLoading ? <InlineLoading theme={theme} label="Loading team options…" /> : undefined;
   return (
     <ScrollView
@@ -300,20 +311,12 @@ function FilterBar({
       <FilterPicker
         theme={theme}
         title="Label"
-        value={ui.labelId ?? ANY}
+        value={ui.labelName ?? ANY}
         defaultValue={ANY}
         clearable
         status={facetsStatus}
-        options={[
-          { value: ANY, label: "Any" },
-          ...labels.map((label) => ({
-            value: labelFilterValue(label.name),
-            label: label.name,
-            detail: label.groupName ?? undefined,
-            leading: <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: label.color }} />,
-          })),
-        ]}
-        onChange={(value) => onUiChange({ labelId: value === ANY ? null : value })}
+        options={labelOptions}
+        onChange={(value) => onUiChange({ labelName: value === ANY ? null : value })}
       />
       <FilterPicker
         theme={theme}
@@ -366,7 +369,7 @@ function IssueDesk({
     search: useDebounced(search.trim(), SEARCH_DELAY_MS),
     teamId: ui.teamId,
     cycleFilter: ui.cycle,
-    labelId: ui.labelId,
+    labelName: ui.labelName,
     includeClosed: ui.showClosed,
     sortField: ui.sortField,
   };
@@ -379,17 +382,21 @@ function IssueDesk({
     staleTime: 30_000,
   });
   // An issue updated between two page loads can appear on both. Sorting after the merge keeps the order across pages.
-  const issues = sortIssues(
-    [
-      ...new Map((issuesQuery.data?.pages ?? []).flatMap((page) => page.issues).map((issue) => [issue.id, issue])).values(),
-    ],
-    query.sortField,
+  const issues = useMemo(
+    () =>
+      sortIssues(
+        mergeById(...(issuesQuery.data?.pages ?? []).map((page) => page.issues)),
+        ui.sortField,
+      ),
+    [issuesQuery.data, ui.sortField],
   );
 
+  // Stable, so the memoized cards do not re-render when the list changes.
+  const selectIssue = useCallback((id: string) => setTrail([id]), []);
   const issueId = trail[trail.length - 1] ?? null;
   const split = !compact && ui.viewMode === "list";
   const canClear =
-    search !== "" || ui.teamId !== null || ui.cycle !== ANY || ui.labelId !== null || ui.showClosed;
+    search !== "" || ui.teamId !== null || ui.cycle !== ANY || ui.labelName !== null || ui.showClosed;
   const clearFilters = () => {
     setSearch("");
     changeUi(NO_FILTERS);
@@ -399,7 +406,7 @@ function IssueDesk({
     theme,
     issues,
     selectedId: trail[0] ?? null,
-    onSelect: (id: string) => setTrail([id]),
+    onSelect: selectIssue,
     hasNextPage: issuesQuery.hasNextPage,
     loadingMore: issuesQuery.isFetchingNextPage,
     onLoadMore: () => void issuesQuery.fetchNextPage(),

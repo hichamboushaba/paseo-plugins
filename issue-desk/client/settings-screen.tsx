@@ -24,9 +24,8 @@ import {
   type RepoConfig,
   upsertRepoConfig,
 } from "../shared/settings.js";
-import type { LaunchAction } from "../shared/types.js";
+import type { HostProject, LaunchAction } from "../shared/types.js";
 import {
-  type HostProject,
   type IssueDeskSettingsHandle,
   useAgentProfiles,
   useClearApiKey,

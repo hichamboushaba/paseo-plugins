@@ -1,9 +1,9 @@
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { groupIssuesByState, type StateGroup } from "./helpers.js";
 import { type IssueCollectionProps, LoadMore } from "./list-view.js";
-import { IssueCard, type PluginTheme, sizes, StateDot } from "./ui.js";
+import { Badge, IssueCard, type PluginTheme, sizes, StateDot } from "./ui.js";
 
 const COLUMN_WIDTH = 296;
 
@@ -19,11 +19,7 @@ function ColumnTitle({ theme, group }: { theme: PluginTheme; group: StateGroup }
       >
         {group.state.name}
       </Text>
-      <View style={{ borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1, backgroundColor: theme.colors.surface2, borderWidth: 1, borderColor: theme.colors.border }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
-          {group.count}
-        </Text>
-      </View>
+      <Badge theme={theme} label={String(group.issues.length)} />
     </>
   );
 }
@@ -37,7 +33,7 @@ export function IssueBoardView({
   ...paging
 }: IssueCollectionProps & { compact: boolean }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const groups = groupIssuesByState(issues);
+  const groups = useMemo(() => groupIssuesByState(issues), [issues]);
   const footer = <LoadMore theme={theme} loadedCount={issues.length} {...paging} />;
 
   const cards = (group: StateGroup) =>
@@ -48,7 +44,7 @@ export function IssueBoardView({
         issue={issue}
         showState={false}
         selected={issue.id === selectedId}
-        onPress={() => onSelect(issue.id)}
+        onSelect={onSelect}
       />
     ));
 
@@ -68,7 +64,7 @@ export function IssueBoardView({
             <View key={group.key} style={{ gap: 8 }}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${group.state.name}, ${group.count}`}
+                accessibilityLabel={`${group.state.name}, ${group.issues.length}`}
                 accessibilityState={{ expanded: open }}
                 onPress={() => toggle(group.key)}
                 style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40 }}

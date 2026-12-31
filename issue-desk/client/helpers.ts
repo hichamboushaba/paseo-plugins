@@ -1,13 +1,11 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
 import { defaultAgentTitle } from "../shared/prompts.js";
 import {
-  LABEL_NAME_PREFIX,
-  STATE_TYPE_ORDER,
+  compareStates,
   type CatalogLabel,
   type IssuePerson,
   type IssueRelation,
   type IssueState,
-  type IssueStateType,
   type IssueSummary,
   type LaunchAction,
   type ProjectGitInfo,
@@ -33,15 +31,6 @@ export interface StateGroup {
   key: string;
   state: IssueState;
   issues: IssueSummary[];
-  count: number;
-}
-
-function compareStates(a: IssueState, b: IssueState): number {
-  return (
-    STATE_TYPE_ORDER[a.type] - STATE_TYPE_ORDER[b.type] ||
-    a.position - b.position ||
-    a.name.localeCompare(b.name)
-  );
 }
 
 /** Groups by state name, because every Linear team has its own copy of states such as "In Progress". */
@@ -50,11 +39,10 @@ export function groupIssuesByState(issues: readonly IssueSummary[]): StateGroup[
   for (const issue of issues) {
     const group = groups.get(issue.state.name);
     if (!group) {
-      groups.set(issue.state.name, { key: issue.state.name, state: issue.state, issues: [issue], count: 1 });
+      groups.set(issue.state.name, { key: issue.state.name, state: issue.state, issues: [issue] });
       continue;
     }
     group.issues.push(issue);
-    group.count += 1;
     if (compareStates(issue.state, group.state) < 0) group.state = issue.state;
   }
   return [...groups.values()].sort((a, b) => compareStates(a.state, b.state));
@@ -71,11 +59,11 @@ export interface StatusTab {
 export function computeStatusTabs(issues: readonly IssueSummary[]): StatusTab[] {
   return [
     { stateName: null, label: "All", count: issues.length, state: null },
-    ...groupIssuesByState(issues).map(({ state, count }) => ({
-      stateName: state.name,
-      label: state.name,
-      count,
-      state,
+    ...groupIssuesByState(issues).map((group) => ({
+      stateName: group.state.name,
+      label: group.state.name,
+      count: group.issues.length,
+      state: group.state,
     })),
   ];
 }
@@ -117,15 +105,6 @@ export const RELATIVE_CYCLES: readonly { value: string; label: string }[] = [
   { value: "none", label: "No cycle" },
 ];
 
-/** Linear keeps a separate copy of each label per team, so a filter names the label and matches it in every team. */
-export function labelFilterValue(name: string): string {
-  return `${LABEL_NAME_PREFIX}${name}`;
-}
-
-export function isNameLabelFilter(value: string | null): boolean {
-  return value?.startsWith(LABEL_NAME_PREFIX) ?? false;
-}
-
 /**
  * One entry per label name, as Linear's own picker shows it. With a team chosen, that team's copy of a label is shown
  * instead of a workspace label of the same name. Team labels come first, then workspace labels, each group alphabetical.
@@ -149,44 +128,26 @@ function labelRank(label: CatalogLabel, teamId: string | null): number {
 }
 
 /**
- * Whether a selected label still exists for the chosen team. A name fits when a workspace label or that team's label
- * has it. An ID fits when its team is the chosen team or it is a workspace label. Switching to Any keeps an ID only if
- * it is in the catalog, which means it belongs to one of the viewer's teams.
- */
-function labelFits(
-  labelId: string,
-  teamId: string | null,
-  catalogLabels: readonly CatalogLabel[],
-  loadedLabels: readonly CatalogLabel[],
-): boolean {
-  const known = [...catalogLabels, ...loadedLabels];
-  if (isNameLabelFilter(labelId)) {
-    const name = labelId.slice(LABEL_NAME_PREFIX.length);
-    return known.some(
-      (label) => label.name === name && (teamId === null || label.teamId === null || label.teamId === teamId),
-    );
-  }
-  const label = known.find((entry) => entry.id === labelId);
-  if (!label) return false;
-  if (teamId === null) return label.teamId === null || catalogLabels.some((entry) => entry.id === labelId);
-  return label.teamId === null || label.teamId === teamId;
-}
-
-/**
- * Filters after the Team picker changes. A label stays selected when it still fits the chosen team. The catalog and the
- * facets of the team that was selected before are the labels the picker knows about.
+ * Filters after the Team picker changes. A label name stays selected when a workspace label or the chosen team's copy
+ * has it. With Any, every team's copy counts. The catalog and the facets of the team that was selected before are the
+ * labels the picker knows about.
  */
 export function filtersForTeam(
   teamId: string | null,
-  current: { cycle: string; labelId: string | null },
+  current: { cycle: string; labelName: string | null },
   catalogLabels: readonly CatalogLabel[],
   loadedLabels: readonly CatalogLabel[] = [],
-): { teamId: string | null; cycle: string; labelId: string | null } {
-  const keepLabel = current.labelId !== null && labelFits(current.labelId, teamId, catalogLabels, loadedLabels);
+): { teamId: string | null; cycle: string; labelName: string | null } {
+  const keepLabel =
+    current.labelName !== null &&
+    [...catalogLabels, ...loadedLabels].some(
+      (label) =>
+        label.name === current.labelName && (teamId === null || label.teamId === null || label.teamId === teamId),
+    );
   return {
     teamId,
     cycle: RELATIVE_CYCLES.some((cycle) => cycle.value === current.cycle) ? current.cycle : ANY,
-    labelId: keepLabel ? current.labelId : null,
+    labelName: keepLabel ? current.labelName : null,
   };
 }
 
@@ -329,10 +290,6 @@ export function formatDueDate(dueDate: string, now: Date = new Date()): string {
   if (days === 1) return "Tomorrow";
   if (days === -1) return "Yesterday";
   return shortDate(date, now);
-}
-
-export function isClosedState(type: IssueStateType): boolean {
-  return type === "completed" || type === "canceled" || type === "duplicate";
 }
 
 // Launch

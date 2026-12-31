@@ -48,7 +48,7 @@ function filters(overrides: Partial<IssueListFilters> = {}): IssueListFilters {
     search: "",
     teamId: null,
     cycleFilter: "any",
-    labelId: null,
+    labelName: null,
     includeClosed: true,
     sortField: "updated",
     after: null,
@@ -145,14 +145,9 @@ describe("fetchIssues filter construction", () => {
     assert.equal("cycle" in (await filterFor({ cycleFilter: "any" })), false);
   });
 
-  it("filters by team and label", async () => {
-    const filter = await filterFor({ teamId: "team-woo", labelId: "label-bug" });
+  it("filters by team and label name, so the label matches in every team", async () => {
+    const filter = await filterFor({ teamId: "team-woo", labelName: "Kiwi" });
     assert.deepEqual(filter.team, { id: { eq: "team-woo" } });
-    assert.deepEqual(filter.labels, { some: { id: { eq: "label-bug" } } });
-  });
-
-  it("matches a label by name across teams when the filter names it", async () => {
-    const filter = await filterFor({ labelId: "name:Kiwi" });
     assert.deepEqual(filter.labels, { some: { name: { eq: "Kiwi" } } });
   });
 
@@ -286,7 +281,6 @@ describe("fetchIssueDetail", () => {
           id: "parent-1",
           identifier: "WOO-1000",
           title: "Checkout epic",
-          priorityLabel: "Medium",
           assignee: null,
           state: { id: "s-p", name: "In Progress", type: "started", color: "#f00", position: 2 },
         },
@@ -296,7 +290,6 @@ describe("fetchIssueDetail", () => {
               id: "child-1",
               identifier: "WOO-1235",
               title: "Log coupon errors",
-              priorityLabel: "Low",
               assignee: { name: "Ana" },
               state: { id: "s-d", name: "Done", type: "completed", color: "#0f0", position: 5 },
             },
@@ -311,7 +304,6 @@ describe("fetchIssueDetail", () => {
                 id: "issue-9",
                 identifier: "WOO-9",
                 title: "Payment retry",
-                priorityLabel: "High",
                 assignee: null,
                 state: { id: "s-t", name: "Todo", type: "unstarted", color: "#999", position: 1 },
               },
@@ -327,7 +319,6 @@ describe("fetchIssueDetail", () => {
                 id: "issue-7",
                 identifier: "WOO-7",
                 title: "Cart totals",
-                priorityLabel: "Urgent",
                 assignee: null,
                 state: { id: "s-b", name: "Backlog", type: "backlog", color: "#888", position: 0 },
               },
@@ -514,7 +505,7 @@ function pageOf<T>(nodes: T[], endCursor: string | null = null) {
 }
 
 function catalogCycle(id: string, number: number) {
-  return { id, number, name: null, isActive: true, isNext: false, isPrevious: false, startsAt: null, endsAt: null };
+  return { id, number, name: null };
 }
 
 function memberTeam(id: string, key: string, name: string, cycles: ReturnType<typeof catalogCycle>[] = []) {
@@ -563,7 +554,7 @@ describe("fetchCatalog", () => {
       callsFor(calls, "IssueDeskCatalogTeams").map((call) => call.variables.after),
       [null, "p2"],
     );
-    assert.deepEqual(catalog.cycles, [{ ...catalogCycle("c-b", 2), teamId: "t-b", teamKey: "BBB" }]);
+    assert.deepEqual(catalog.cycles, [{ ...catalogCycle("c-b", 2), teamId: "t-b" }]);
     assert.deepEqual(catalog.viewer, { id: "u-1", name: "hicham", displayName: "Hicham" });
   });
 
@@ -595,13 +586,13 @@ describe("fetchCatalog", () => {
         return { data: { viewer: { id: "u-1", name: "h", displayName: "H", teamMemberships: pageOf([]) } } };
       }
       if (call.query.includes("IssueDeskCatalogTeams")) return { data: { teams: pageOf([]) } };
-      const n = callsFor(calls, "IssueDeskCatalogLabels").length;
+      const n = callsFor(calls, "IssueDeskLabels").length;
       return { data: { issueLabels: pageOf([{ id: `l-${n}`, name: `Label ${n}`, color: "#000", team: null }], "more") } };
     });
 
     const catalog = await fetchCatalog("lin_test_key", options);
 
-    assert.equal(callsFor(calls, "IssueDeskCatalogLabels").length, 12);
+    assert.equal(callsFor(calls, "IssueDeskLabels").length, 12);
     assert.equal(catalog.labels.length, 12);
     assert.ok(catalog.labels.every((label) => label.teamId === null));
   });
@@ -621,7 +612,7 @@ describe("fetchCatalog", () => {
         };
       }
       if (call.query.includes("IssueDeskCatalogTeams")) return { data: { teams: pageOf([]) } };
-      if (call.query.includes("IssueDeskCatalogLabels")) {
+      if (call.variables.filter.team.null) {
         return {
           data: {
             issueLabels: pageOf([
@@ -634,8 +625,8 @@ describe("fetchCatalog", () => {
       return {
         data: {
           issueLabels: pageOf([
-            { id: "l-kiwi", name: "Kiwi", color: "#00f", team: { id: "t-b", key: "BBB" }, parent: { name: "Mobile" } },
-            { id: "l-api", name: "API", color: "#ff0", team: { id: "t-a", key: "AAA" }, parent: null },
+            { id: "l-kiwi", name: "Kiwi", color: "#00f", team: { id: "t-b" }, parent: { name: "Mobile" } },
+            { id: "l-api", name: "API", color: "#ff0", team: { id: "t-a" }, parent: null },
             { id: "l-bug", name: "Bug", color: "#f00", team: null, parent: null },
           ]),
         },
@@ -644,16 +635,19 @@ describe("fetchCatalog", () => {
 
     const catalog = await fetchCatalog("lin_test_key", options);
 
-    const [memberCall] = callsFor(calls, "IssueDeskMemberTeamLabels");
-    assert.deepEqual(memberCall.variables, { teamIds: ["t-b", "t-a"], after: null });
-    for (const call of callsFor(calls, "IssueDeskCatalogLabels").concat(callsFor(calls, "IssueDeskMemberTeamLabels"))) {
-      assert.ok(call.query.includes("isGroup: { eq: false }"), "label queries should leave out label groups");
+    const memberCall = callsFor(calls, "IssueDeskLabels").find((call) => call.variables.filter.team.id);
+    assert.deepEqual(memberCall?.variables, {
+      filter: { team: { id: { in: ["t-b", "t-a"] } }, isGroup: { eq: false } },
+      after: null,
+    });
+    for (const call of callsFor(calls, "IssueDeskLabels")) {
+      assert.deepEqual(call.variables.filter.isGroup, { eq: false }, "label queries should leave out label groups");
     }
     assert.deepEqual(catalog.labels, [
-      { id: "l-api", name: "API", color: "#ff0", teamId: "t-a", teamKey: "AAA", groupName: null },
-      { id: "l-bug", name: "Bug", color: "#f00", teamId: null, teamKey: null, groupName: null },
-      { id: "l-feat", name: "Feature", color: "#0f0", teamId: null, teamKey: null, groupName: "Product" },
-      { id: "l-kiwi", name: "Kiwi", color: "#00f", teamId: "t-b", teamKey: "BBB", groupName: "Mobile" },
+      { id: "l-api", name: "API", color: "#ff0", teamId: "t-a", groupName: null },
+      { id: "l-bug", name: "Bug", color: "#f00", teamId: null, groupName: null },
+      { id: "l-feat", name: "Feature", color: "#0f0", teamId: null, groupName: "Product" },
+      { id: "l-kiwi", name: "Kiwi", color: "#00f", teamId: "t-b", groupName: "Mobile" },
     ]);
   });
 
@@ -668,7 +662,10 @@ describe("fetchCatalog", () => {
 
     await fetchCatalog("lin_test_key", options);
 
-    assert.equal(callsFor(calls, "IssueDeskMemberTeamLabels").length, 0);
+    assert.deepEqual(
+      callsFor(calls, "IssueDeskLabels").map((call) => call.variables.filter.team),
+      [{ null: true }],
+    );
   });
 });
 
@@ -679,7 +676,7 @@ function facetState(id: string, name: string, type: string, position: number) {
 /** Answers the facets query with `team`, and every label query with no labels. */
 function facetsLinear(team: unknown) {
   return fakeLinear((call) =>
-    call.query.includes("IssueDeskTeamLabels") ? { data: { issueLabels: pageOf([]) } } : { data: { team } },
+    call.query.includes("IssueDeskLabels") ? { data: { issueLabels: pageOf([]) } } : { data: { team } },
   );
 }
 
@@ -703,7 +700,7 @@ describe("fetchTeamFacets", () => {
         return {
           data: {
             issueLabels: pageOf([
-              { id: "l-1", name: "API", color: "#0f0", team: { id: "t-c", key: "CCC" }, parent: { name: "Mobile" } },
+              { id: "l-1", name: "API", color: "#0f0", team: { id: "t-c" }, parent: { name: "Mobile" } },
             ]),
           },
         };
@@ -711,7 +708,7 @@ describe("fetchTeamFacets", () => {
       return {
         data: {
           issueLabels: pageOf(
-            [{ id: "l-2", name: "Bug", color: "#f00", team: { id: "t-c", key: "CCC" }, parent: null }],
+            [{ id: "l-2", name: "Bug", color: "#f00", team: { id: "t-c" }, parent: null }],
             "p2",
           ),
         },
@@ -720,22 +717,22 @@ describe("fetchTeamFacets", () => {
 
     const facets = await fetchTeamFacets("lin_test_key", "t-c", options);
 
-    assert.deepEqual(
-      calls.map((call) => call.variables),
-      [{ id: "t-c" }, { id: "t-c", after: null }, { id: "t-c", after: "p2" }],
-    );
+    const teamLabelFilter = { team: { id: { eq: "t-c" } }, isGroup: { eq: false } };
+    assert.deepEqual(calls.map((call) => call.variables), [
+      { id: "t-c" },
+      { filter: teamLabelFilter, after: null },
+      { filter: teamLabelFilter, after: "p2" },
+    ]);
     const [facetsCall, firstLabelPage, secondLabelPage] = calls;
     assert.ok(facetsCall.query.includes("IssueDeskTeamFacets"));
     assert.ok(!facetsCall.query.includes("labels"), "the facets query should not select labels");
     for (const labelCall of [firstLabelPage, secondLabelPage]) {
-      assert.ok(labelCall.query.includes("IssueDeskTeamLabels"));
-      assert.ok(labelCall.query.includes("team: { id: { eq: $id } }"), "labels are scoped to the team id");
-      assert.ok(labelCall.query.includes("isGroup: { eq: false }"), "labels leave out label groups");
+      assert.ok(labelCall.query.includes("IssueDeskLabels"));
     }
-    assert.deepEqual(facets.cycles, [{ ...catalogCycle("c-1", 3), teamId: "t-c", teamKey: "CCC" }]);
+    assert.deepEqual(facets.cycles, [{ ...catalogCycle("c-1", 3), teamId: "t-c" }]);
     assert.deepEqual(facets.labels, [
-      { id: "l-1", name: "API", color: "#0f0", teamId: "t-c", teamKey: "CCC", groupName: "Mobile" },
-      { id: "l-2", name: "Bug", color: "#f00", teamId: "t-c", teamKey: "CCC", groupName: null },
+      { id: "l-1", name: "API", color: "#0f0", teamId: "t-c", groupName: "Mobile" },
+      { id: "l-2", name: "Bug", color: "#f00", teamId: "t-c", groupName: null },
     ]);
   });
 

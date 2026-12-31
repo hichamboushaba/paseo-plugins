@@ -20,6 +20,11 @@ test("raises the selected segment: white in light themes, grey in dark ones", ()
   assert.equal(extraColors(black).segmentThumb, "#333333");
 });
 
+test("follows the theme's appearance over the brightness of surface0 when it names one", () => {
+  assert.equal(extraColors({ ...black, appearance: "light" }).segmentThumb, "#000000");
+  assert.equal(softTint({ ...light, appearance: "dark" }, "#3e704a"), "#3e704a29");
+});
+
 test("tints status colours by the brightness of surface0", () => {
   assert.equal(softTint(light, "#3e704a"), "#3e704a1f");
   assert.equal(softTint(black, "#6cb17b"), "#6cb17b29");

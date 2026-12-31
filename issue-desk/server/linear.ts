@@ -18,7 +18,7 @@ import type {
   SortField,
   TeamFacets,
 } from "../shared/types.js";
-import { LABEL_NAME_PREFIX, normalizeStateType, STATE_TYPE_ORDER } from "../shared/types.js";
+import { CLOSED_STATE_TYPES, isClosedState, normalizeStateType, STATE_TYPE_ORDER } from "../shared/types.js";
 import { sortIssues } from "../shared/sort.js";
 
 const LINEAR_ENDPOINT = "https://api.linear.app/graphql";
@@ -29,7 +29,6 @@ const CATALOG_TEAM_PAGE_SIZE = 100;
 const CATALOG_TEAM_MAX_PAGES = 20;
 const CATALOG_LABEL_PAGE_SIZE = 250;
 const CATALOG_LABEL_MAX_PAGES = 12;
-const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 
 // @types/node 22 does not declare AbortSignal.timeout under this tsconfig's lib, but Node 22 provides it.
 const timeoutSignal = (ms: number): AbortSignal =>
@@ -55,7 +54,7 @@ export interface IssueListFilters {
   search: string;
   teamId: string | null;
   cycleFilter: string;
-  labelId: string | null;
+  labelName: string | null;
   includeClosed: boolean;
   sortField: SortField;
   after: string | null;
@@ -96,7 +95,6 @@ interface RawRef {
   id: string;
   identifier: string;
   title: string;
-  priorityLabel: string;
   assignee: { name: string } | null;
   state: RawState;
 }
@@ -121,19 +119,21 @@ interface RawIssueBase {
   attachments: Connection<RawAttachment>;
 }
 
+interface RawComment {
+  id: string;
+  body: string;
+  createdAt: string;
+  user: { name: string; displayName: string } | null;
+  botActor: { name: string } | null;
+}
+
 interface RawIssueDetail extends RawIssueBase {
   description: string | null;
   parent: RawRef | null;
   children: Connection<RawRef>;
   relations: Connection<{ id: string; type: string; relatedIssue: RawRef }>;
   inverseRelations: Connection<{ id: string; type: string; issue: RawRef }>;
-  comments: Connection<{
-    id: string;
-    body: string;
-    createdAt: string;
-    user: { name: string; displayName: string } | null;
-    botActor: { name: string } | null;
-  }>;
+  comments: Connection<RawComment>;
 }
 
 const ISSUE_BASE_FIELDS = `
@@ -142,17 +142,19 @@ const ISSUE_BASE_FIELDS = `
   team { id key name }
   assignee { id name displayName }
   project { id name }
-  cycle { id number name isActive isNext isPrevious }
+  cycle { id number name }
   labels(first: 25) { nodes { id name color } }
   attachments(first: 25) { nodes { id url title metadata } }
 `;
 
-const REF_FIELDS = `id identifier title priorityLabel assignee { name } state { id name type color position }`;
+const REF_FIELDS = `id identifier title assignee { name } state { id name type color position }`;
+
+const COMMENT_FIELDS = `id body createdAt user { name displayName } botActor { name }`;
 
 const VIEWER_QUERY = `query IssueDeskViewer { viewer { id name displayName } }`;
 
 const CYCLE_FILTER = `filter: { or: [{ isActive: { eq: true } }, { isNext: { eq: true } }, { isPrevious: { eq: true } }] }`;
-const CYCLE_FIELDS = `id number name isActive isNext isPrevious startsAt endsAt`;
+const CYCLE_FIELDS = `id number name`;
 
 // Cycles are nested only under the viewer's own teams. Nesting them under every team exceeds the complexity cap.
 const CATALOG_VIEWER_QUERY = `
@@ -181,20 +183,11 @@ const CATALOG_TEAMS_QUERY = `
 `;
 
 // Label groups (isGroup) are folder headers, so they are left out. The parent name is the group a label sits in.
-const LABEL_FIELDS = `id name color team { id key } parent { name }`;
+const LABEL_FIELDS = `id name color team { id } parent { name }`;
 
-const CATALOG_LABELS_QUERY = `
-  query IssueDeskCatalogLabels($after: String) {
-    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { null: true }, isGroup: { eq: false } }) {
-      nodes { ${LABEL_FIELDS} }
-      pageInfo { hasNextPage endCursor }
-    }
-  }
-`;
-
-const MEMBER_TEAM_LABELS_QUERY = `
-  query IssueDeskMemberTeamLabels($teamIds: [ID!]!, $after: String) {
-    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { id: { in: $teamIds } }, isGroup: { eq: false } }) {
+const LABELS_QUERY = `
+  query IssueDeskLabels($filter: IssueLabelFilter, $after: String) {
+    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: $filter) {
       nodes { ${LABEL_FIELDS} }
       pageInfo { hasNextPage endCursor }
     }
@@ -205,19 +198,10 @@ const MEMBER_TEAM_LABELS_QUERY = `
 const TEAM_FACETS_QUERY = `
   query IssueDeskTeamFacets($id: String!) {
     team(id: $id) {
-      id key
+      id
       cycles(first: 10, ${CYCLE_FILTER}) { nodes { ${CYCLE_FIELDS} } }
       states(first: 100) { nodes { id name type color position } }
       members(first: 100, filter: { active: { eq: true } }) { nodes { id name displayName active } }
-    }
-  }
-`;
-
-const TEAM_LABELS_QUERY = `
-  query IssueDeskTeamLabels($id: ID!, $after: String) {
-    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { id: { eq: $id } }, isGroup: { eq: false } }) {
-      nodes { ${LABEL_FIELDS} }
-      pageInfo { hasNextPage endCursor }
     }
   }
 `;
@@ -240,7 +224,7 @@ const ISSUE_DETAIL_QUERY = `
       children(first: 50) { nodes { ${REF_FIELDS} } }
       relations(first: 50) { nodes { id type relatedIssue { ${REF_FIELDS} } } }
       inverseRelations(first: 50) { nodes { id type issue { ${REF_FIELDS} } } }
-      comments(first: 100) { nodes { id body createdAt user { name displayName } botActor { name } } }
+      comments(first: 100) { nodes { ${COMMENT_FIELDS} } }
     }
   }
 `;
@@ -249,7 +233,7 @@ const COMMENT_CREATE_MUTATION = `
   mutation IssueDeskCommentCreate($input: CommentCreateInput!) {
     commentCreate(input: $input) {
       success
-      comment { id body createdAt user { name displayName } botActor { name } }
+      comment { ${COMMENT_FIELDS} }
     }
   }
 `;
@@ -260,14 +244,6 @@ const ISSUE_STATE_QUERY = `
       id
       state { id name type }
       team { states(first: 100) { nodes { id name type position } } }
-    }
-  }
-`;
-
-const ISSUE_UPDATE_MUTATION = `
-  mutation IssueDeskIssueUpdate($id: String!, $input: IssueUpdateInput!) {
-    issueUpdate(id: $id, input: $input) {
-      success
     }
   }
 `;
@@ -386,8 +362,16 @@ function toRef(raw: RawRef): IssueRef {
     stateName: raw.state.name,
     stateType: normalizeStateType(raw.state.type),
     stateColor: raw.state.color,
-    priorityLabel: raw.priorityLabel,
     assigneeName: raw.assignee?.name ?? null,
+  };
+}
+
+function toComment(raw: RawComment): IssueComment {
+  return {
+    id: raw.id,
+    body: raw.body,
+    createdAt: raw.createdAt,
+    authorName: raw.user?.displayName ?? raw.user?.name ?? raw.botActor?.name ?? "Unknown",
   };
 }
 
@@ -432,12 +416,8 @@ function buildIssueFilter(filters: IssueListFilters): Record<string, unknown> {
   if (filters.assigneeScope === "unassigned") filter.assignee = { null: true };
   if (!filters.includeClosed) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
   if (filters.teamId) filter.team = { id: { eq: filters.teamId } };
-  if (filters.labelId) {
-    const label = filters.labelId.startsWith(LABEL_NAME_PREFIX)
-      ? { name: { eq: filters.labelId.slice(LABEL_NAME_PREFIX.length) } }
-      : { id: { eq: filters.labelId } };
-    filter.labels = { some: label };
-  }
+  // Linear keeps a copy of each label per team, so the name matches the label in every team.
+  if (filters.labelName) filter.labels = { some: { name: { eq: filters.labelName } } };
   const cycle = cycleClause(filters.cycleFilter);
   if (cycle) filter.cycle = cycle;
   if (search) {
@@ -452,13 +432,13 @@ export async function fetchViewer(apiKey: string, options: LinearOptions = {}): 
   return { id, name, displayName };
 }
 
-type RawCycle = Omit<CatalogCycle, "teamId" | "teamKey">;
+type RawCycle = Omit<CatalogCycle, "teamId">;
 type Page<T> = Connection<T> & { pageInfo: PageInfo };
 interface RawCatalogLabel {
   id: string;
   name: string;
   color: string;
-  team: { id: string; key: string } | null;
+  team: { id: string } | null;
   parent: { name: string } | null;
 }
 
@@ -468,7 +448,6 @@ function toCatalogLabel(label: RawCatalogLabel): CatalogLabel {
     name: label.name,
     color: label.color,
     teamId: label.team?.id ?? null,
-    teamKey: label.team?.key ?? null,
     groupName: label.parent?.name ?? null,
   };
 }
@@ -489,6 +468,21 @@ async function readAllPages<T>(
   return nodes;
 }
 
+/** Every page of the labels that match `filter`, up to the page cap. */
+function fetchIssueLabels(
+  apiKey: string,
+  filter: Record<string, unknown>,
+  options: LinearOptions,
+): Promise<RawCatalogLabel[]> {
+  return readAllPages(
+    (after) =>
+      request<{ issueLabels: Page<RawCatalogLabel> }>(apiKey, LABELS_QUERY, { filter, after }, options).then(
+        (data) => data.issueLabels,
+      ),
+    CATALOG_LABEL_MAX_PAGES,
+  );
+}
+
 export async function fetchCatalog(apiKey: string, options: LinearOptions = {}): Promise<FilterCatalog> {
   const viewerPromise = request<{
     viewer: IssuePerson & { teamMemberships: Connection<{ team: IssueTeam & { cycles: Connection<RawCycle> } }> };
@@ -498,27 +492,12 @@ export async function fetchCatalog(apiKey: string, options: LinearOptions = {}):
       request<{ teams: Page<IssueTeam> }>(apiKey, CATALOG_TEAMS_QUERY, { after }, options).then((data) => data.teams),
     CATALOG_TEAM_MAX_PAGES,
   );
-  const workspaceLabelsPromise = readAllPages(
-    (after) =>
-      request<{ issueLabels: Page<RawCatalogLabel> }>(apiKey, CATALOG_LABELS_QUERY, { after }, options).then(
-        (data) => data.issueLabels,
-      ),
-    CATALOG_LABEL_MAX_PAGES,
-  );
+  const workspaceLabelsPromise = fetchIssueLabels(apiKey, { team: { null: true }, isGroup: { eq: false } }, options);
   // The member team IDs come from the viewer query, so these labels wait for it and nothing else.
   const memberLabelsPromise = viewerPromise.then((data) => {
     const teamIds = data.viewer.teamMemberships.nodes.map((membership) => membership.team.id);
     if (teamIds.length === 0) return [];
-    return readAllPages(
-      (after) =>
-        request<{ issueLabels: Page<RawCatalogLabel> }>(
-          apiKey,
-          MEMBER_TEAM_LABELS_QUERY,
-          { teamIds, after },
-          options,
-        ).then((data) => data.issueLabels),
-      CATALOG_LABEL_MAX_PAGES,
-    );
+    return fetchIssueLabels(apiKey, { team: { id: { in: teamIds } }, isGroup: { eq: false } }, options);
   });
   const [viewerData, teamNodes, workspaceLabelNodes, memberLabelNodes] = await Promise.all([
     viewerPromise,
@@ -539,7 +518,7 @@ export async function fetchCatalog(apiKey: string, options: LinearOptions = {}):
   );
 
   const cycles: CatalogCycle[] = memberTeams.flatMap((team) =>
-    team.cycles.nodes.map((cycle) => ({ ...cycle, teamId: team.id, teamKey: team.key })),
+    team.cycles.nodes.map((cycle) => ({ ...cycle, teamId: team.id })),
   );
   const labelsById = new Map<string, RawCatalogLabel>();
   for (const label of [...workspaceLabelNodes, ...memberLabelNodes]) labelsById.set(label.id, label);
@@ -559,19 +538,12 @@ export async function fetchTeamFacets(
   const facetsPromise = request<{
     team: {
       id: string;
-      key: string;
       cycles: Connection<RawCycle>;
       states: Connection<RawState>;
       members: Connection<RawMember>;
     } | null;
   }>(apiKey, TEAM_FACETS_QUERY, { id: teamId }, options);
-  const labelsPromise = readAllPages(
-    (after) =>
-      request<{ issueLabels: Page<RawCatalogLabel> }>(apiKey, TEAM_LABELS_QUERY, { id: teamId, after }, options).then(
-        (data) => data.issueLabels,
-      ),
-    CATALOG_LABEL_MAX_PAGES,
-  );
+  const labelsPromise = fetchIssueLabels(apiKey, { team: { id: { eq: teamId } }, isGroup: { eq: false } }, options);
   const [data, labelNodes] = await Promise.all([facetsPromise, labelsPromise]);
   if (!data.team) throw new LinearApiError("Linear team not found", null);
   const team = data.team;
@@ -591,7 +563,7 @@ export async function fetchTeamFacets(
   const members = [...membersById.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
-    cycles: team.cycles.nodes.map((cycle) => ({ ...cycle, teamId, teamKey: team.key })),
+    cycles: team.cycles.nodes.map((cycle) => ({ ...cycle, teamId })),
     labels: labelNodes.map(toCatalogLabel).sort((a, b) => a.name.localeCompare(b.name)),
     states,
     members,
@@ -656,14 +628,7 @@ export async function fetchIssueDetail(
   const raw = data.issue;
   if (!raw) throw new LinearApiError("Linear issue not found", null);
 
-  const comments: IssueComment[] = raw.comments.nodes
-    .map((comment) => ({
-      id: comment.id,
-      body: comment.body,
-      createdAt: comment.createdAt,
-      authorName: comment.user?.displayName ?? comment.user?.name ?? comment.botActor?.name ?? "Unknown",
-    }))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const comments = raw.comments.nodes.map(toComment).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   const relations: IssueRelation[] = [
     ...raw.relations.nodes.map((rel) => ({
@@ -697,20 +662,12 @@ export async function createComment(
   options: LinearOptions = {},
 ): Promise<IssueComment> {
   const data = await request<{
-    commentCreate: {
-      success: boolean;
-      comment: { id: string; body: string; createdAt: string; user: { name: string; displayName: string } | null; botActor: { name: string } | null } | null;
-    };
+    commentCreate: { success: boolean; comment: RawComment | null };
   }>(apiKey, COMMENT_CREATE_MUTATION, { input: { issueId, body } }, options);
 
   const { success, comment } = data.commentCreate;
   if (!success || !comment) throw new LinearApiError("Linear did not save the comment", null);
-  return {
-    id: comment.id,
-    body: comment.body,
-    createdAt: comment.createdAt,
-    authorName: comment.user?.displayName ?? comment.user?.name ?? comment.botActor?.name ?? "Unknown",
-  };
+  return toComment(comment);
 }
 
 export async function transitionToInProgress(
@@ -729,7 +686,7 @@ export async function transitionToInProgress(
   if (!issue) throw new LinearApiError("Linear issue not found", null);
 
   const current = issue.state;
-  if (current.type === "started" || CLOSED_STATE_TYPES.includes(current.type)) {
+  if (current.type === "started" || isClosedState(current.type)) {
     return { changed: false, stateName: current.name, warning: null };
   }
 
@@ -744,7 +701,7 @@ export async function transitionToInProgress(
   try {
     const update = await request<{ issueUpdate: { success: boolean } }>(
       apiKey,
-      ISSUE_UPDATE_MUTATION,
+      UPDATE_ISSUE_MUTATION,
       { id: issueId, input: { stateId: target.id } },
       options,
     );

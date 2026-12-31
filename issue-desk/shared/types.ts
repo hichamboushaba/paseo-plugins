@@ -21,6 +21,21 @@ export const STATE_TYPE_ORDER: Record<IssueStateType, number> = {
   duplicate: 6,
 };
 
+export const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
+
+export function isClosedState(type: string): boolean {
+  return CLOSED_STATE_TYPES.includes(type);
+}
+
+type OrderedState = { type: IssueStateType; position: number; name: string };
+
+/** Workflow order: by state type, then position, then name. */
+export function compareStates(a: OrderedState, b: OrderedState): number {
+  return (
+    STATE_TYPE_ORDER[a.type] - STATE_TYPE_ORDER[b.type] || a.position - b.position || a.name.localeCompare(b.name)
+  );
+}
+
 const KNOWN_STATE_TYPES: ReadonlySet<string> = new Set(ISSUE_STATE_TYPES);
 
 export function normalizeStateType(raw: string): IssueStateType {
@@ -80,9 +95,6 @@ export const IssueCycleSchema = z.object({
   id: z.string(),
   number: z.number(),
   name: z.string().nullable(),
-  isActive: z.boolean(),
-  isNext: z.boolean(),
-  isPrevious: z.boolean(),
 });
 export type IssueCycle = z.infer<typeof IssueCycleSchema>;
 
@@ -124,7 +136,6 @@ export const IssueRefSchema = z.object({
   stateName: z.string(),
   stateType: z.enum(ISSUE_STATE_TYPES),
   stateColor: z.string(),
-  priorityLabel: z.string().optional(),
   assigneeName: z.string().nullable().optional(),
 });
 export type IssueRef = z.infer<typeof IssueRefSchema>;
@@ -157,14 +168,8 @@ export type IssueDetail = z.infer<typeof IssueDetailSchema>;
 export const CatalogCycleSchema = z.object({
   id: z.string(),
   teamId: z.string(),
-  teamKey: z.string(),
   number: z.number(),
   name: z.string().nullable(),
-  isActive: z.boolean(),
-  isNext: z.boolean(),
-  isPrevious: z.boolean(),
-  startsAt: z.string().nullable(),
-  endsAt: z.string().nullable(),
 });
 export type CatalogCycle = z.infer<typeof CatalogCycleSchema>;
 
@@ -173,13 +178,9 @@ export const CatalogLabelSchema = z.object({
   name: z.string(),
   color: z.string(),
   teamId: z.string().nullable(),
-  teamKey: z.string().nullable().optional(),
   groupName: z.string().nullable().optional(),
 });
 export type CatalogLabel = z.infer<typeof CatalogLabelSchema>;
-
-/** A label filter that names a label, such as `name:Kiwi`, matches it in every team. A filter without it holds a label ID. */
-export const LABEL_NAME_PREFIX = "name:";
 
 export const FilterCatalogSchema = z.object({
   viewer: IssuePersonSchema.nullable(),
@@ -196,6 +197,13 @@ export const TeamFacetsSchema = z.object({
   members: z.array(IssuePersonSchema),
 });
 export type TeamFacets = z.infer<typeof TeamFacetsSchema>;
+
+/** A Paseo project on this host, as the plugin lists it. */
+export interface HostProject {
+  id: string;
+  name: string;
+  rootPath: string;
+}
 
 export const ProjectGitInfoSchema = z.object({
   isGitRepo: z.boolean(),

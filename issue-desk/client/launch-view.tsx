@@ -7,9 +7,8 @@ import { resolveMappedProject } from "../shared/mapping.js";
 import { composeLaunchPrompt } from "../shared/prompts.js";
 import { inspectProjectGitRpc, markInProgressRpc, matchProjectsToPrsRpc } from "../shared/rpc.js";
 import type { AgentMode, IssueDeskSettings, ProviderChoice, RepoConfig } from "../shared/settings.js";
-import type { IssueDetail, LaunchAction, ProjectGitInfo } from "../shared/types.js";
+import type { HostProject, IssueDetail, LaunchAction, ProjectGitInfo } from "../shared/types.js";
 import {
-  type HostProject,
   issueDetailKey,
   type IssueDeskSettingsHandle,
   ISSUES_KEY,
@@ -43,7 +42,6 @@ import {
   InlineLoading,
   MONO,
   Muted,
-  OptionRow,
   RadioRow,
   type PluginTheme,
   SegmentedControl,
@@ -364,7 +362,7 @@ function ProfileList({
   return (
     <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
       {profiles.map((profile) => (
-        <OptionRow
+        <RadioRow
           key={profile.id}
           theme={theme}
           title={profile.name}
@@ -648,6 +646,7 @@ function LaunchForm({
   const git = useQuery({
     queryKey: [ROOT_KEY, "git", project?.id, issue.branchName, issue.linkedPrs.map((pr) => pr.id)],
     enabled: project !== null,
+    staleTime: 60_000,
     queryFn: () =>
       inspectGit({
         projectId: project?.id ?? "",

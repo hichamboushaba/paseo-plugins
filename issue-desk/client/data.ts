@@ -11,7 +11,7 @@ import {
   updateIssueRpc,
 } from "../shared/rpc.js";
 import { issueDeskSettings, type IssueDeskSettings } from "../shared/settings.js";
-import type { IssueDetail } from "../shared/types.js";
+import type { HostProject, IssueDetail } from "../shared/types.js";
 import { errorMessage } from "./helpers.js";
 
 /** Every query of this plugin starts with this key, so a new API key can refresh them all. */
@@ -123,12 +123,6 @@ export function useUpdateIssue() {
     },
     onError: (error) => toast.error(`Could not update the issue: ${errorMessage(error)}`),
   });
-}
-
-export interface HostProject {
-  id: string;
-  name: string;
-  rootPath: string;
 }
 
 export function useHostProjects() {

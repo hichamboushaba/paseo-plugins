@@ -15,6 +15,8 @@ function mix(from: string, to: string, amount: number) {
 }
 
 function isLight(theme: PluginTheme) {
+  if (theme.appearance === "light") return true;
+  if (theme.appearance === "dark") return false;
   const [red, green, blue] = rgb(theme.colors.surface0);
   return 0.299 * red! + 0.587 * green! + 0.114 * blue! > 128;
 }

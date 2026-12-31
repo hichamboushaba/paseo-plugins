@@ -1,5 +1,5 @@
 import { FlatList } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import type { IssueSummary } from "../shared/types.js";
 import { computeStatusTabs, filterIssuesByStatusTab } from "./helpers.js";
@@ -34,7 +34,7 @@ export function LoadMore({
 
 export function IssueListView({ theme, issues, selectedId, onSelect, ...paging }: IssueCollectionProps) {
   const [chosenTab, setChosenTab] = useState<string | null>(null);
-  const tabs = computeStatusTabs(issues);
+  const tabs = useMemo(() => computeStatusTabs(issues), [issues]);
   // A refresh or another filter can remove the chosen state.
   const activeTab = tabs.some((tab) => tab.stateName === chosenTab) ? chosenTab : null;
   return (
@@ -52,7 +52,7 @@ export function IssueListView({ theme, issues, selectedId, onSelect, ...paging }
             issue={item}
             showState
             selected={item.id === selectedId}
-            onPress={() => onSelect(item.id)}
+            onSelect={onSelect}
           />
         )}
         ListFooterComponent={<LoadMore theme={theme} loadedCount={issues.length} {...paging} />}

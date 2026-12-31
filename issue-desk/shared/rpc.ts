@@ -66,7 +66,7 @@ export const listIssuesRpc = defineRpc({
     search: z.string().default(""),
     teamId: z.string().nullable().default(null),
     cycleFilter: z.string().default("any"),
-    labelId: z.string().nullable().default(null),
+    labelName: z.string().nullable().default(null),
     includeClosed: z.boolean().default(false),
     sortField: z.enum(SORT_FIELDS).default("updated"),
     after: z.string().nullable().default(null),

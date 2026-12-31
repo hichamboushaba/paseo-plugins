@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { CredentialStore, defaultCredentialsFile } from "./credentials.js";
+import { CredentialStore } from "./credentials.js";
 
 describe("CredentialStore", () => {
   let root: string;
@@ -74,12 +74,5 @@ describe("CredentialStore", () => {
 
     const store = new CredentialStore({ file: corruptFile, env: {} });
     assert.equal(await store.resolve(), null);
-  });
-
-  it("stores under PASEO_HOME/plugin-data/issue-desk by default", () => {
-    assert.equal(
-      defaultCredentialsFile({ PASEO_HOME: "/custom/paseo" }),
-      path.join("/custom/paseo", "plugin-data", "issue-desk", "credentials.json"),
-    );
   });
 });

@@ -1,5 +1,5 @@
 import type { IssueDeskSettings, RepoConfig } from "./settings.js";
-import type { IssueDetail, LaunchAction } from "./types.js";
+import type { IssueDetail, IssueRef, LaunchAction } from "./types.js";
 
 export const DEFAULT_TEMPLATES: Record<LaunchAction, string> = {
   implement: [
@@ -41,6 +41,10 @@ export const PROMPT_PLACEHOLDERS = [
   { token: "{{instructions}}", description: "Extra notes typed in the launch form" },
 ] as const;
 
+function refLine(ref: IssueRef): string {
+  return `${ref.identifier} [${ref.stateName}] ${ref.title}`;
+}
+
 export function buildIssueSnapshot(
   issue: IssueDetail,
   options: { includeComments: boolean },
@@ -63,7 +67,7 @@ export function buildIssueSnapshot(
     lines.push(`Labels: ${issue.labels.map((l) => l.name).join(", ")}`);
   }
   if (issue.parent) {
-    lines.push(`Parent: ${issue.parent.identifier} [${issue.parent.stateName}] ${issue.parent.title}`);
+    lines.push(`Parent: ${refLine(issue.parent)}`);
   }
 
   lines.push("", "Description:", issue.description?.trim() || "No description.");
@@ -71,7 +75,7 @@ export function buildIssueSnapshot(
   if (issue.children.length > 0) {
     lines.push("", "Sub-issues:");
     for (const child of issue.children) {
-      lines.push(`- ${child.identifier} [${child.stateName}] ${child.title}`);
+      lines.push(`- ${refLine(child)}`);
     }
   }
 
@@ -79,7 +83,7 @@ export function buildIssueSnapshot(
     lines.push("", "Related issues:");
     for (const rel of issue.relations) {
       const verb = rel.direction === "incoming" ? `${rel.type} (incoming)` : rel.type;
-      lines.push(`- ${verb}: ${rel.issue.identifier} [${rel.issue.stateName}] ${rel.issue.title}`);
+      lines.push(`- ${verb}: ${refLine(rel.issue)}`);
     }
   }
 

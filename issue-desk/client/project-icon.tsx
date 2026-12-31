@@ -1,5 +1,6 @@
 import { Icon, ProjectIcon } from "@getpaseo/plugin/client/ui";
-import { type HostProject, useProjectRef } from "./data.js";
+import type { HostProject } from "../shared/types.js";
+import { useProjectRef } from "./data.js";
 import type { PluginTheme } from "./ui.js";
 
 export function HostProjectIcon({

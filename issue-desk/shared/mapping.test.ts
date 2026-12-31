@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { emptyRepoConfig, type RepoConfig } from "./settings.js";
-import { resolveMappedProject, type MappableProject } from "./mapping.js";
-import type { IssueSummary } from "./types.js";
+import { resolveMappedProject } from "./mapping.js";
+import type { HostProject, IssueSummary } from "./types.js";
 
-const projects: MappableProject[] = [
+const projects: HostProject[] = [
   { id: "p-web", name: "Web", rootPath: "/code/web" },
   { id: "p-api", name: "API", rootPath: "/code/api" },
   { id: "p-mobile", name: "Mobile", rootPath: "/code/mobile" },
