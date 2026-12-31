@@ -1,4 +1,4 @@
-# Linear
+# Issue Desk for Linear
 
 Browse your Linear issues inside Paseo and start agents on them. View issues as a list or a board, read an issue with its comments and pull requests, then start an agent that implements it or reviews the work.
 

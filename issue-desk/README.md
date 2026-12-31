@@ -39,7 +39,7 @@ Paseo plugins are trusted code. The client contribution runs in the app; the ser
 
 ## Connect Linear
 
-Open **Linear** in the sidebar and paste a personal API key, which you can create in Linear under **Settings → Security & access**. You can also set `LINEAR_API_KEY` in the daemon's environment. **Settings → Plugins → Linear → Connection** shows which key is in use and can delete a saved one.
+Open **Linear** in the sidebar and paste a personal API key, which you can create in Linear under **Settings → Security & access**. You can also set `LINEAR_API_KEY` in the daemon's environment. **Settings → Plugins → Issue Desk for Linear → Connection** shows which key is in use and can delete a saved one.
 
 ## Browse issues
 
@@ -69,7 +69,7 @@ The Command Center also has **Open Linear**.
 6. The last project used for the issue's team.
 7. The first project.
 
-Matching rules, instructions, the base branch, and the agent profile are set per repository in **Settings → Plugins → Linear → Repositories**:
+Matching rules, instructions, the base branch, and the agent profile are set per repository in **Settings → Plugins → Issue Desk for Linear → Repositories**:
 
 ![The settings of one repository, with its instructions and matching rules](images/settings-repos.png)
 
