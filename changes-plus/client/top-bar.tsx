@@ -43,23 +43,28 @@ export interface TopBarProps {
   onRefresh(): void;
 }
 
-const INLINE_BRANCH_MIN_WIDTH = 900;
+/** The width where the sidebar docks too, so the header and the body change layout together. */
+const SINGLE_ROW_MIN_WIDTH = 880;
 
 export function TopBar(props: TopBarProps) {
   const { theme, compact, width, fileCount, filesOpen, filtered, threadCount, attention, threadsOpen } = props;
   const p = palette(theme);
+  const touch = useTouchTargets();
   const branchInfo = branchContext(props.branch, props.baseBranch, props.baseLabel, props.scope);
   const hasStats = props.additions > 0 || props.deletions > 0;
-  const stackedMeta = compact || (width > 0 && width < INLINE_BRANCH_MIN_WIDTH);
+  const stacked = compact || (width > 0 && width < SINGLE_ROW_MIN_WIDTH);
+  const branch = branchInfo === null ? null : <BranchLabel info={branchInfo} compact={compact} theme={theme} />;
+  const stats = <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />;
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: p.border, backgroundColor: p.surface0 }}>
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: compact ? 4 : 8,
+          gap: 8,
           paddingHorizontal: 8,
-          paddingVertical: 4,
+          paddingTop: 4,
+          paddingBottom: 3,
         }}
       >
         <BarButton
@@ -73,17 +78,23 @@ export function TopBar(props: TopBarProps) {
         >
           {filtered ? <Icon name="ListFilter" size={14} color={p.infoText} /> : null}
         </BarButton>
-        <ScopeMenu {...props} />
-        {stackedMeta || branchInfo === null ? null : <BranchBadge info={branchInfo} theme={theme} />}
-        <View style={{ flex: 1, minWidth: 8 }} />
-        {stackedMeta ? null : <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />}
+        <ScopeMenu {...props} maxWidth={stacked ? 360 : 240} />
+        {stacked ? (
+          <View style={{ flex: 1 }} />
+        ) : (
+          <View
+            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 4 }}
+          >
+            {branch}
+            {stats}
+          </View>
+        )}
         <BarButton
           icon="MessagesSquare"
           label={compact ? undefined : "Threads"}
           count={threadCount}
           accessibilityLabel={`Threads, ${threadCount} open${attention === null ? "" : `, ${attention.label}`}`}
           active={threadsOpen}
-          outlined
           onPress={props.onToggleThreads}
           theme={theme}
         >
@@ -91,21 +102,21 @@ export function TopBar(props: TopBarProps) {
         </BarButton>
         <MoreMenu {...props} />
       </View>
-      {stackedMeta && (branchInfo !== null || hasStats) ? (
+      {stacked && (branch !== null || hasStats) ? (
         <View
           style={{
             flexDirection: "row",
             alignItems: "center",
-            gap: 8,
-            paddingHorizontal: 10,
-            paddingTop: 2,
-            paddingBottom: 6,
+            gap: 12,
+            minHeight: 28,
+            paddingBottom: 4,
+            // Lines up with the Files icon on the left and the More icon on the right.
+            paddingLeft: 19,
+            paddingRight: touch ? 17 : 14,
           }}
         >
-          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
-            {branchInfo === null ? null : <BranchBadge info={branchInfo} theme={theme} />}
-          </View>
-          <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>{branch}</View>
+          {stats}
         </View>
       ) : null}
     </View>
@@ -130,36 +141,33 @@ function branchContext(
   return { branch, target: null };
 }
 
-function BranchBadge({ info, theme }: { info: BranchInfo; theme: PluginTheme }) {
+function BranchLabel({ info, compact, theme }: { info: BranchInfo; compact: boolean; theme: PluginTheme }) {
   const p = palette(theme);
   return (
-    <View
-      style={{
-        flexShrink: 1,
-        minWidth: 0,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        paddingHorizontal: 2,
-      }}
-    >
+    <View style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
       <View style={{ flexShrink: 0 }}>
         <Icon name="GitBranch" size={14} color={p.foregroundMuted} />
       </View>
       <Text
         numberOfLines={1}
         ellipsizeMode="middle"
-        style={{ flexShrink: 1, minWidth: 40, color: p.foreground, fontFamily: p.mono, fontSize: p.fontSize.sm }}
+        style={{ flexShrink: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.sm }}
       >
         {info.branch}
       </Text>
       {info.target === null ? null : (
         <>
-          <Text style={{ flexShrink: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>→</Text>
+          <View style={{ flexShrink: 0 }}>
+            <Icon name="ArrowRight" size={14} color={p.foregroundMuted} />
+          </View>
           <Text
             numberOfLines={1}
-            ellipsizeMode="tail"
-            style={{ flexShrink: 1, minWidth: 32, color: p.foregroundMuted, fontFamily: p.mono, fontSize: p.fontSize.sm }}
+            style={{
+              flexShrink: 0,
+              maxWidth: compact ? 120 : 240,
+              color: p.foregroundMuted,
+              fontSize: p.fontSize.sm,
+            }}
           >
             {info.target}
           </Text>
@@ -175,7 +183,6 @@ function BarButton({
   count,
   accessibilityLabel,
   active,
-  outlined = false,
   onPress,
   theme,
   children,
@@ -185,7 +192,6 @@ function BarButton({
   count: number;
   accessibilityLabel: string;
   active: boolean;
-  outlined?: boolean;
   onPress(): void;
   theme: PluginTheme;
   children?: ReactNode;
@@ -208,8 +214,8 @@ function BarButton({
         justifyContent: "center",
         paddingHorizontal: 10,
         borderRadius: 999,
-        borderWidth: outlined ? 1 : 0,
-        borderColor: outlined && !active ? p.borderStrong : "transparent",
+        borderWidth: 1,
+        borderColor: active ? "transparent" : p.borderStrong,
         backgroundColor: active ? p.surface3 : "transparent",
         opacity: pressed ? 0.7 : 1,
       })}
@@ -238,7 +244,8 @@ function ScopeMenu({
   baseLabel,
   commits,
   onScopeChange,
-}: TopBarProps) {
+  maxWidth,
+}: TopBarProps & { maxWidth: number }) {
   const p = palette(theme);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<View | null>(null);
@@ -261,7 +268,7 @@ function ScopeMenu({
         style={({ pressed }) => ({
           flexShrink: shrinkable ? 1 : 0,
           minWidth: shrinkable ? 0 : undefined,
-          maxWidth: shrinkable ? 240 : undefined,
+          maxWidth: shrinkable ? maxWidth : undefined,
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
