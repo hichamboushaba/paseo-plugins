@@ -1,9 +1,10 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
 import type { DiffFile } from "../shared/contracts.js";
 import type { StatusTone } from "./models/thread-status.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
+import { isTruncated } from "./web.js";
 
 export type PillTone = "primary" | "secondary" | "ghost" | "danger";
 export type NoticeTone = Exclude<StatusTone, "neutral">;
@@ -14,6 +15,15 @@ const TOUCH_MAX_WIDTH = 768;
 export function useTouchTargets(): boolean {
   const { width } = useWindowDimensions();
   return Platform.OS !== "web" || width < TOUCH_MAX_WIDTH;
+}
+
+/** Tells whether a text is cut off. `content` changes when the text does, to measure it again. */
+export function useTruncated(content: string) {
+  const ref = useRef<Text | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const measure = useCallback(() => setTruncated(isTruncated(ref.current)), []);
+  useLayoutEffect(measure, [content, measure]);
+  return { ref, truncated, onLayout: measure };
 }
 
 export const FILE_STATUS: Record<DiffFile["status"], { letter: string; label: string; tone: StatusTone }> = {

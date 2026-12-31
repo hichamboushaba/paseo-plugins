@@ -22,6 +22,30 @@ const AUTO_COLLAPSE_FILE_CHANGES = 400;
 const AUTO_COLLAPSE_ALL_FILES = 50;
 const AUTO_COLLAPSE_ALL_CHANGES = 10_000;
 
+const WRAP_COLUMN = 64;
+const LIST_ITEM_RE = /^\s*([-*+•]|\d+[.)])\s/;
+const OWN_LINE_RE = /^([#>|]|[\w-]+: )/;
+
+/** Joins lines that git's 72-column habit broke, so the text wraps to the space it has. */
+export function unwrapCommitBody(body: string): string {
+  const lines = body.split(/\r?\n/);
+  let result = lines[0]!;
+  let inList = LIST_ITEM_RE.test(result);
+  for (let index = 1; index < lines.length; index++) {
+    const previous = lines[index - 1]!;
+    const line = lines[index]!;
+    const text = line.trim();
+    const startsItem = LIST_ITEM_RE.test(line);
+    const indented = /^\s/.test(line);
+    const wasFull = previous.length + 1 + text.split(" ", 1)[0]!.length > WRAP_COLUMN;
+    const joins =
+      text !== "" && previous.trim() !== "" && wasFull && !startsItem && !OWN_LINE_RE.test(line) && indented === inList;
+    result += joins ? ` ${text}` : `\n${line}`;
+    if (!joins) inList = startsItem;
+  }
+  return result;
+}
+
 export function formatRelativeDate(iso: string, nowMs: number = Date.now()): string {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return iso;

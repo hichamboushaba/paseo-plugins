@@ -1,14 +1,13 @@
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, type Ref, useCallback, useRef, useState } from "react";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { CommitSummary, DiffScope } from "../shared/contracts.js";
+import { commitMeta, CommitPreview } from "./commit-message.js";
 import { ContextOptions } from "./context-options.js";
-import { formatRelativeDate } from "./models/format.js";
 import type { StatusTone } from "./models/thread-status.js";
-import { IconButton, LineStats, StatusDot, useTouchTargets } from "./parts.js";
+import { IconButton, LineStats, StatusDot, useTouchTargets, useTruncated } from "./parts.js";
 import { MenuItem, MenuSection, Popover } from "./popover.js";
 import { palette, type PluginTheme } from "./theme.js";
-import { containScrollStyle } from "./web.js";
 
 export type ViewMode = "unified" | "split";
 
@@ -26,6 +25,7 @@ export interface TopBarProps {
   baseLabel: string | null;
   commits: CommitSummary[];
   onScopeChange(scope: DiffScope): void;
+  onScopeTitleCutChange(cut: boolean): void;
   additions: number;
   deletions: number;
   threadCount: number;
@@ -46,6 +46,9 @@ export interface TopBarProps {
 
 /** The width where the sidebar docks too, so the header and the body change layout together. */
 const SINGLE_ROW_MIN_WIDTH = 880;
+const PREVIEW_OPEN_DELAY_MS = 120;
+/** Longer than opening, so crossing other rows on the way down to an open preview does not replace it. */
+const PREVIEW_SWITCH_DELAY_MS = 250;
 
 export function TopBar(props: TopBarProps) {
   const { theme, compact, width, fileCount, filesOpen, filtered, threadCount, attention, threadsOpen } = props;
@@ -245,22 +248,37 @@ function ScopeMenu({
   baseLabel,
   commits,
   onScopeChange,
+  onScopeTitleCutChange,
   maxWidth,
 }: TopBarProps & { maxWidth: number }) {
   const p = palette(theme);
   const [open, setOpen] = useState(false);
-  const [hoveredSha, setHoveredSha] = useState<string | null>(null);
+  const [previewSha, setPreviewSha] = useState<string | null>(null);
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const triggerRef = useRef<View | null>(null);
+  const title = scopeTitle(scope, commits);
+  const titleText = useTruncated(title);
+  useLayoutEffect(() => onScopeTitleCutChange(titleText.truncated), [onScopeTitleCutChange, titleText.truncated]);
+  const keepPreview = () => clearTimeout(previewTimer.current);
+  const showPreviewSoon = (sha: string | null) => {
+    clearTimeout(previewTimer.current);
+    const delay = previewSha === null ? PREVIEW_OPEN_DELAY_MS : PREVIEW_SWITCH_DELAY_MS;
+    previewTimer.current = setTimeout(() => setPreviewSha(sha), delay);
+  };
+  const clearPreview = useCallback(() => {
+    clearTimeout(previewTimer.current);
+    setPreviewSha(null);
+  }, []);
+  useEffect(() => () => clearTimeout(previewTimer.current), []);
   const close = useCallback(() => {
     setOpen(false);
-    setHoveredSha(null);
-  }, []);
+    clearPreview();
+  }, [clearPreview]);
   const pick = (next: DiffScope) => {
-    setOpen(false);
-    setHoveredSha(null);
+    close();
     onScopeChange(next);
   };
-  const hoveredCommit = hoveredSha === null ? undefined : commits.find((commit) => commit.sha === hoveredSha);
+  const previewCommit = commits.find((commit) => commit.sha === previewSha);
   const targetBase = scope.kind === "base" ? (baseLabel ?? baseBranch) : baseBranch;
   const comparison = targetBase !== null ? `vs ${targetBase}` : null;
   const shrinkable = scope.kind === "commit";
@@ -269,7 +287,7 @@ function ScopeMenu({
       <Pressable
         ref={triggerRef as Ref<View>}
         accessibilityRole="button"
-        accessibilityLabel={`Showing ${scopeTitle(scope, commits)}. Change what the diff shows`}
+        accessibilityLabel={`Showing ${title}. Change what the diff shows`}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(true)}
         style={({ pressed }) => ({
@@ -287,6 +305,8 @@ function ScopeMenu({
         })}
       >
         <Text
+          ref={titleText.ref}
+          onLayout={titleText.onLayout}
           numberOfLines={1}
           style={{
             flexShrink: shrinkable ? 1 : 0,
@@ -295,7 +315,7 @@ function ScopeMenu({
             fontWeight: "500",
           }}
         >
-          {scopeTitle(scope, commits)}
+          {title}
         </Text>
         <View style={{ flexShrink: 0 }}>
           <Icon name="ChevronDown" size={14} color={p.foregroundMuted} />
@@ -309,9 +329,11 @@ function ScopeMenu({
         compact={compact}
         theme={theme}
         onClose={close}
+        onPointerLeave={clearPreview}
+        onFooterEnter={keepPreview}
         footer={
-          compact || hoveredCommit === undefined ? null : (
-            <CommitPreviewFooter commit={hoveredCommit} theme={theme} />
+          commits.length === 0 ? undefined : previewCommit === undefined ? null : (
+            <CommitPreview key={previewCommit.sha} commit={previewCommit} theme={theme} />
           )
         }
       >
@@ -321,7 +343,7 @@ function ScopeMenu({
           hint={[branch ?? "This branch", comparison].filter(Boolean).join(" ")}
           selected={scope.kind === "base"}
           onPress={() => pick({ kind: "base" })}
-          onHoverChange={(hovered) => (hovered ? setHoveredSha(null) : undefined)}
+          onHover={() => showPreviewSoon(null)}
           theme={theme}
         />
         <MenuItem
@@ -330,7 +352,7 @@ function ScopeMenu({
           hint="Not committed yet"
           selected={scope.kind === "uncommitted"}
           onPress={() => pick({ kind: "uncommitted" })}
-          onHoverChange={(hovered) => (hovered ? setHoveredSha(null) : undefined)}
+          onHover={() => showPreviewSoon(null)}
           theme={theme}
         />
         {commits.length === 0 ? null : <MenuSection label="Commits" theme={theme} />}
@@ -340,43 +362,17 @@ function ScopeMenu({
             icon="GitCommitHorizontal"
             label={commit.subject}
             labelLines={2}
-            hint={`${commit.sha.slice(0, 7)} · ${commit.author} · ${formatRelativeDate(commit.date)}`}
+            hint={commitMeta(commit)}
+            hintIcon={commit.body === "" ? undefined : "AlignLeft"}
             selected={scope.kind === "commit" && scope.sha === commit.sha}
             onPress={() => pick({ kind: "commit", sha: commit.sha })}
-            onHoverChange={(hovered) => (hovered ? setHoveredSha(commit.sha) : undefined)}
+            onHover={(cut) => showPreviewSoon(cut || commit.body !== "" ? commit.sha : null)}
+            highlighted={commit.sha === previewSha}
             theme={theme}
           />
         ))}
       </Popover>
     </>
-  );
-}
-
-function CommitPreviewFooter({ commit, theme }: { commit: CommitSummary; theme: PluginTheme }) {
-  const p = palette(theme);
-  return (
-    <View
-      style={{
-        borderTopWidth: 1,
-        borderTopColor: p.border,
-        backgroundColor: p.surface0,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        gap: 4,
-      }}
-    >
-      <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500", lineHeight: 18 }}>
-        {commit.subject}
-      </Text>
-      <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
-        {`${commit.sha.slice(0, 7)} · ${commit.author} · ${formatRelativeDate(commit.date)}`}
-      </Text>
-      {commit.body === "" ? null : (
-        <ScrollView style={{ maxHeight: 120, marginTop: 4 }} {...containScrollStyle()}>
-          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm, lineHeight: 18 }}>{commit.body}</Text>
-        </ScrollView>
-      )}
-    </View>
   );
 }
 

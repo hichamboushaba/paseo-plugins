@@ -6,6 +6,7 @@ import {
   filterFilesByFolder,
   formatRelativeDate,
   isAutoCollapsedFile,
+  unwrapCommitBody,
 } from "./format.js";
 
 function makeFile(overrides: Partial<DiffFile> = {}): DiffFile {
@@ -87,4 +88,18 @@ test("filterFilesByFolder matches nested files and ignores null or empty folder"
     filterFilesByFolder(files, "src/").map((f) => f.path),
     ["src/a.ts", "src/sub/b.ts"],
   );
+});
+
+test("unwrapCommitBody joins wrapped prose and list items but keeps intended line breaks", () => {
+  const full = "a line that runs up to the usual limit of seventy-two columns or so,";
+  assert.equal(unwrapCommitBody(`${full}\nthen goes on.\n\nNext one.`), `${full} then goes on.\n\nNext one.`);
+  assert.equal(unwrapCommitBody(`- ${full}\n  then goes on.\n- second`), `- ${full} then goes on.\n- second`);
+  for (const kept of [
+    "short line\nanother short line",
+    `${full}\n- first item`,
+    `${full}\n    indented code`,
+    `Co-authored-by: ${full}\nRefs: #5`,
+  ]) {
+    assert.equal(unwrapCommitBody(kept), kept);
+  }
 });

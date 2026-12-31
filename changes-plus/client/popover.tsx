@@ -1,9 +1,9 @@
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, type RefObject, useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Modal as NativeModal, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { useTouchTargets } from "./parts.js";
 import { palette, type PluginTheme } from "./theme.js";
-import { attachEscapeListener, attachPopoverLayer, hoverProps } from "./web.js";
+import { attachEscapeListener, attachPopoverLayer, hoverProps, isTruncated } from "./web.js";
 
 interface Anchor {
   left: number;
@@ -12,6 +12,9 @@ interface Anchor {
 }
 
 const MARGIN = 12;
+const MAX_HEIGHT = 540;
+const MAX_HEIGHT_WITH_FOOTER = 600;
+const MAX_FOOTER_HEIGHT = 200;
 
 /** A menu below its trigger on desktop, a bottom sheet on compact layouts. */
 export function Popover({
@@ -23,7 +26,9 @@ export function Popover({
   compact,
   theme,
   onClose,
+  onPointerLeave,
   footer,
+  onFooterEnter,
   children,
 }: {
   title: string;
@@ -34,7 +39,11 @@ export function Popover({
   compact: boolean;
   theme: PluginTheme;
   onClose(): void;
+  /** The mouse left the whole card, footer included. */
+  onPointerLeave?(): void;
+  /** Pass null while it is empty: the list keeps room for it, so showing it never moves the rows. */
   footer?: ReactNode;
+  onFooterEnter?(): void;
   children: ReactNode;
 }) {
   if (compact) {
@@ -46,7 +55,16 @@ export function Popover({
   }
   if (!open) return null;
   return (
-    <PopoverCard triggerRef={triggerRef} align={align} width={width} theme={theme} onClose={onClose} footer={footer}>
+    <PopoverCard
+      triggerRef={triggerRef}
+      align={align}
+      width={width}
+      theme={theme}
+      onClose={onClose}
+      onPointerLeave={onPointerLeave}
+      footer={footer}
+      onFooterEnter={onFooterEnter}
+    >
       {children}
     </PopoverCard>
   );
@@ -58,7 +76,9 @@ function PopoverCard({
   width,
   theme,
   onClose,
+  onPointerLeave,
   footer,
+  onFooterEnter,
   children,
 }: {
   triggerRef: RefObject<View | null>;
@@ -66,7 +86,9 @@ function PopoverCard({
   width: number;
   theme: PluginTheme;
   onClose(): void;
+  onPointerLeave?(): void;
   footer?: ReactNode;
+  onFooterEnter?(): void;
   children: ReactNode;
 }) {
   const p = palette(theme);
@@ -85,7 +107,9 @@ function PopoverCard({
   const wanted = align === "left" ? anchor.left : anchor.right - boxWidth;
   const left = Math.max(MARGIN, Math.min(wanted, screen.width - boxWidth - MARGIN));
   const spaceBelow = screen.height - anchor.bottom - MARGIN - 4;
-  const maxHeight = Math.min(540, Math.max(220, spaceBelow));
+  const hasFooter = footer !== undefined;
+  const maxHeight = Math.min(hasFooter ? MAX_HEIGHT_WITH_FOOTER : MAX_HEIGHT, Math.max(220, spaceBelow));
+  const footerHeight = hasFooter ? Math.min(MAX_FOOTER_HEIGHT, Math.round(maxHeight * 0.4)) : 0;
   const top = Math.min(anchor.bottom + 4, screen.height - maxHeight - MARGIN);
 
   return (
@@ -110,6 +134,7 @@ function PopoverCard({
           style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
         />
         <View
+          {...hoverProps(() => {}, () => onPointerLeave?.())}
           style={{
             position: "absolute",
             left,
@@ -123,10 +148,22 @@ function PopoverCard({
             overflow: "hidden",
           }}
         >
-          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: 4 }}>
+          <ScrollView style={{ maxHeight: maxHeight - footerHeight }} contentContainerStyle={{ padding: 4 }}>
             {children}
           </ScrollView>
-          {footer ?? null}
+          {footer ? (
+            <View
+              {...hoverProps(() => onFooterEnter?.(), () => {})}
+              style={{
+                maxHeight: footerHeight,
+                borderTopWidth: 1,
+                borderTopColor: p.border,
+                backgroundColor: p.surface0,
+              }}
+            >
+              {footer}
+            </View>
+          ) : null}
         </View>
       </View>
     </NativeModal>
@@ -156,41 +193,49 @@ export function MenuItem({
   label,
   labelLines = 1,
   hint,
+  hintIcon,
   selected,
+  highlighted = false,
   tone = "default",
   disabled = false,
   onPress,
-  onHoverChange,
+  onHover,
   theme,
 }: {
   icon?: string;
   label: string;
   labelLines?: number;
   hint?: string;
+  hintIcon?: string;
   /** Leave out for plain actions; choices keep room for the check mark. */
   selected?: boolean;
+  /** Keeps the hover look, for a row whose details are open elsewhere. */
+  highlighted?: boolean;
   tone?: "default" | "danger";
   disabled?: boolean;
   onPress(): void;
-  onHoverChange?(hovered: boolean): void;
+  onHover?(labelTruncated: boolean): void;
   theme: PluginTheme;
 }) {
   const p = palette(theme);
   const touch = useTouchTargets();
   const color = tone === "danger" ? p.statusDanger : p.foreground;
   const multiline = labelLines > 1;
+  const [hovered, setHovered] = useState(false);
+  const labelRef = useRef<Text | null>(null);
   return (
     <Pressable
       accessibilityRole="menuitem"
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
-      {...(onHoverChange === undefined
-        ? {}
-        : hoverProps(
-            () => onHoverChange(true),
-            () => onHoverChange(false),
-          ))}
+      {...hoverProps(
+        () => {
+          setHovered(true);
+          onHover?.(isTruncated(labelRef.current));
+        },
+        () => setHovered(false),
+      )}
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: multiline ? "flex-start" : "center",
@@ -199,7 +244,7 @@ export function MenuItem({
         paddingHorizontal: 10,
         paddingVertical: multiline ? 6 : 5,
         borderRadius: 6,
-        backgroundColor: selected || pressed ? p.surface2 : "transparent",
+        backgroundColor: selected || highlighted || hovered || pressed ? p.surface2 : "transparent",
         opacity: disabled ? 0.5 : 1,
       })}
     >
@@ -209,13 +254,20 @@ export function MenuItem({
         </View>
       )}
       <View style={{ flex: 1, minWidth: 0, gap: multiline ? 2 : 0 }}>
-        <Text numberOfLines={labelLines} style={{ color, fontSize: p.fontSize.base, lineHeight: 19 }}>
+        <Text ref={labelRef} numberOfLines={labelLines} style={{ color, fontSize: p.fontSize.base, lineHeight: 19 }}>
           {label}
         </Text>
         {hint === undefined ? null : (
-          <Text numberOfLines={1} style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
-            {hint}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+              {hint}
+            </Text>
+            {hintIcon === undefined ? null : (
+              <View style={{ flexShrink: 0 }}>
+                <Icon name={hintIcon} size={14} color={p.foregroundMuted} />
+              </View>
+            )}
+          </View>
         )}
       </View>
       {selected ? (

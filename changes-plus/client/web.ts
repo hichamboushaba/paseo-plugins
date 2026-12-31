@@ -31,6 +31,13 @@ interface WebElementLike {
   select?(): void;
 }
 
+interface WebBoxLike {
+  scrollWidth: number;
+  clientWidth: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
 interface WebDocumentLike extends WebEventTarget {
   activeElement?: WebElementLike | null;
 }
@@ -260,6 +267,14 @@ export function hoverProps(onEnter: () => void, onLeave: () => void): Record<str
     },
     onPointerLeave: onLeave,
   };
+}
+
+/** Whether a text with `numberOfLines` is cut off. Native cannot measure this, so it assumes yes. */
+export function isTruncated(node: unknown): boolean {
+  if (!IS_WEB) return true;
+  if (node === null) return false;
+  const box = node as WebBoxLike;
+  return box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1;
 }
 
 export function noSelectStyle(): Record<string, unknown> {
