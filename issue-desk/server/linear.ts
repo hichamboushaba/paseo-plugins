@@ -28,7 +28,7 @@ const PAGE_SIZE = 50;
 const CATALOG_TEAM_PAGE_SIZE = 100;
 const CATALOG_TEAM_MAX_PAGES = 20;
 const CATALOG_LABEL_PAGE_SIZE = 250;
-const CATALOG_LABEL_MAX_PAGES = 4;
+const CATALOG_LABEL_MAX_PAGES = 12;
 const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 
 // @types/node 22 does not declare AbortSignal.timeout under this tsconfig's lib, but Node 22 provides it.
@@ -180,38 +180,44 @@ const CATALOG_TEAMS_QUERY = `
   }
 `;
 
+// Label groups (isGroup) are folder headers, so they are left out. The parent name is the group a label sits in.
+const LABEL_FIELDS = `id name color team { id key } parent { name }`;
+
 const CATALOG_LABELS_QUERY = `
   query IssueDeskCatalogLabels($after: String) {
-    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { null: true } }) {
-      nodes { id name color team { id } }
+    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { null: true }, isGroup: { eq: false } }) {
+      nodes { ${LABEL_FIELDS} }
       pageInfo { hasNextPage endCursor }
     }
   }
 `;
 
+const MEMBER_TEAM_LABELS_QUERY = `
+  query IssueDeskMemberTeamLabels($teamIds: [String!]!, $after: String) {
+    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { id: { in: $teamIds } }, isGroup: { eq: false } }) {
+      nodes { ${LABEL_FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+// Labels are read separately, because a team's labels are listed with the workspace's own labels otherwise.
 const TEAM_FACETS_QUERY = `
-  query IssueDeskTeamFacets($id: String!, $after: String) {
+  query IssueDeskTeamFacets($id: String!) {
     team(id: $id) {
       id key
       cycles(first: 10, ${CYCLE_FILTER}) { nodes { ${CYCLE_FIELDS} } }
       states(first: 100) { nodes { id name type color position } }
       members(first: 100, filter: { active: { eq: true } }) { nodes { id name displayName active } }
-      labels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after) {
-        nodes { id name color }
-        pageInfo { hasNextPage endCursor }
-      }
     }
   }
 `;
 
-// Later label pages only; cycles, states, and members are already read from the first page.
 const TEAM_LABELS_QUERY = `
   query IssueDeskTeamLabels($id: String!, $after: String) {
-    team(id: $id) {
-      labels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after) {
-        nodes { id name color }
-        pageInfo { hasNextPage endCursor }
-      }
+    issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { id: { eq: $id } }, isGroup: { eq: false } }) {
+      nodes { ${LABEL_FIELDS} }
+      pageInfo { hasNextPage endCursor }
     }
   }
 `;
@@ -443,6 +449,24 @@ export async function fetchViewer(apiKey: string, options: LinearOptions = {}): 
 
 type RawCycle = Omit<CatalogCycle, "teamId" | "teamKey">;
 type Page<T> = Connection<T> & { pageInfo: PageInfo };
+interface RawCatalogLabel {
+  id: string;
+  name: string;
+  color: string;
+  team: { id: string; key: string } | null;
+  parent: { name: string } | null;
+}
+
+function toCatalogLabel(label: RawCatalogLabel): CatalogLabel {
+  return {
+    id: label.id,
+    name: label.name,
+    color: label.color,
+    teamId: label.team?.id ?? null,
+    teamKey: label.team?.key ?? null,
+    groupName: label.parent?.name ?? null,
+  };
+}
 
 /** Reads pages until Linear reports no more, or until `maxPages` pages have been read. */
 async function readAllPages<T>(
@@ -461,25 +485,41 @@ async function readAllPages<T>(
 }
 
 export async function fetchCatalog(apiKey: string, options: LinearOptions = {}): Promise<FilterCatalog> {
-  const [viewerData, teamNodes, labelNodes] = await Promise.all([
-    request<{
-      viewer: IssuePerson & { teamMemberships: Connection<{ team: IssueTeam & { cycles: Connection<RawCycle> } }> };
-    }>(apiKey, CATALOG_VIEWER_QUERY, {}, options),
-    readAllPages(
+  const viewerPromise = request<{
+    viewer: IssuePerson & { teamMemberships: Connection<{ team: IssueTeam & { cycles: Connection<RawCycle> } }> };
+  }>(apiKey, CATALOG_VIEWER_QUERY, {}, options);
+  const teamsPromise = readAllPages(
+    (after) =>
+      request<{ teams: Page<IssueTeam> }>(apiKey, CATALOG_TEAMS_QUERY, { after }, options).then((data) => data.teams),
+    CATALOG_TEAM_MAX_PAGES,
+  );
+  const workspaceLabelsPromise = readAllPages(
+    (after) =>
+      request<{ issueLabels: Page<RawCatalogLabel> }>(apiKey, CATALOG_LABELS_QUERY, { after }, options).then(
+        (data) => data.issueLabels,
+      ),
+    CATALOG_LABEL_MAX_PAGES,
+  );
+  // The member team IDs come from the viewer query, so these labels wait for it and nothing else.
+  const memberLabelsPromise = viewerPromise.then((data) => {
+    const teamIds = data.viewer.teamMemberships.nodes.map((membership) => membership.team.id);
+    if (teamIds.length === 0) return [];
+    return readAllPages(
       (after) =>
-        request<{ teams: Page<IssueTeam> }>(apiKey, CATALOG_TEAMS_QUERY, { after }, options).then((data) => data.teams),
-      CATALOG_TEAM_MAX_PAGES,
-    ),
-    readAllPages(
-      (after) =>
-        request<{ issueLabels: Page<{ id: string; name: string; color: string; team: { id: string } | null }> }>(
+        request<{ issueLabels: Page<RawCatalogLabel> }>(
           apiKey,
-          CATALOG_LABELS_QUERY,
-          { after },
+          MEMBER_TEAM_LABELS_QUERY,
+          { teamIds, after },
           options,
         ).then((data) => data.issueLabels),
       CATALOG_LABEL_MAX_PAGES,
-    ),
+    );
+  });
+  const [viewerData, teamNodes, workspaceLabelNodes, memberLabelNodes] = await Promise.all([
+    viewerPromise,
+    teamsPromise,
+    workspaceLabelsPromise,
+    memberLabelsPromise,
   ]);
 
   const { id, name, displayName } = viewerData.viewer;
@@ -496,53 +536,42 @@ export async function fetchCatalog(apiKey: string, options: LinearOptions = {}):
   const cycles: CatalogCycle[] = memberTeams.flatMap((team) =>
     team.cycles.nodes.map((cycle) => ({ ...cycle, teamId: team.id, teamKey: team.key })),
   );
-  const labels: CatalogLabel[] = labelNodes
-    .map((label) => ({ id: label.id, name: label.name, color: label.color, teamId: label.team?.id ?? null }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const labelsById = new Map<string, RawCatalogLabel>();
+  for (const label of [...workspaceLabelNodes, ...memberLabelNodes]) labelsById.set(label.id, label);
+  const labels = [...labelsById.values()].map(toCatalogLabel).sort((a, b) => a.name.localeCompare(b.name));
   return { viewer: { id, name, displayName }, teams, cycles, labels };
 }
 
 /**
  * A team's cycles, workflow states, active members, and team-scoped labels, fetched when the user picks that team.
- * Cycles, states, and members come from the first page only; later pages read labels alone.
+ * The facets and the labels are separate requests, so the labels never mix with the workspace's own labels.
  */
 export async function fetchTeamFacets(
   apiKey: string,
   teamId: string,
   options: LinearOptions = {},
 ): Promise<TeamFacets> {
-  // The holder keeps first-page fields out of the closure's type narrowing.
-  const found = { key: "", cycles: [] as RawCycle[], states: [] as RawState[], members: [] as RawMember[] };
-  const labelNodes = await readAllPages(
-    async (after) => {
-      if (after === null) {
-        const data = await request<{
-          team: {
-            id: string;
-            key: string;
-            cycles: Connection<RawCycle>;
-            states: Connection<RawState>;
-            members: Connection<RawMember>;
-            labels: Page<{ id: string; name: string; color: string }>;
-          } | null;
-        }>(apiKey, TEAM_FACETS_QUERY, { id: teamId, after }, options);
-        if (!data.team) throw new LinearApiError("Linear team not found", null);
-        found.key = data.team.key;
-        found.cycles = data.team.cycles.nodes;
-        found.states = data.team.states.nodes;
-        found.members = data.team.members.nodes;
-        return data.team.labels;
-      }
-      const data = await request<{
-        team: { labels: Page<{ id: string; name: string; color: string }> } | null;
-      }>(apiKey, TEAM_LABELS_QUERY, { id: teamId, after }, options);
-      if (!data.team) throw new LinearApiError("Linear team not found", null);
-      return data.team.labels;
-    },
+  const facetsPromise = request<{
+    team: {
+      id: string;
+      key: string;
+      cycles: Connection<RawCycle>;
+      states: Connection<RawState>;
+      members: Connection<RawMember>;
+    } | null;
+  }>(apiKey, TEAM_FACETS_QUERY, { id: teamId }, options);
+  const labelsPromise = readAllPages(
+    (after) =>
+      request<{ issueLabels: Page<RawCatalogLabel> }>(apiKey, TEAM_LABELS_QUERY, { id: teamId, after }, options).then(
+        (data) => data.issueLabels,
+      ),
     CATALOG_LABEL_MAX_PAGES,
   );
+  const [data, labelNodes] = await Promise.all([facetsPromise, labelsPromise]);
+  if (!data.team) throw new LinearApiError("Linear team not found", null);
+  const team = data.team;
 
-  const states: IssueState[] = found.states
+  const states: IssueState[] = team.states.nodes
     .map((state) => ({ ...state, type: normalizeStateType(state.type) }))
     .sort(
       (a, b) =>
@@ -550,17 +579,15 @@ export async function fetchTeamFacets(
     );
 
   const membersById = new Map<string, IssuePerson>();
-  for (const member of found.members) {
+  for (const member of team.members.nodes) {
     if (member.active === false || membersById.has(member.id)) continue;
     membersById.set(member.id, { id: member.id, name: member.name, displayName: member.displayName });
   }
   const members = [...membersById.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
-    cycles: found.cycles.map((cycle) => ({ ...cycle, teamId, teamKey: found.key })),
-    labels: labelNodes
-      .map((label) => ({ id: label.id, name: label.name, color: label.color, teamId }))
-      .sort((a, b) => a.name.localeCompare(b.name)),
+    cycles: team.cycles.nodes.map((cycle) => ({ ...cycle, teamId, teamKey: team.key })),
+    labels: labelNodes.map(toCatalogLabel).sort((a, b) => a.name.localeCompare(b.name)),
     states,
     members,
   };

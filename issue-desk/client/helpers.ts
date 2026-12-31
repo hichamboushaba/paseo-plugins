@@ -116,15 +116,18 @@ export const RELATIVE_CYCLES: readonly { value: string; label: string }[] = [
 ];
 
 /**
- * The filters after switching teams. A specific cycle finds nothing in the new team. A label stays only when it is
- * workspace-wide, or belongs to the chosen team. `undefined` means the label's team is not known yet, so it is dropped.
+ * Filters after the Team picker changes. A label stays selected when it still fits: a workspace label fits every
+ * team, and a team's label fits only that team. Switching to Any keeps a team label only if it is in the catalog,
+ * which means it belongs to one of the viewer's teams.
  */
 export function filtersForTeam(
   teamId: string | null,
   current: { cycle: string; labelId: string | null },
   labelTeamId: string | null | undefined,
+  inCatalog?: boolean,
 ): { teamId: string | null; cycle: string; labelId: string | null } {
-  const labelFits = teamId === null ? labelTeamId === null : labelTeamId === null || labelTeamId === teamId;
+  const labelFits =
+    teamId === null ? labelTeamId === null || inCatalog === true : labelTeamId === null || labelTeamId === teamId;
   return {
     teamId,
     cycle: RELATIVE_CYCLES.some((cycle) => cycle.value === current.cycle) ? current.cycle : ANY,

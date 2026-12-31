@@ -212,6 +212,14 @@ describe("filtersForTeam", () => {
   it("drops a label whose team is not known yet when switching to Any", () => {
     assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, undefined).labelId, null);
   });
+
+  it("keeps a member team's label when switching to Any, because it is in the catalog", () => {
+    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, "t1", true).labelId, "l1");
+  });
+
+  it("drops a team's label that is not in the catalog when switching to Any", () => {
+    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, "t1", false).labelId, null);
+  });
 });
 
 describe("assigneeOptions", () => {

@@ -10,6 +10,11 @@ Versions match the npm package and the `issue-desk/v<version>` tags.
   tinted badges, and radio rows for checkout options.
 - Pickers show the selected value at the top. Press it there to clear a filter or unassign an issue.
 - Team, cycle, and label filters, and search fields, have a × that clears them.
+- The Label filter lists your own teams' labels, with your team first, and shows each label's group and team.
+
+### Fixed
+
+- Labels from your teams were missing from the Label filter when Team was Any. A team's label list could also be cut short, and it included workspace labels it should not have.
 
 ## [0.1.0]
 

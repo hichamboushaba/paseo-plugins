@@ -251,7 +251,10 @@ function FilterBar({
   const cycles = mergeById(catalog?.cycles ?? [], facets.data?.cycles ?? []);
   const allLabels = mergeById(catalog?.labels ?? [], facets.data?.labels ?? []);
   const teamCycles = teamId ? cycles.filter((cycle) => cycle.teamId === teamId) : [];
-  const labels = allLabels.filter((label) => !teamId || !label.teamId || label.teamId === teamId);
+  const labels = allLabels
+    .filter((label) => !teamId || !label.teamId || label.teamId === teamId)
+    // Team labels come first, then workspace labels. Each group is alphabetical.
+    .sort((a, b) => (a.teamId === null ? 1 : 0) - (b.teamId === null ? 1 : 0) || a.name.localeCompare(b.name));
   const facetsStatus = facets.isLoading ? <InlineLoading theme={theme} label="Loading team options…" /> : undefined;
   return (
     <ScrollView
@@ -276,7 +279,8 @@ function FilterBar({
         ]}
         onChange={(value) => {
           const labelTeamId = allLabels.find((label) => label.id === ui.labelId)?.teamId;
-          onUiChange(filtersForTeam(value === ANY ? null : value, ui, labelTeamId));
+          const inCatalog = (catalog?.labels ?? []).some((label) => label.id === ui.labelId);
+          onUiChange(filtersForTeam(value === ANY ? null : value, ui, labelTeamId, inCatalog));
         }}
       />
       <FilterPicker
@@ -301,6 +305,7 @@ function FilterBar({
           ...labels.map((label) => ({
             value: label.id,
             label: label.name,
+            detail: [label.groupName, label.teamKey].filter(Boolean).join(" · ") || undefined,
             leading: <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: label.color }} />,
           })),
         ]}

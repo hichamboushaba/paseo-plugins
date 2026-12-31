@@ -173,6 +173,8 @@ export const CatalogLabelSchema = z.object({
   name: z.string(),
   color: z.string(),
   teamId: z.string().nullable(),
+  teamKey: z.string().nullable().optional(),
+  groupName: z.string().nullable().optional(),
 });
 export type CatalogLabel = z.infer<typeof CatalogLabelSchema>;
 
