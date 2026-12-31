@@ -4,6 +4,11 @@ Versions match the npm package and the `issue-desk/v<version>` tags.
 
 ## [Unreleased]
 
+### Changed
+
+- Refreshed the design to match Paseo's own controls: pill buttons, chips, and segmented controls,
+  tinted badges, and radio rows for checkout options.
+
 ## [0.1.0]
 
 ### Added
