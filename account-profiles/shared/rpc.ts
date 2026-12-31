@@ -39,6 +39,11 @@ export const getAuthStatusRpc = defineRpc({
 export const getMcpStatusRpc = defineRpc({ name: "mcp.status", input: z.object({ profileId: profileIdSchema.optional(), refresh: z.boolean().optional() }).strict(), output: mcpStatusResponseSchema });
 export const syncMcpRpc = defineRpc({ name: "mcp.sync", input: z.null(), output: z.object({ syncedProfiles: z.array(z.string()) }) });
 const validServerName = (name: string) => !name.startsWith("-") && !/[\u0000-\u001f\u007f]/u.test(name);
+export const allowMcpCredentialServerRpc = defineRpc({
+  name: "mcp.allow-credential-server",
+  input: z.object({ profileId: profileIdSchema, providerId: z.enum(["claude", "codex"]), serverName: z.string().min(1).max(200).refine(validServerName, "Invalid MCP server name"), allowed: z.boolean() }).strict(),
+  output: z.object({ allowed: z.boolean() }),
+});
 const mcpLoginInput = z.object({ profileId: profileIdSchema, providerId: z.enum(["claude", "codex", "antigravity"]), serverName: z.string().min(1).max(200).refine(validServerName, "Invalid MCP server name") }).strict();
 export const getMcpLoginCommandRpc = defineRpc({ name: "mcp.login-command", input: mcpLoginInput, output: z.object({ argv: z.array(z.string()), commandPreview: z.string() }) });
 export const openMcpLoginTerminalRpc = defineRpc({ name: "mcp.open-login-terminal", input: mcpLoginInput.extend({ workspaceId: z.string().min(1) }).strict(), output: z.object({ terminalId: z.string() }) });
@@ -108,6 +113,7 @@ export const updateSettingsRpc = defineRpc({
   input: z
     .object({
       showDefaultPill: z.boolean().optional(),
+      composerProfilePlacement: z.enum(["above", "inside"]).optional(),
       shareMcpServers: z.boolean().optional(),
       shareCodexMcpSignIns: z.boolean().optional(),
       /** Added to the dismissed ones, so two quick dismissals both stick. */
@@ -198,6 +204,15 @@ export const switchProfileRpc = defineRpc({
     profileId: profileIdSchema,
     /** `queued` when the chat's turn was running and the switch applies when it ends. */
     mode: z.enum(["in_place", "queued"]),
+  }),
+});
+
+export const dismissSwitchFailureRpc = defineRpc({
+  name: "agent.dismiss-switch-failure",
+  input: z.object({ agentId: z.string().min(1) }).strict(),
+  output: z.object({
+    agentId: z.string(),
+    dismissed: z.boolean(),
   }),
 });
 

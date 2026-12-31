@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getArchiveDecision, getMenuItems, hasOpenAgentTab } from "./menu-items.js";
+import {
+  getArchiveDecision,
+  getMenuItems,
+  getRowReadState,
+  hasOpenAgentTab,
+} from "./menu-items.js";
 import {
   makeHost,
   makeInput,
@@ -78,6 +83,16 @@ describe("getMenuItems", () => {
       withoutDrag.map((i) => i.label),
       ["Rename", "Pin", "New thread in this workspace", "Copy path", "Archive"],
     );
+    const withMarkUnread = getMenuItems(row, { canDrag: true, canMarkUnread: true });
+    assert.deepEqual(
+      withMarkUnread.map((i) => i.id),
+      ["rename", "mark_unread", "pin", "new_thread_in_workspace", "copy_path", "archive"],
+    );
+    const withMarkRead = getMenuItems(row, { canDrag: true, canMarkRead: true, canMarkUnread: true });
+    assert.deepEqual(
+      withMarkRead.map((i) => i.id),
+      ["rename", "mark_read", "pin", "new_thread_in_workspace", "copy_path", "archive"],
+    );
   });
 
   it("returns items for pinned top-level thread with and without canDrag", () => {
@@ -113,7 +128,7 @@ describe("getMenuItems", () => {
   it("returns items for subagent", () => {
     const row = findRow(rows, "thread", (r) => r.thread.id === "tSub");
     assert.deepEqual(
-      getMenuItems(row, { canDrag: false }).map((i) => i.label),
+      getMenuItems(row, { canDrag: false, canMarkRead: true, canMarkUnread: true }).map((i) => i.label),
       ["Rename", "Archive"],
     );
   });
@@ -124,6 +139,14 @@ describe("getMenuItems", () => {
     assert.deepEqual(
       getMenuItems(groupWs, { canDrag: true }).map((i) => i.label),
       ["Rename workspace", "New thread", "Copy path", "Archive workspace"],
+    );
+    assert.deepEqual(
+      getMenuItems(groupWs, { canDrag: true, canMarkUnread: true }).map((i) => i.id),
+      ["rename", "mark_unread", "new_thread", "copy_path", "archive_workspace"],
+    );
+    assert.deepEqual(
+      getMenuItems(groupWs, { canDrag: true, canMarkRead: true }).map((i) => i.id),
+      ["rename", "mark_read", "new_thread", "copy_path", "archive_workspace"],
     );
     assert.deepEqual(
       getMenuItems(emptyWs, { canDrag: false }).map((i) => i.label),
@@ -484,5 +507,98 @@ describe("getArchiveDecision", () => {
         sameWorkspaceSubagents: 1,
       });
     }
+  });
+});
+
+describe("getRowReadState", () => {
+  const p1 = makeProject("p1", "h1", { name: "Alpha" });
+  const wSolo = makeWorkspace("wSolo", p1.key, "h1");
+  const wMulti = makeWorkspace("wMulti", p1.key, "h1");
+  const wEmpty = makeWorkspace("wEmpty", p1.key, "h1");
+
+  it("offers Mark as unread only for the newest non-active settled read root thread in a workspace", () => {
+    const older = makeThread("older", wMulti.key, "h1", { updatedAt: "2026-12-30T10:00:00.000Z" });
+    const newer = makeThread("newer", wMulti.key, "h1", { updatedAt: "2026-12-30T11:00:00.000Z" });
+    const sub = makeThread("sub", wMulti.key, "h1", {
+      parentKey: newer.key,
+      updatedAt: "2026-12-30T12:00:00.000Z",
+    });
+    const threads = [older, newer, sub];
+    const rows = buildRows(
+      makeInput({
+        projects: [p1],
+        workspaces: [wMulti, wEmpty],
+        threads,
+        expanded: new Set([newer.key]),
+        expandedEmptyScopes: new Set([p1.key]),
+      }),
+    );
+
+    const newerRow = findRow(rows, "thread", (r) => r.thread.id === "newer");
+    const olderRow = findRow(rows, "thread", (r) => r.thread.id === "older");
+    const subRow = findRow(rows, "thread", (r) => r.thread.id === "sub");
+    const wsRow = findRow(rows, "workspace", (r) => r.workspace.id === "wMulti");
+    const emptyWsRow = findRow(rows, "workspace", (r) => r.workspace.id === "wEmpty");
+
+    assert.deepEqual(getRowReadState(newerRow, threads, null), { canMarkRead: false, canMarkUnread: true });
+    assert.deepEqual(getRowReadState(newerRow, threads, newer.key), { canMarkRead: false, canMarkUnread: false });
+    assert.deepEqual(getRowReadState(olderRow, threads, null), { canMarkRead: false, canMarkUnread: false });
+    assert.deepEqual(getRowReadState(subRow, threads, null), { canMarkRead: false, canMarkUnread: false });
+    assert.deepEqual(getRowReadState(wsRow, threads, null), { canMarkRead: false, canMarkUnread: true });
+    assert.deepEqual(getRowReadState(wsRow, threads, newer.key), { canMarkRead: false, canMarkUnread: false });
+    assert.deepEqual(getRowReadState(emptyWsRow, threads, null), { canMarkRead: false, canMarkUnread: false });
+  });
+
+  it("offers Mark as read on unread/failed rows and neither on needs_input, running, or waiting rows", () => {
+    const failed = makeThread("failed", wSolo.key, "h1", {
+      status: "error",
+      requiresAttention: true,
+      attentionReason: "error",
+    });
+    const read = makeThread("read", wMulti.key, "h1", { updatedAt: "2026-12-30T09:00:00.000Z" });
+    const unread = makeThread("unread", wMulti.key, "h1", {
+      requiresAttention: true,
+      attentionReason: "finished",
+      updatedAt: "2026-12-30T10:00:00.000Z",
+    });
+    const perm = makeThread("perm", wMulti.key, "h1", {
+      requiresAttention: true,
+      attentionReason: "permission",
+      hasPendingPermission: true,
+    });
+    const waiting = makeThread("waiting", wMulti.key, "h1", { backgroundWorkCount: 1 });
+
+    const rows = buildRows(
+      makeInput({
+        projects: [p1],
+        workspaces: [wSolo, wMulti],
+        threads: [failed, read, unread, perm, waiting],
+      }),
+    );
+
+    assert.deepEqual(
+      getRowReadState(findRow(rows, "thread", (r) => r.thread.id === "failed"), [failed], null),
+      { canMarkRead: true, canMarkUnread: false },
+    );
+    assert.deepEqual(
+      getRowReadState(findRow(rows, "thread", (r) => r.thread.id === "perm"), [perm], null),
+      { canMarkRead: false, canMarkUnread: false },
+    );
+    assert.deepEqual(
+      getRowReadState(findRow(rows, "thread", (r) => r.thread.id === "waiting"), [waiting], null),
+      { canMarkRead: false, canMarkUnread: false },
+    );
+    // In a workspace with one unread and one read thread, workspace offers Mark as read
+    // and the remaining read thread can still be marked unread.
+    const mixed = [read, unread];
+    const mixedRows = buildRows(makeInput({ projects: [p1], workspaces: [wMulti], threads: mixed }));
+    assert.deepEqual(
+      getRowReadState(findRow(mixedRows, "workspace", (r) => r.workspace.id === "wMulti"), mixed, null),
+      { canMarkRead: true, canMarkUnread: false },
+    );
+    assert.deepEqual(
+      getRowReadState(findRow(mixedRows, "thread", (r) => r.thread.id === "read"), mixed, null),
+      { canMarkRead: false, canMarkUnread: true },
+    );
   });
 });

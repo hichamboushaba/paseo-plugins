@@ -4,6 +4,7 @@ import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import type { FontSizes } from "./metrics.js";
+import { extraColors } from "./theme.js";
 
 const IS_WEB = Platform.OS === "web";
 
@@ -53,10 +54,10 @@ export function SearchBox({
         style={[
           styles.field,
           {
-            height: compact ? 40 : 28,
-            borderRadius: compact ? 10 : 6,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface1,
+            height: compact ? 44 : 32,
+            borderRadius: 8,
+            borderColor: extraColors(theme).borderStrong,
+            backgroundColor: theme.colors.surface2,
           },
         ]}
       >
@@ -80,7 +81,7 @@ export function SearchBox({
             styles.input,
             {
               color: theme.colors.foreground,
-              fontSize: compact ? Math.round(14 * (fontSizes.base / 14)) : fontSizes.md,
+              fontSize: fontSizes.base,
             },
             IS_WEB ? styles.webInput : undefined,
           ]}
@@ -100,7 +101,7 @@ export function SearchBox({
               styles.clearButton,
               compact ? styles.clearButtonCompact : undefined,
               pressed || clearHovered
-                ? { backgroundColor: theme.colors.surface2 }
+                ? { backgroundColor: extraColors(theme).surface3 }
                 : undefined,
             ]}
           >
@@ -123,9 +124,9 @@ const styles = StyleSheet.create({
   field: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingLeft: 8,
-    paddingRight: 2,
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 4,
     borderWidth: 1,
   },
   input: {
@@ -142,12 +143,13 @@ const styles = StyleSheet.create({
   clearButton: {
     width: 24,
     height: 24,
-    borderRadius: 4,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
   clearButtonCompact: {
     width: 28,
     height: 28,
+    borderRadius: 14,
   },
 });

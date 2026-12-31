@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 import {
+  claudeMcpCredentialReasons,
+  codexMcpCredentialReasons,
   normalizeClaudeConfigDir,
   normalizePathWithAncestorRealpath,
   sanitizeAntigravitySettings,
@@ -20,6 +22,7 @@ test("sanitizeClaudeSettings drops plugin, marketplace, login and credential key
     env: {
       ANTHROPIC_API_KEY: "sk-secret",
       CLAUDE_CONFIG_DIR: "/somewhere",
+      GITHUB_TOKEN: "ghp_secret",
       AWS_PROFILE: "prod",
       MY_FLAG: "1",
     },
@@ -32,29 +35,34 @@ test("sanitizeClaudeSettings drops plugin, marketplace, login and credential key
   assert.deepEqual(sanitized.env, { MY_FLAG: "1" });
 });
 
-test("Codex sanitizer preserves env variable references and MCP reconciliation mirrors secrets verbatim", () => {
+test("Codex seed drops MCP servers entirely; reconciliation withholds key-carrying servers unless allowed", () => {
   const raw = '[mcp_servers."my-server"]\ncommand = "node"\nhttp_headers = { Authorization = "secret" }\nenv_http_headers = { CONTEXT7_API_KEY = "CONTEXT7_API_KEY" }\n[mcp_servers."my-server".env]\nCONTEXT7_API_KEY = "CONTEXT7_API_KEY"\n';
-  assert.match(sanitizeCodexConfig(raw), /env_http_headers/u);
-  assert.match(sanitizeCodexConfig(raw), /CONTEXT7_API_KEY/u);
+  const seeded = sanitizeCodexConfig(raw);
+  assert.doesNotMatch(seeded, /mcp_servers|env_http_headers|Authorization/u);
   const found = extractCodexMcpServers(raw);
   assert.ok(found.has("my-server"));
-  const result = reconcileCodexConfig('model = "x"\n[mcp_servers.local]\ncommand = "local"\n', raw, [], true, false);
-  assert.match(result.config, /Authorization = "secret"/u);
-  assert.match(result.config, /CONTEXT7_API_KEY = "CONTEXT7_API_KEY"/u);
-  assert.match(result.config, /mcp_oauth_credentials_store = "file"/u);
-  assert.deepEqual(result.mirroredKeys, ["my-server"]);
-  assert.doesNotMatch(reconcileCodexConfig(result.config, "", ["my-server"], true, true).config, /my-server/u);
+
+  const withheld = reconcileCodexConfig('model = "x"\n[mcp_servers.local]\ncommand = "local"\n', raw, [], true, false);
+  assert.doesNotMatch(withheld.config, /Authorization/u);
+  assert.match(withheld.config, /mcp_oauth_credentials_store = "file"/u);
+  assert.deepEqual(withheld.mirroredKeys, []);
+
+  const allowed = reconcileCodexConfig('model = "x"\n[mcp_servers.local]\ncommand = "local"\n', raw, [], true, false, ["my-server"]);
+  assert.match(allowed.config, /Authorization = "secret"/u);
+  assert.match(allowed.config, /CONTEXT7_API_KEY = "CONTEXT7_API_KEY"/u);
+  assert.deepEqual(allowed.mirroredKeys, ["my-server"]);
+  assert.doesNotMatch(reconcileCodexConfig(allowed.config, "", ["my-server"], true, true).config, /my-server/u);
 });
 
-test("Codex sanitizer keeps env_http_headers references but strips secret env names and values", () => {
+test("Codex sanitizer drops the whole MCP server, including env-variable header references", () => {
   const cleaned = sanitizeCodexConfig('[mcp_servers.docs]\nenv_http_headers = { CONTEXT7_API_KEY = "CONTEXT7_API_KEY" }\nenv_secret_token = "zzz"\nenv = { SERVICE_TOKEN = "zzz" }\n');
-  assert.match(cleaned, /env_http_headers = \{ CONTEXT7_API_KEY = "CONTEXT7_API_KEY" \}/u);
-  assert.doesNotMatch(cleaned, /env_secret_token|SERVICE_TOKEN|"zzz"/u);
+  assert.doesNotMatch(cleaned, /mcp_servers|env_secret_token|SERVICE_TOKEN|"zzz"/u);
 });
 
-test("Codex reconciliation preserves disabled mirror tracking and root dotted statements across CRLF and tables", () => {
+test("Codex reconciliation drops previously mirrored servers when sharing is off and preserves root dotted statements across CRLF and tables", () => {
   const disabled = reconcileCodexConfig('[mcp_servers.host]\r\ncommand = "old"\r\n', "", ["host"], false, true);
-  assert.deepEqual(disabled.mirroredKeys, ["host"]);
+  assert.deepEqual(disabled.mirroredKeys, []);
+  assert.doesNotMatch(disabled.config, /mcp_servers|command = "old"/u);
   const result = reconcileCodexConfig(
     '[mcp_servers.host]\r\ncommand = "old-host"\r\n[mcp_servers.local]\r\ncommand = "local"\r\n[model_providers.foo]\r\nmcp_servers = "keep"\r\n',
     'mcp_servers.local.command = "local"\r\nmcp_servers.local.args = [\r\n  "--flag"\r\n]\r\n[mcp_servers.host]\r\ncommand = "host"\r\nargs = [\r\n  "--verbose"\r\n]\r\n',
@@ -126,8 +134,7 @@ test("sanitizeCodexConfig removes login and endpoint overrides and keeps the req
   assert.doesNotMatch(sanitized, /forced_login_method|openai_base_url|api_key = |bearer_token|SERVICE_TOKEN/u);
   assert.match(sanitized, /model = "gpt-5"/u);
   assert.match(sanitized, /env_key = "ACME_API_KEY"/u);
-  assert.match(sanitized, /command = "docs-mcp"/u);
-  assert.match(sanitized, /REGION = "eu"/u);
+  assert.doesNotMatch(sanitized, /mcp_servers|docs-mcp|REGION/u);
 });
 
 test("sanitizeCodexConfig keeps a multi-line value intact when its key is removed", () => {
@@ -147,6 +154,105 @@ test("normalizePathWithAncestorRealpath resolves through the nearest existing an
   assert.equal(resolved, "/Volumes/real/Caf\u00e9/new");
 });
 
+test("claudeMcpCredentialReasons flags literal keys but not variable references", () => {
+  assert.deepEqual(
+    claudeMcpCredentialReasons({ command: "npx", args: ["-y", "server"], env: { MODE: "fast" } }),
+    [],
+  );
+  assert.deepEqual(claudeMcpCredentialReasons({ headers: { Authorization: "Bearer ${TOKEN}" } }), []);
+  assert.deepEqual(claudeMcpCredentialReasons({ headers: { Authorization: "Bearer literal-value-123456" } }), [
+    "headers (Authorization)",
+  ]);
+  assert.deepEqual(claudeMcpCredentialReasons({ env: { GREETING: "hello" } }), []);
+  assert.deepEqual(claudeMcpCredentialReasons({ env: { MY_TOKEN: "${MY_TOKEN}" } }), []);
+  assert.deepEqual(claudeMcpCredentialReasons({ env: { MY_TOKEN: "abc" } }), ["env (MY_TOKEN)"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ env: { FALLBACK: "${FALLBACK:-sk-defaultvalue}" } }), [
+    "env (FALLBACK)",
+  ]);
+  assert.deepEqual(claudeMcpCredentialReasons({ env: { PLAIN: "sk-abcdefghijklmnopqrstuvwxyz0123456789" } }), [
+    "env (PLAIN)",
+  ]);
+  assert.deepEqual(claudeMcpCredentialReasons({ headersHelper: "/bin/get-headers" }), ["headersHelper"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ url: "https://user:pass@example.com/mcp" }), ["url"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ url: "https://example.com/mcp?token=abc123" }), ["url"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ url: "https://example.com/mcp" }), []);
+  assert.deepEqual(claudeMcpCredentialReasons({ args: ["--api-key", "x"] }), ["args"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ args: ["--token=abc"] }), ["args"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ oauth: { clientSecret: "shh" } }), ["oauth.clientSecret"]);
+  // Connection strings and header pairs hide credentials outside dedicated fields.
+  assert.deepEqual(
+    claudeMcpCredentialReasons({ args: ["server-postgres", "postgresql://user:hunter2@localhost/db"] }),
+    ["args"],
+  );
+  assert.deepEqual(claudeMcpCredentialReasons({ env: { DATABASE_URL: "postgresql://user:pw@host/db" } }), [
+    "env (DATABASE_URL)",
+  ]);
+  assert.deepEqual(claudeMcpCredentialReasons({ args: ["--header", "Authorization: Bearer abc123"] }), ["args"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ env: { DB_PASS: "hunter2" } }), ["env (DB_PASS)"]);
+  assert.deepEqual(claudeMcpCredentialReasons({ url: "https://mcp.example.com/sk-abc12345678901234567890/sse" }), [
+    "url",
+  ]);
+});
+
+test("claudeMcpCredentialReasons never includes key values in its labels", () => {
+  const secret = "sk-live-1234567890abcdef";
+  const reasons = claudeMcpCredentialReasons({
+    headers: { Authorization: secret },
+    env: { SOME_KEY: secret },
+  });
+  assert.ok(reasons.length > 0);
+  assert.equal(reasons.join(" ").includes(secret), false);
+});
+
+test("codexMcpCredentialReasons reuses the sanitizer rules and adds value checks", () => {
+  const entry = (toml: string) => {
+    const found = extractCodexMcpServers(toml);
+    return [...found.values()][0] ?? [];
+  };
+  assert.deepEqual(codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\n')), []);
+  assert.deepEqual(codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\nbearer_token = "abc"\n')), [
+    "bearer_token",
+  ]);
+  assert.deepEqual(
+    codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\nhttp_headers = { Authorization = "Bearer abc" }\n')),
+    ["http_headers"],
+  );
+  assert.deepEqual(
+    codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\n[mcp_servers.a.http_headers]\nAuthorization = "Bearer abc"\n')),
+    ["http_headers.Authorization"],
+  );
+  assert.deepEqual(
+    codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\n[mcp_servers.a.env]\nSERVICE_TOKEN = "zzz"\n')),
+    ["env (SERVICE_TOKEN)"],
+  );
+  assert.deepEqual(
+    codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\nenv_http_headers = { Authorization = "MY_AUTH" }\nbearer_token_env_var = "MY_TOKEN"\n')),
+    [],
+  );
+  assert.deepEqual(codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\nargs = ["--api-key", "x"]\n')), [
+    "args",
+  ]);
+  assert.deepEqual(
+    codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\nurl = "https://user:pass@example.com/mcp"\n')),
+    ["url"],
+  );
+  assert.deepEqual(
+    codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\nargs = ["postgresql://user:pw@host/db"]\n')),
+    ["args"],
+  );
+  assert.deepEqual(
+    codexMcpCredentialReasons(entry('[mcp_servers.a]\ncommand = "x"\n[mcp_servers.a.env]\nDB_PASS = "hunter2"\n')),
+    ["env (DB_PASS)"],
+  );
+  // env_http_headers values only name variables, however long and digit-heavy the names are.
+  assert.deepEqual(
+    codexMcpCredentialReasons(
+      entry('[mcp_servers.a]\ncommand = "x"\nenv_http_headers = { X_CUSTOM_HEADER_123456 = "X_CUSTOM_HEADER_123456" }\n'),
+    ),
+    [],
+  );
+});
+
 test("normalizeClaudeConfigDir returns null when the override is the default ~/.claude or blank", () => {
   const home = "/Users/ana";
   const realpath = (target: string) => target;
@@ -154,4 +260,21 @@ test("normalizeClaudeConfigDir returns null when the override is the default ~/.
   assert.equal(normalizeClaudeConfigDir("~/.claude", home, realpath, false), null);
   assert.equal(normalizeClaudeConfigDir("/Users/ANA/.CLAUDE", home, realpath, true), null);
   assert.equal(normalizeClaudeConfigDir("~/work-claude/", home, realpath, false), "/Users/ana/work-claude");
+});
+
+test("Codex reconciliation keeps servers written under a bare [mcp_servers] header", () => {
+  const profile = '[mcp_servers]\nlocal = { command = "npx", args = [\n  "-y",\n] }\n"my docs".url = "https://docs.example"\n[mcp_servers.other]\ncommand = "node"\n';
+  const { config } = reconcileCodexConfig(profile, "", [], true, false);
+  assert.match(config, /^mcp_servers\.local = \{ command = "npx", args = \[\n  "-y",\n\] \}$/mu);
+  assert.match(config, /^mcp_servers\."my docs"\.url = "https:\/\/docs\.example"$/mu);
+  assert.match(config, /^\[mcp_servers\.other\]\ncommand = "node"$/mu);
+  assert.equal(reconcileCodexConfig(config, "", [], true, false).config, config);
+});
+
+test("a Codex server written as one inline table is checked for keys field by field", () => {
+  const reasons = (value: string) => codexMcpCredentialReasons([`mcp_servers.x = ${value}`]);
+  assert.deepEqual(reasons('{ command = "npx", args = ["-y", "a=b, {c}"], env = { REGION = "eu" } }'), []);
+  assert.deepEqual(reasons('{ command = "npx", args = ["--token", "abc123"] }'), ["args"]);
+  assert.deepEqual(reasons('{ command = "npx", env = { REGION = "eu", MY_PASS = "hunter2" } }'), ["env (MY_PASS)"]);
+  assert.deepEqual(reasons('{ url = "https://x.example/mcp?token=abc123" }'), ["url"]);
 });

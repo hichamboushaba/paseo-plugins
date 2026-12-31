@@ -15,6 +15,8 @@ Versions match the npm package and the `keep-awake/v<version>` tags.
 
 - Requires Paseo 0.22.1 or later, up from 0.22.0, and updates `@getpaseo/plugin` and
   `@getpaseo/client` to 0.22.1.
+- Refreshed the popover to match Paseo's own menus: a tinted status badge and lighter rows,
+  with the selected mode shown by its check mark alone.
 
 ## 0.2.0 - 2026-12-22
 

@@ -44,6 +44,9 @@ function makeAgentSnapshot(overrides: Partial<PluginAgentSnapshot> = {}): Plugin
     parentAgentId: null,
     labels: {},
     metadata: {},
+    lastUsage: null,
+    sessionMetrics: [],
+    pendingPermissions: [],
     ...overrides,
   };
 }
@@ -62,6 +65,7 @@ describe("threadFields", () => {
     const firstFields = threadFields(first);
     const streamedFields = threadFields(streamed);
     assert.equal("lastActivityAt" in firstFields, false);
+    assert.equal("updatedAt" in firstFields, false);
     assert.equal(JSON.stringify(firstFields), JSON.stringify(streamedFields));
   });
 
@@ -105,6 +109,7 @@ describe("threadFields", () => {
 
     const idleFields = threadFields(idle);
     assert.equal(idleFields.lastActivityAt, Date.parse("2026-12-19T10:01:00.000Z"));
+    assert.equal(idleFields.updatedAt, "2026-12-19T10:00:00.000Z");
     assert.notEqual(JSON.stringify(threadFields(running)), JSON.stringify(idleFields));
   });
 

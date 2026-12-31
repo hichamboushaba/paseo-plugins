@@ -30,6 +30,9 @@ import {
 import {
   archiveThread,
   archiveWorkspace,
+  clearThreadAttention,
+  clearWorkspaceAttention,
+  markWorkspaceUnread,
   removeProject,
   renameProject,
   renameThread,
@@ -53,6 +56,7 @@ import {
   collectCascadeArchivedKeys,
   getArchiveDecision,
   getMenuItems,
+  getRowReadState,
   type GetMenuItemsOptions,
 } from "./menu-items.js";
 import { RowMenu, type MenuState } from "./menu.js";
@@ -259,6 +263,7 @@ function HeaderIconButton({
   iconName,
   label,
   color,
+  activeColor,
   hoverBg,
   active,
   disabled,
@@ -268,6 +273,7 @@ function HeaderIconButton({
   iconName: string;
   label: string;
   color: string;
+  activeColor: string;
   hoverBg: string;
   active?: boolean;
   disabled?: boolean;
@@ -296,7 +302,7 @@ function HeaderIconButton({
         !disabled && (active || hovered) ? { backgroundColor: hoverBg } : undefined,
       ]}
     >
-      <Icon name={iconName} size={compact ? 17 : 15} color={color} />
+      <Icon name={iconName} size={16} color={active && !disabled ? activeColor : color} />
     </Pressable>
   );
 }
@@ -1058,6 +1064,12 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       if (!row) {
         return { canDrag, isSearching: reorderLocked, groups };
       }
+      const base: GetMenuItemsOptions = {
+        canDrag,
+        isSearching: reorderLocked,
+        groups,
+        ...getRowReadState(row, threadsRef.current, activeKeyRef.current),
+      };
       if (row.kind === "thread" && row.pinned && !row.isSubagent) {
         const visiblePinnedKeys = rowsListRef.current
           .filter(
@@ -1067,9 +1079,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
           .map((candidate) => candidate.thread.key);
         const idx = visiblePinnedKeys.indexOf(row.thread.key);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < visiblePinnedKeys.length - 1,
         };
@@ -1078,9 +1088,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         const siblingKeys = getOrderScopeKeys(rowsListRef.current, row.order);
         const idx = siblingKeys.indexOf(row.order.key);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < siblingKeys.length - 1,
         };
@@ -1088,9 +1096,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       if (row.kind === "group") {
         const idx = currentLayout.groups.findIndex((g) => g.id === row.groupId);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < currentLayout.groups.length - 1,
         };
@@ -1102,14 +1108,12 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         );
         const idx = sectionProjects.findIndex((candidate) => candidate.entry === row.entry);
         return {
-          canDrag,
-          isSearching: reorderLocked,
-          groups,
+          ...base,
           canMoveUp: idx > 0,
           canMoveDown: idx !== -1 && idx < sectionProjects.length - 1,
         };
       }
-      return { canDrag, isSearching: reorderLocked, groups };
+      return base;
     },
     [canDrag, reorderLocked],
   );
@@ -1622,6 +1626,43 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
       edit((current) => pinThread(current, threadKey));
     },
     [edit],
+  );
+
+  const handleMarkThreadRead = useCallback(
+    (thread: Thread) => {
+      if (heldRef.current?.key === thread.key) {
+        heldRef.current = { key: thread.key, unread: false, state: "none" };
+      }
+      void clearThreadAttention({ paseo, thread, hosts: hostsRef.current }).then((r) => {
+        if (!r.ok) toast.error(r.error);
+      });
+    },
+    [paseo, toast],
+  );
+
+  const handleMarkWorkspaceRead = useCallback(
+    (workspace: Workspace) => {
+      const heldKey = heldRef.current?.key ?? null;
+      if (
+        heldKey !== null &&
+        threadsRef.current.some((t) => t.key === heldKey && t.workspaceKey === workspace.key)
+      ) {
+        heldRef.current = { key: heldKey, unread: false, state: "none" };
+      }
+      void clearWorkspaceAttention({ paseo, workspace, hosts: hostsRef.current }).then((r) => {
+        if (!r.ok) toast.error(r.error);
+      });
+    },
+    [paseo, toast],
+  );
+
+  const handleMarkWorkspaceUnread = useCallback(
+    (workspace: Workspace) => {
+      void markWorkspaceUnread({ paseo, workspace, hosts: hostsRef.current }).then((r) => {
+        if (!r.ok) toast.error(r.error);
+      });
+    },
+    [paseo, toast],
   );
 
   const handleUnpin = useCallback(
@@ -2477,7 +2518,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
   const menuRow = menu ? (rowsByKey.get(menu.rowKey) ?? null) : null;
   const menuOptions = useMemo(
     () => getMenuOptionsForRow(menuRow),
-    [getMenuOptionsForRow, menuRow, layout, displayedRows],
+    [getMenuOptionsForRow, menuRow, layout, displayedRows, threads, activeKey],
   );
   const menuRowLabel = menuRow ? getRowLabel(menuRow, pendingTitles, pendingProjectNames) : "";
 
@@ -2530,6 +2571,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               iconName={hasExpandedSection ? "ChevronsDownUp" : "ChevronsUpDown"}
               label={hasExpandedSection ? "Collapse all" : "Expand all"}
               color={theme.colors.foregroundMuted}
+              activeColor={theme.colors.foreground}
               hoverBg={theme.colors.surface2}
               disabled={isFiltering}
               compact={compact}
@@ -2540,6 +2582,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
             iconName="ListChecks"
             label="Bulk archive"
             color={theme.colors.foregroundMuted}
+            activeColor={theme.colors.foreground}
             hoverBg={theme.colors.surface2}
             active={bulkArchiveScope !== null}
             compact={compact}
@@ -2550,6 +2593,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               iconName="FolderPlus"
               label="New group"
               color={theme.colors.foregroundMuted}
+              activeColor={theme.colors.foreground}
               hoverBg={theme.colors.surface2}
               active={dialog?.kind === "new_group"}
               compact={compact}
@@ -2563,6 +2607,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               color={
                 filterMatches !== null ? theme.colors.foreground : theme.colors.foregroundMuted
               }
+              activeColor={theme.colors.foreground}
               hoverBg={theme.colors.surface2}
               active={filterAnchor !== null || filterMatches !== null}
               compact={compact}
@@ -2573,6 +2618,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
             iconName="SlidersHorizontal"
             label="Display options"
             color={theme.colors.foregroundMuted}
+            activeColor={theme.colors.foreground}
             hoverBg={theme.colors.surface2}
             active={displayOpen}
             compact={compact}
@@ -2807,6 +2853,9 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
         onCommitGroupEdit={handleEditGroup}
         onCopyBranch={handleCopyBranch}
         onCopyPath={handleCopyPath}
+        onMarkThreadRead={handleMarkThreadRead}
+        onMarkWorkspaceRead={handleMarkWorkspaceRead}
+        onMarkWorkspaceUnread={handleMarkWorkspaceUnread}
         onPin={handlePin}
         onUnpin={handleUnpin}
         onNewThread={handleNewThread}
@@ -2922,9 +2971,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   headerButton: {
-    width: 24,
-    height: 24,
-    borderRadius: 5,
+    width: 26,
+    height: 26,
+    borderRadius: 6,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2933,7 +2982,7 @@ const styles = StyleSheet.create({
     height: 32,
   },
   headerButtonDisabled: {
-    opacity: 0.4,
+    opacity: 0.5,
   },
   errorBanner: {
     flexDirection: "row",

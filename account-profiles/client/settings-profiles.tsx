@@ -27,6 +27,7 @@ import { SuggestedRules } from "./suggested-rules.js";
 import {
   authStatusTone,
   changedAccountFrom,
+  describeHostLoginsChange,
   errorMessage,
   formatAuthDetail,
   formatAuthStatus,
@@ -73,6 +74,8 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
   const [modal, setModal] = useState<ProfileModalTarget | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [pendingHostDefault, setPendingHostDefault] = useState<string | null>(null);
+  const [hostDefaultError, setHostDefaultError] = useState<string | null>(null);
   const nextKey = useRef(1);
 
   if (state.isPending) return <Loading />;
@@ -97,27 +100,43 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
 
   const report = (cause: unknown, fallback: string) => toast.error(errorMessage(cause, fallback));
 
+  // Choosing in the dropdown only records the choice; the confirmation dialog applies it.
   const setHostDefault = (value: string) => {
-    if (value === NONE_VALUE) {
-      if (hostDefault === null) return;
-      updateProfile.mutate(
-        { id: hostDefault.id, usesHostDefaults: false },
-        {
-          onSuccess: () => toast.show("All profiles now use isolated folders."),
-          onError: (cause) => report(cause, "Could not update existing CLI logins."),
-        },
-      );
-      return;
-    }
+    if (value === NONE_VALUE && hostDefault === null) return;
     if (hostDefault?.id === value) return;
-    const target = profiles.find((profile) => profile.id === value);
-    updateProfile.mutate(
-      { id: value, usesHostDefaults: true },
-      {
-        onSuccess: () => toast.show(`${target?.name ?? value} now uses your existing CLI logins.`),
-        onError: (cause) => report(cause, "Could not update existing CLI logins."),
-      },
-    );
+    setHostDefaultError(null);
+    setPendingHostDefault(value);
+  };
+
+  const pendingHostTarget =
+    pendingHostDefault === null || pendingHostDefault === NONE_VALUE
+      ? null
+      : (profiles.find((profile) => profile.id === pendingHostDefault) ?? null);
+  const pendingHostMissing =
+    pendingHostDefault !== null && pendingHostDefault !== NONE_VALUE && pendingHostTarget === null;
+  const pendingHostDescription =
+    pendingHostDefault === null || pendingHostMissing
+      ? null
+      : describeHostLoginsChange(hostDefault, pendingHostDefault === NONE_VALUE ? null : pendingHostTarget);
+
+  const runHostDefaultConfirm = async () => {
+    if (pendingHostDefault === null || pendingHostMissing) return;
+    setHostDefaultError(null);
+    try {
+      if (pendingHostDefault === NONE_VALUE) {
+        if (hostDefault === null) return;
+        await updateProfile.mutateAsync({ id: hostDefault.id, usesHostDefaults: false });
+        setPendingHostDefault(null);
+        toast.show("All profiles now use isolated folders.");
+      } else {
+        const target = pendingHostTarget;
+        await updateProfile.mutateAsync({ id: pendingHostDefault, usesHostDefaults: true });
+        setPendingHostDefault(null);
+        toast.show(`${target?.name ?? pendingHostDefault} now uses your existing CLI logins.`);
+      }
+    } catch (cause) {
+      setHostDefaultError(errorMessage(cause, "Could not update existing CLI logins."));
+    }
   };
 
   const setFallbackProfile = (value: string) => {
@@ -282,7 +301,7 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
             <View style={{ gap: 14 }}>
               <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: 20 }}>
                 {confirm.kind === "cleanup"
-                  ? "Deletes this profile's sign-ins and all its chat history, including archived chats. Its name, color, and routing rules stay."
+                  ? "Deletes this profile's sign-ins and all its chat history, including archived chats. Its name, color, routing rules, and shared MCP servers stay."
                   : "Also removes its routing rules and project assignments. Its archived chats will not reopen. Its folders and sign-ins stay on disk."}
               </Text>
               <ErrorText message={profileRemoveBlockReason(confirm.profile, confirm.profile.pinnedAgentCount)} theme={theme} />
@@ -307,6 +326,54 @@ export function ProfilesSettingsScreen({ theme, layout, navigation, pluginHost }
               </View>
             </View>
           )}
+        </Modal.Content>
+      </Modal>
+
+      <Modal
+        title={pendingHostDescription?.title ?? (pendingHostMissing ? "Profile no longer exists" : "")}
+        open={pendingHostDefault !== null}
+        onOpenChange={(open) => {
+          if (!open && !updateProfile.isPending) setPendingHostDefault(null);
+        }}
+      >
+        <Modal.Content>
+          <View style={{ gap: 14 }}>
+            {pendingHostMissing ? (
+              <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: 20 }}>
+                That profile no longer exists. Pick another one.
+              </Text>
+            ) : pendingHostDescription === null ? (
+              <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: 20 }}>
+                This change has already been applied.
+              </Text>
+            ) : (
+              pendingHostDescription?.lines.map((line) => (
+                <Text key={line} style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: 20 }}>
+                  {line}
+                </Text>
+              ))
+            )}
+            <ErrorText message={hostDefaultError} theme={theme} />
+            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+              <Button
+                label="Cancel"
+                theme={theme}
+                onPress={() => setPendingHostDefault(null)}
+                disabled={updateProfile.isPending}
+              />
+              <Button
+                label={
+                  updateProfile.isPending
+                    ? "Saving…"
+                    : (pendingHostDescription?.confirmLabel ?? "Confirm")
+                }
+                theme={theme}
+                variant={pendingHostDescription?.destructive === true ? "danger" : "primary"}
+                onPress={() => void runHostDefaultConfirm()}
+                disabled={updateProfile.isPending || pendingHostMissing || pendingHostDescription === null}
+              />
+            </View>
+          </View>
         </Modal.Content>
       </Modal>
     </View>
@@ -358,7 +425,7 @@ function ProfileCard({
           <View style={{ flex: compact ? undefined : 1, gap: 6, minWidth: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <ColorDot color={profile.color} theme={theme} size={10} />
-              <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}>
+              <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
                 {profile.name}
               </Text>
               {showId ? <Muted theme={theme}>{profile.id}</Muted> : null}
@@ -439,13 +506,13 @@ function ProfileCard({
               size={14}
               color={theme.colors.foregroundMuted}
             />
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontWeight: "500" }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontWeight: "500" }}>
               Folders
             </Text>
             {foldersOpen ? null : (
               <Text
                 numberOfLines={1}
-                style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, flex: 1 }}
+                style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, flex: 1 }}
               >
                 {formatFoldersPreview(profile)}
               </Text>
@@ -460,10 +527,10 @@ function ProfileCard({
             <View style={{ gap: 6, paddingLeft: 20 }}>
               {folders.map((folder) => (
                 <View key={folder.label} style={{ gap: 1 }}>
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontWeight: "500" }}>
+                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontWeight: "500" }}>
                     {folder.label}
                   </Text>
-                  <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.xs }}>
+                  <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.sm }}>
                     {folder.path}
                   </Text>
                 </View>
@@ -548,7 +615,7 @@ function ProviderRow({
         <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <ProviderIcon provider={providerId} size={16} color={theme.colors.foreground} />
-            <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>{name}</Text>
+            <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>{name}</Text>
             {status === undefined ? null : (
               <Badge label={formatAuthStatus(status.status)} tone={authStatusTone(status.status)} theme={theme} />
             )}
@@ -556,7 +623,7 @@ function ProviderRow({
           {detail === null ? null : (
             <Text
               numberOfLines={2}
-              style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, paddingLeft: 24 }}
+              style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: 16, paddingLeft: 24 }}
             >
               {detail}
             </Text>
