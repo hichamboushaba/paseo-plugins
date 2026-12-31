@@ -193,7 +193,7 @@ const CATALOG_LABELS_QUERY = `
 `;
 
 const MEMBER_TEAM_LABELS_QUERY = `
-  query IssueDeskMemberTeamLabels($teamIds: [String!]!, $after: String) {
+  query IssueDeskMemberTeamLabels($teamIds: [ID!]!, $after: String) {
     issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { id: { in: $teamIds } }, isGroup: { eq: false } }) {
       nodes { ${LABEL_FIELDS} }
       pageInfo { hasNextPage endCursor }
@@ -214,7 +214,7 @@ const TEAM_FACETS_QUERY = `
 `;
 
 const TEAM_LABELS_QUERY = `
-  query IssueDeskTeamLabels($id: String!, $after: String) {
+  query IssueDeskTeamLabels($id: ID!, $after: String) {
     issueLabels(first: ${CATALOG_LABEL_PAGE_SIZE}, after: $after, filter: { team: { id: { eq: $id } }, isGroup: { eq: false } }) {
       nodes { ${LABEL_FIELDS} }
       pageInfo { hasNextPage endCursor }
