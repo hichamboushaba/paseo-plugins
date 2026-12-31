@@ -6,6 +6,8 @@ See [OVERVIEW.md](OVERVIEW.md) for how it works, setup, and limits, and [CHANGEL
 
 Requires Paseo `>=0.22.4`.
 
+![Repo Guard settings, with the repositories each provider may start in](images/settings.png)
+
 ## Install
 
 From a checkout of this repository, install the plugin directory by path:
@@ -15,7 +17,13 @@ paseo plugin install /absolute/path/to/paseo-plugins/repo-guard
 paseo plugin ls repo-guard
 ```
 
-`paseo plugin ls` should report `repo-guard` as `running`. Then open **Settings → Plugins → Repo Guard**.
+`paseo plugin ls` should report `repo-guard` as `running`. Then open **Settings → Plugins → Repo Guard** and choose a provider:
+
+![Choosing the repositories for one provider, on desktop and on a phone](images/edit-provider.png)
+
+A launch that isn't allowed is refused, and the agent that asked is told to use a different provider:
+
+![A refused launch in a chat, followed by one with an allowed provider](images/refused-launch.png)
 
 To lift the limits and keep the rules, run `paseo plugin disable repo-guard`. `paseo plugin remove repo-guard` also deletes the rules.
 

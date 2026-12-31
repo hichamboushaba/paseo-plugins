@@ -22,6 +22,8 @@
     "client/",
     "server/",
     "shared/",
+    "images/",
+    "!images/*.svg",
     "!**/*.test.ts",
     "!**/*.test-helper.ts",
     "LICENSE",

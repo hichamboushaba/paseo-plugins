@@ -2,5 +2,7 @@
   "id": "repo-guard",
   "name": "Repo Guard",
   "description": "Lets you choose which agent providers may start in which Git repositories.",
+  "icon": "images/icon.png",
+  "media": ["images/settings.png", "images/edit-provider.png", "images/refused-launch.png"],
   "requirements": { "paseo": ">=0.22.4" }
 }
