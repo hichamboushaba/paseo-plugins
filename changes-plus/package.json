@@ -21,7 +21,10 @@
   "type": "module",
   "files": [
     "paseo-plugin.json",
-    "assets/",
+    "assets/icon.png",
+    "assets/changes-plus-overview.png",
+    "assets/folder-filter-and-edits.png",
+    "assets/split-and-mobile.png",
     "index.client.tsx",
     "index.server.ts",
     "client/",

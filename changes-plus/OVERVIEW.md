@@ -1,38 +1,38 @@
 # Changes+
 
-The Changes tab in Paseo, upgraded with every changed file in one collapsible list, a folder sidebar to narrow it, multi-line selection, commit-safe anchors, and inline AI discussion threads. Published on npm as `paseo-changes-plus`.
+Review Git changes inside Paseo with a collapsible multi-file diff list, a folder sidebar, diff-only text search, commit filtering with full message previews, and inline AI discussion threads anchored to specific lines.
 
-## What it does
+## How it works
 
-- **One list of files**: Every changed file, with a sticky header that shows its status, line counts and open threads even when collapsed. Deleted, binary, lock, generated and very large files start collapsed.
-- **Folder sidebar**: Click a folder name to show only its files; click it again, or **Show all**, to clear the filter. The chevron only folds the tree. Clicking a file expands it and scrolls to it. **Find file…** searches the tree without changing the diff.
-- **Scopes & commit-safe anchors**: Switch between All changes, Uncommitted and recent commits. Threads follow their lines when code moves. When the lines change, the thread stays on the file marked **Outdated**, with the original lines quoted.
-- **Diff viewer**: Unified and Split views, wrapped long lines, syntax and word highlights, and buttons to show more context. If files change while you are selecting lines or writing a reply, the diff waits and offers **Reload**.
-- **Inline AI threads with main-chat context**: Select line numbers by dragging, Shift-clicking or tapping, then start a background thread on them. Short chats pass Paseo's fork context directly; long chats pass a structured brief plus a `search_main_chat` lookup tool. Pick the chat, or **Diff only**, in the composer or the **⋯** menu.
-- **Threads list**: Opens any thread, switching scope or clearing the filter when needed. A dot on the button shows when a thread needs approval, failed or is running.
-- **Per-thread Ask / Edit mode & safe Undo**: New threads default to read-only **Ask** mode. Pick **Edit** next to **Start thread**, or later in the thread, to apply small changes directly when no other agent is running in the same repository, live-refreshing the diff in place. **Undo** verifies file hashes and blocks if another agent edited or committed concurrently.
-- **Send to main chat**: Escalate a thread's distilled takeaway (or send a direct note from the new-thread composer) into the main agent's draft or queue it with `activeTurnBehavior: "queue"`.
+Changes+ adds a **Changes+** panel tab to any Git workspace (open it from the workspace `+` menu, the Explorer panel menu, the Command Center, or `Cmd+Shift+D` / `Ctrl+Shift+D`).
 
-## Requirements
+- **Collapsible file list and folder sidebar**: Every changed file renders in one scrolling document with sticky, collapsible headers showing status, line counts, and open threads. Deleted, binary, lock, generated, and very large files start collapsed. Click a folder name in the sidebar to filter the diff to that folder (click it again or **Show all** to clear); click the chevron to fold or open the folder in the tree; click a file to expand and jump to it. The sidebar docks on wide windows, opens as an overlay on narrower split panes, and opens as a sheet on phones.
+- **Scopes and full commit messages**: Switch between **All changes** (against the base branch), **Uncommitted**, and individual branch commits ahead of the base branch. Opening the panel on a clean working tree switches to **All changes** automatically. The top bar displays the current branch and shortened base branch (for example `origin/main` or `main`). Hovering a commit in the desktop scope menu previews its full subject and body when hidden; selecting a single commit adds a collapsible commit message banner above the diff when the subject is clipped or has a body.
+- **Diff viewer and search**: Switch between **Unified** and **Split** layouts (on desktop windows 800px or wider), with soft-wrapped long lines, syntax and intraline word highlights, and buttons to expand surrounding context. Press `Cmd+F` on macOS or `Ctrl+F` elsewhere (or pick **Find in diff** from the **⋯** menu) to search across all visible diff lines, including collapsed files and expanded context, stepping through matches with `Enter` and `Shift+Enter`.
+- **Inline AI threads**: Drag or Shift-click line numbers on desktop (or tap line numbers and press **Comment** on touch screens) to start a background Paseo agent thread anchored to those lines. Short workspace chats pass Paseo fork context directly; longer chats pass a compact brief and attach a `search_main_chat` lookup tool. Pick which workspace chat supplies context, or choose **Diff only**, in the composer or the **⋯** menu. Threads track moved lines across edits and stay pinned on their file marked **Outdated** with the original snippet if those lines change.
+- **Ask and Edit modes with Undo**: New threads default to read-only **Ask** mode, with an **Ask / Edit** toggle beside **Start thread** and inside each thread. On Claude and Codex, Ask mode permits in-root file reads, local search tools (excluding `web_search`), and a deny-by-default allowlist of single-command read-only `git`, `rg`, `grep`, `fd`, `find`, `ls`, `cat`, `head`, `tail`, and `wc` invocations while blocking edits and other shell commands. In **Edit** mode, edits inside the repository are approved while no other agent is active in that repo, and **Undo** verifies file hashes before restoring the baseline.
+- **Send to main chat**: Hand off a thread summary, the last message, or a direct draft comment into the selected workspace chat's composer draft or send it with `activeTurnBehavior: "queue"`.
+
+## Setup
 
 - Paseo `0.23.0` or later on both daemon and app, with plugins enabled.
-- `git` on the daemon host's `PATH`.
+- `git` available on the daemon host's `PATH`.
+- Works on macOS, Linux, and Windows daemon hosts, and on Paseo Desktop, Web, iOS, and Android clients. No extra accounts, API keys, or plugin settings are required beyond your configured Paseo agent providers.
 
-## How to open
+## Data access and permissions
 
-- Open **Changes+** from the workspace `+` tab menu or Explorer panel menu (the tab title stays **Changes+** while the toolbar shows the active scope).
-- Press `Cmd+Shift+D` / `Ctrl+Shift+D` or run **Open Changes+** in the Command Center.
-
-## What it reads and writes
-
-- Runs read-only `git` commands inside the workspace's repository root to read diffs, commits, and file context.
-- Stores thread metadata and latest undo snapshots under Paseo's plugin data directory (`threads.json` and `undo/<threadId>.json`).
+- RPCs and subscriptions use `workspace.read` for reading diffs, commits, expanded context, and threads, and `workspace.write` for creating, replying to, updating, undoing, and deleting threads.
+- Runs read-only `git` commands inside the workspace repository root to load diffs, commits, and file context, and polls repository status to refresh diffs live.
+- Stores thread metadata and latest undo snapshots locally under Paseo's plugin data directory (`threads.json` and `undo/<threadId>.json`).
 - Creates hidden background Paseo agents (labeled `changes-plus: thread`) in the workspace when you start threads, and archives them when you delete a thread.
-- Sends the selected diff lines, surrounding context, main-chat context (or `search_main_chat` results), and your thread prompts to the workspace's configured agent provider.
-- Writes working-tree files only when a thread is switched to **Edit** mode and edits files, or when you confirm **Undo edit**.
+- Sends selected diff lines, surrounding context, main-chat context (or `search_main_chat` tool results), and your thread prompts to the workspace's configured agent provider.
+- Writes working-tree files only when a thread is in **Edit** mode and edits files, or when you confirm **Undo**.
 
 ## Limits
 
-- Read-only enforcement in **Ask** mode relies on provider permission hooks; providers that edit without prompting Paseo cannot be strictly blocked and show a notice in the thread.
+- Paseo does not let plugins replace or extend the native Changes tab, so Changes+ runs as its own panel tab.
+- Strict read-only enforcement in **Ask** mode applies to Claude and Codex; other providers that edit without prompting Paseo show an info notice in the thread instead.
 - A permission request already waiting in the UI is not re-checked after you press Allow.
+- Diffs exceeding 25,000 lines mark remaining files as truncated instead of loading them.
 - Undo covers working-tree changes to non-ignored UTF-8 text files up to 512 KiB made while no other agent was active and `HEAD` did not move.
+- Git staging, discarding individual hunks, and GitHub PR review submission are out of scope for v0.1.0.
