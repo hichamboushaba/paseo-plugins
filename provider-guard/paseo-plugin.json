@@ -1,0 +1,8 @@
+{
+  "id": "provider-guard",
+  "name": "Provider Guard",
+  "description": "Lets you choose which Git repositories each provider may start agents in.",
+  "icon": "images/icon.png",
+  "media": ["images/settings.png", "images/edit-provider.png", "images/refused-launch.png"],
+  "requirements": { "paseo": ">=0.22.4" }
+}
