@@ -278,6 +278,14 @@ describe("getDiff files", () => {
       withCommitSingle.commits.map((c) => c.subject),
       ["feature commit"],
     );
+    assert.equal(withCommitSingle.commits[0].body, "");
+
+    await write(dir, "a.txt", "more detail\n");
+    await sh(dir, "add", "-A");
+    await sh(dir, "commit", "-m", "subject line", "-m", "First paragraph.\n\nSecond paragraph.");
+    const withBody = await getDiff(dir, "refs/remotes/origin/master", { kind: "base" });
+    assert.equal(withBody.commits[0].subject, "subject line");
+    assert.equal(withBody.commits[0].body, "First paragraph.\n\nSecond paragraph.");
   });
 });
 

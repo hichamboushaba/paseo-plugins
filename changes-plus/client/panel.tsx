@@ -9,13 +9,14 @@ import {
   useWorkspace,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { Icon, Loading, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, type TextInput, View } from "react-native";
 import { z } from "zod";
 import { formatLines, placeThread, sideLines } from "../shared/anchor.js";
 import {
+  type CommitSummary,
   type DiffFile,
   type DiffScope,
   type EditSummary,
@@ -31,7 +32,7 @@ import { DiffViewer, type JumpTarget } from "./diff-viewer.js";
 import { FileTree } from "./file-tree.js";
 import { FindBar } from "./find-bar.js";
 import { findDiffMatches, type FindMatch, groupMatchesByLine, withActiveFindMatch } from "./models/find.js";
-import { defaultCollapsedFiles, filterFilesByFolder } from "./models/format.js";
+import { defaultCollapsedFiles, filterFilesByFolder, formatRelativeDate } from "./models/format.js";
 import { buildDocumentRows } from "./models/rows.js";
 import { type Selection, selectDiffLine } from "./models/selection.js";
 import { threadsAttention } from "./models/thread-status.js";
@@ -43,7 +44,7 @@ import type { ThreadHost } from "./thread-conversation.js";
 import { JUMPER_WIDTH, type JumperThread, ThreadJumper } from "./thread-jumper.js";
 import { TopBar } from "./top-bar.js";
 import { errorText, scopeKeyOf, useDiff } from "./use-diff.js";
-import { attachFindListener, focusAndSelect, isPanelActiveForFind, trackDragEnd } from "./web.js";
+import { attachFindListener, containScrollStyle, focusAndSelect, isPanelActiveForFind, trackDragEnd } from "./web.js";
 
 const SIDEBAR_WIDTH = 240;
 const OVERLAY_WIDTH = 300;
@@ -613,6 +614,8 @@ export function ChangesPlusPanel({
   const viewerWidth = besideSidebar - (jumperOpen && jumperPlacement === "docked" ? JUMPER_WIDTH : 0);
   const selectionBarShown = selection !== null && commenting.composer === null && !draggingRef.current;
   const hiddenFileCount = files.length - visibleFiles.length;
+  const activeCommit =
+    scope.kind === "commit" ? (diff.commits.find((commit) => commit.sha === scope.sha) ?? null) : null;
 
   const tree = (
     <FileTree
@@ -748,6 +751,9 @@ export function ChangesPlusPanel({
         ) : null}
 
         <View style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
+          {activeCommit === null ? null : (
+            <CommitBanner key={activeCommit.sha} commit={activeCommit} compact={compact} theme={theme} />
+          )}
           {folderFilter === null || files.length === 0 ? null : (
             <Strip theme={theme}>
               <Icon name="ListFilter" size={14} color={p.infoText} />
@@ -909,6 +915,77 @@ export function ChangesPlusPanel({
 
 function splitShown(view: PanelState["view"], compact: boolean, width: number): PanelState["view"] {
   return !compact && width >= SPLIT_MIN_WIDTH ? view : "unified";
+}
+
+function CommitBanner({ commit, compact, theme }: { commit: CommitSummary; compact: boolean; theme: PluginTheme }) {
+  const p = palette(theme);
+  const [expanded, setExpanded] = useState(false);
+  const meta = `${commit.sha.slice(0, 7)} · ${commit.author} · ${formatRelativeDate(commit.date)}`;
+  const hasDetails = commit.body !== "" || commit.subject.length > 60 || compact;
+  return (
+    <View
+      style={{
+        borderBottomWidth: 1,
+        borderBottomColor: p.border,
+        backgroundColor: p.surface1,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={expanded ? "Collapse commit message" : "Expand commit message"}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((now) => !now)}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: expanded ? "flex-start" : "center",
+          gap: 8,
+          minHeight: 36,
+          paddingHorizontal: 12,
+          paddingVertical: 7,
+          opacity: pressed ? 0.75 : 1,
+        })}
+      >
+        <View style={{ paddingTop: expanded ? 2 : 0, flexShrink: 0 }}>
+          <Icon name="GitCommitHorizontal" size={14} color={p.foregroundMuted} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text
+            selectable={expanded}
+            numberOfLines={expanded ? undefined : 1}
+            style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500", lineHeight: 18 }}
+          >
+            {commit.subject}
+          </Text>
+          {expanded ? (
+            <Text selectable style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+              {meta}
+            </Text>
+          ) : null}
+        </View>
+        {expanded || compact ? null : (
+          <Text numberOfLines={1} style={{ flexShrink: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+            {meta}
+          </Text>
+        )}
+        {hasDetails ? (
+          <View style={{ paddingTop: expanded ? 2 : 0, flexShrink: 0 }}>
+            <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={p.foregroundMuted} />
+          </View>
+        ) : null}
+      </Pressable>
+      {expanded && commit.body !== "" ? (
+        <ScrollView
+          style={{ maxHeight: 180 }}
+          contentContainerStyle={{ paddingLeft: 34, paddingRight: 12, paddingBottom: 10 }}
+          {...containScrollStyle()}
+        >
+          <Text selectable style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm, lineHeight: 19 }}>
+            {commit.body}
+          </Text>
+        </ScrollView>
+      ) : null}
+    </View>
+  );
 }
 
 function Strip({ theme, children }: { theme: PluginTheme; children: ReactNode }) {

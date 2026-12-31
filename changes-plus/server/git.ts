@@ -205,15 +205,20 @@ async function resolveBase(root: string, baseBranch: string | null): Promise<{ l
   return null;
 }
 
+const MAX_COMMIT_BODY_CHARS = 4000;
+
 async function commitLog(root: string, args: string[]): Promise<CommitSummary[]> {
-  const out = await git(root, ["log", "-z", "--format=%H%x1f%s%x1f%an%x1f%aI", ...args]);
+  const out = await git(root, ["log", "-z", "--format=%H%x1f%s%x1f%an%x1f%aI%x1f%b", ...args]);
   return out
     .split("\0")
     .map((record) => record.replace(/^\n+/, ""))
     .filter((record) => record !== "")
     .map((record) => {
-      const [sha, subject, author, date] = record.split("\x1f");
-      return { sha, subject, author, date };
+      const [sha, subject, author, date, ...bodyParts] = record.split("\x1f");
+      const rawBody = bodyParts.join("\x1f").trim();
+      const body =
+        rawBody.length > MAX_COMMIT_BODY_CHARS ? `${rawBody.slice(0, MAX_COMMIT_BODY_CHARS - 1)}…` : rawBody;
+      return { sha, subject, body, author, date };
     });
 }
 

@@ -42,6 +42,7 @@ export type DiffFile = z.infer<typeof diffFileSchema>;
 export const commitSchema = z.object({
   sha: z.string(),
   subject: z.string(),
+  body: z.string(),
   author: z.string(),
   date: z.string(),
 });

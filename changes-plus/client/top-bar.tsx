@@ -1,4 +1,4 @@
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, type Ref, useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { CommitSummary, DiffScope } from "../shared/contracts.js";
@@ -8,6 +8,7 @@ import type { StatusTone } from "./models/thread-status.js";
 import { IconButton, LineStats, StatusDot, useTouchTargets } from "./parts.js";
 import { MenuItem, MenuSection, Popover } from "./popover.js";
 import { palette, type PluginTheme } from "./theme.js";
+import { containScrollStyle } from "./web.js";
 
 export type ViewMode = "unified" | "split";
 
@@ -248,12 +249,18 @@ function ScopeMenu({
 }: TopBarProps & { maxWidth: number }) {
   const p = palette(theme);
   const [open, setOpen] = useState(false);
+  const [hoveredSha, setHoveredSha] = useState<string | null>(null);
   const triggerRef = useRef<View | null>(null);
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback(() => {
+    setOpen(false);
+    setHoveredSha(null);
+  }, []);
   const pick = (next: DiffScope) => {
     setOpen(false);
+    setHoveredSha(null);
     onScopeChange(next);
   };
+  const hoveredCommit = hoveredSha === null ? undefined : commits.find((commit) => commit.sha === hoveredSha);
   const targetBase = scope.kind === "base" ? (baseLabel ?? baseBranch) : baseBranch;
   const comparison = targetBase !== null ? `vs ${targetBase}` : null;
   const shrinkable = scope.kind === "commit";
@@ -298,10 +305,15 @@ function ScopeMenu({
         title="Show changes"
         open={open}
         triggerRef={triggerRef}
-        width={340}
+        width={420}
         compact={compact}
         theme={theme}
         onClose={close}
+        footer={
+          compact || hoveredCommit === undefined ? null : (
+            <CommitPreviewFooter commit={hoveredCommit} theme={theme} />
+          )
+        }
       >
         <MenuItem
           icon="GitBranch"
@@ -309,6 +321,7 @@ function ScopeMenu({
           hint={[branch ?? "This branch", comparison].filter(Boolean).join(" ")}
           selected={scope.kind === "base"}
           onPress={() => pick({ kind: "base" })}
+          onHoverChange={(hovered) => (hovered ? setHoveredSha(null) : undefined)}
           theme={theme}
         />
         <MenuItem
@@ -317,6 +330,7 @@ function ScopeMenu({
           hint="Not committed yet"
           selected={scope.kind === "uncommitted"}
           onPress={() => pick({ kind: "uncommitted" })}
+          onHoverChange={(hovered) => (hovered ? setHoveredSha(null) : undefined)}
           theme={theme}
         />
         {commits.length === 0 ? null : <MenuSection label="Commits" theme={theme} />}
@@ -325,14 +339,44 @@ function ScopeMenu({
             key={commit.sha}
             icon="GitCommitHorizontal"
             label={commit.subject}
+            labelLines={2}
             hint={`${commit.sha.slice(0, 7)} · ${commit.author} · ${formatRelativeDate(commit.date)}`}
             selected={scope.kind === "commit" && scope.sha === commit.sha}
             onPress={() => pick({ kind: "commit", sha: commit.sha })}
+            onHoverChange={(hovered) => (hovered ? setHoveredSha(commit.sha) : undefined)}
             theme={theme}
           />
         ))}
       </Popover>
     </>
+  );
+}
+
+function CommitPreviewFooter({ commit, theme }: { commit: CommitSummary; theme: PluginTheme }) {
+  const p = palette(theme);
+  return (
+    <View
+      style={{
+        borderTopWidth: 1,
+        borderTopColor: p.border,
+        backgroundColor: p.surface0,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        gap: 4,
+      }}
+    >
+      <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500", lineHeight: 18 }}>
+        {commit.subject}
+      </Text>
+      <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+        {`${commit.sha.slice(0, 7)} · ${commit.author} · ${formatRelativeDate(commit.date)}`}
+      </Text>
+      {commit.body === "" ? null : (
+        <ScrollView style={{ maxHeight: 120, marginTop: 4 }} {...containScrollStyle()}>
+          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm, lineHeight: 18 }}>{commit.body}</Text>
+        </ScrollView>
+      )}
+    </View>
   );
 }
 

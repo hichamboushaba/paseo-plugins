@@ -3,7 +3,7 @@ import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { Modal as NativeModal, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { useTouchTargets } from "./parts.js";
 import { palette, type PluginTheme } from "./theme.js";
-import { attachEscapeListener, attachPopoverLayer } from "./web.js";
+import { attachEscapeListener, attachPopoverLayer, hoverProps } from "./web.js";
 
 interface Anchor {
   left: number;
@@ -23,6 +23,7 @@ export function Popover({
   compact,
   theme,
   onClose,
+  footer,
   children,
 }: {
   title: string;
@@ -33,6 +34,7 @@ export function Popover({
   compact: boolean;
   theme: PluginTheme;
   onClose(): void;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   if (compact) {
@@ -44,7 +46,7 @@ export function Popover({
   }
   if (!open) return null;
   return (
-    <PopoverCard triggerRef={triggerRef} align={align} width={width} theme={theme} onClose={onClose}>
+    <PopoverCard triggerRef={triggerRef} align={align} width={width} theme={theme} onClose={onClose} footer={footer}>
       {children}
     </PopoverCard>
   );
@@ -56,6 +58,7 @@ function PopoverCard({
   width,
   theme,
   onClose,
+  footer,
   children,
 }: {
   triggerRef: RefObject<View | null>;
@@ -63,6 +66,7 @@ function PopoverCard({
   width: number;
   theme: PluginTheme;
   onClose(): void;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const p = palette(theme);
@@ -77,10 +81,11 @@ function PopoverCard({
   useEffect(() => attachPopoverLayer(layer), [layer]);
 
   if (anchor === null) return null;
-  const wanted = align === "left" ? anchor.left : anchor.right - width;
-  const left = Math.max(MARGIN, Math.min(wanted, screen.width - width - MARGIN));
+  const boxWidth = Math.min(width, Math.max(200, screen.width - MARGIN * 2));
+  const wanted = align === "left" ? anchor.left : anchor.right - boxWidth;
+  const left = Math.max(MARGIN, Math.min(wanted, screen.width - boxWidth - MARGIN));
   const spaceBelow = screen.height - anchor.bottom - MARGIN - 4;
-  const maxHeight = Math.min(480, Math.max(200, spaceBelow));
+  const maxHeight = Math.min(540, Math.max(220, spaceBelow));
   const top = Math.min(anchor.bottom + 4, screen.height - maxHeight - MARGIN);
 
   return (
@@ -109,7 +114,7 @@ function PopoverCard({
             position: "absolute",
             left,
             top,
-            width,
+            width: boxWidth,
             maxHeight,
             borderRadius: 12,
             borderWidth: 1,
@@ -118,7 +123,10 @@ function PopoverCard({
             overflow: "hidden",
           }}
         >
-          <ScrollView contentContainerStyle={{ padding: 4 }}>{children}</ScrollView>
+          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: 4 }}>
+            {children}
+          </ScrollView>
+          {footer ?? null}
         </View>
       </View>
     </NativeModal>
@@ -146,47 +154,62 @@ export function MenuSection({ label, theme }: { label: string; theme: PluginThem
 export function MenuItem({
   icon,
   label,
+  labelLines = 1,
   hint,
   selected,
   tone = "default",
   disabled = false,
   onPress,
+  onHoverChange,
   theme,
 }: {
   icon?: string;
   label: string;
+  labelLines?: number;
   hint?: string;
   /** Leave out for plain actions; choices keep room for the check mark. */
   selected?: boolean;
   tone?: "default" | "danger";
   disabled?: boolean;
   onPress(): void;
+  onHoverChange?(hovered: boolean): void;
   theme: PluginTheme;
 }) {
   const p = palette(theme);
   const touch = useTouchTargets();
   const color = tone === "danger" ? p.statusDanger : p.foreground;
+  const multiline = labelLines > 1;
   return (
     <Pressable
       accessibilityRole="menuitem"
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
+      {...(onHoverChange === undefined
+        ? {}
+        : hoverProps(
+            () => onHoverChange(true),
+            () => onHoverChange(false),
+          ))}
       style={({ pressed }) => ({
         flexDirection: "row",
-        alignItems: "center",
+        alignItems: multiline ? "flex-start" : "center",
         gap: 10,
         minHeight: touch ? 48 : 32,
         paddingHorizontal: 10,
-        paddingVertical: 5,
+        paddingVertical: multiline ? 6 : 5,
         borderRadius: 6,
         backgroundColor: selected || pressed ? p.surface2 : "transparent",
         opacity: disabled ? 0.5 : 1,
       })}
     >
-      {icon === undefined ? null : <Icon name={icon} size={14} color={tone === "danger" ? color : p.foregroundMuted} />}
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color, fontSize: p.fontSize.base }}>
+      {icon === undefined ? null : (
+        <View style={{ paddingTop: multiline ? 3 : 0 }}>
+          <Icon name={icon} size={14} color={tone === "danger" ? color : p.foregroundMuted} />
+        </View>
+      )}
+      <View style={{ flex: 1, minWidth: 0, gap: multiline ? 2 : 0 }}>
+        <Text numberOfLines={labelLines} style={{ color, fontSize: p.fontSize.base, lineHeight: 19 }}>
           {label}
         </Text>
         {hint === undefined ? null : (
@@ -195,7 +218,11 @@ export function MenuItem({
           </Text>
         )}
       </View>
-      {selected ? <Icon name="Check" size={14} color={p.foreground} /> : null}
+      {selected ? (
+        <View style={{ paddingTop: multiline ? 3 : 0 }}>
+          <Icon name="Check" size={14} color={p.foreground} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
