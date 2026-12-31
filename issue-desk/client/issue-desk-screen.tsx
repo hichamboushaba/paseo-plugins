@@ -64,6 +64,7 @@ const SORTS: readonly { value: SortField; label: string }[] = [
   { value: "created", label: "Created" },
 ];
 
+const NO_LABEL = "";
 const NO_FILTERS = { teamId: null, cycle: ANY, labelName: null, showClosed: false } satisfies Partial<UiSettings>;
 
 function useDebounced(value: string, delay: number): string {
@@ -262,7 +263,7 @@ function FilterBar({
   const teamCycles = teamId ? cycles.filter((cycle) => cycle.teamId === teamId) : [];
   const labelOptions = useMemo(
     () => [
-      { value: ANY, label: "Any" },
+      { value: NO_LABEL, label: "Any" },
       ...dedupeCatalogLabels(allLabels, teamId).map((label) => ({
         value: label.name,
         label: label.name,
@@ -311,12 +312,12 @@ function FilterBar({
       <FilterPicker
         theme={theme}
         title="Label"
-        value={ui.labelName ?? ANY}
-        defaultValue={ANY}
+        value={ui.labelName ?? NO_LABEL}
+        defaultValue={NO_LABEL}
         clearable
         status={facetsStatus}
         options={labelOptions}
-        onChange={(value) => onUiChange({ labelName: value === ANY ? null : value })}
+        onChange={(value) => onUiChange({ labelName: value === NO_LABEL ? null : value })}
       />
       <FilterPicker
         theme={theme}
