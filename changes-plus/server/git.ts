@@ -51,16 +51,25 @@ export async function findRepo(directory: string): Promise<Repo | null> {
 
 export async function getDiff(directory: string, baseBranch: string | null, scope: DiffScope): Promise<DiffResult> {
   const repo = await findRepo(directory);
-  if (!repo) return { notice: NOT_A_REPO, branch: null, baseLabel: null, files: [], commits: [] };
+  if (!repo) return { notice: NOT_A_REPO, branch: null, baseBranch: null, baseLabel: null, files: [], commits: [] };
   const { root, head, branch } = repo;
+  const resolvedBase = head === null ? null : await resolveBase(root, baseBranch);
+  const resolvedBaseLabel = resolvedBase?.label ?? null;
   const plan =
     scope.kind === "uncommitted"
       ? await planUncommitted(root, head)
       : scope.kind === "base"
-        ? await planBase(root, head, baseBranch)
+        ? await planBase(root, head, resolvedBase)
         : await planCommit(root, head, scope.sha);
   if (plan.notice !== null) {
-    return { notice: plan.notice, branch, baseLabel: plan.baseLabel, files: [], commits: plan.commits };
+    return {
+      notice: plan.notice,
+      branch,
+      baseBranch: resolvedBaseLabel,
+      baseLabel: plan.baseLabel,
+      files: [],
+      commits: plan.commits,
+    };
   }
 
   let files: DiffFile[];
@@ -68,7 +77,14 @@ export async function getDiff(directory: string, baseBranch: string | null, scop
     files = parsePatch(await diffPatch(root, plan.from, plan.to));
   } catch (error) {
     if (isMaxBuffer(error)) {
-      return { notice: "This diff is too large to show.", branch, baseLabel: plan.baseLabel, files: [], commits: plan.commits };
+      return {
+        notice: "This diff is too large to show.",
+        branch,
+        baseBranch: resolvedBaseLabel,
+        baseLabel: plan.baseLabel,
+        files: [],
+        commits: plan.commits,
+      };
     }
     throw error;
   }
@@ -77,7 +93,7 @@ export async function getDiff(directory: string, baseBranch: string | null, scop
   const notice = truncated
     ? "Some files were omitted because the diff exceeded the 25,000-line limit."
     : null;
-  return { notice, branch, baseLabel: plan.baseLabel, files, commits: plan.commits };
+  return { notice, branch, baseBranch: resolvedBaseLabel, baseLabel: plan.baseLabel, files, commits: plan.commits };
 }
 
 export async function expandContext(
@@ -203,9 +219,12 @@ async function planUncommitted(root: string, head: string | null): Promise<Plan>
   };
 }
 
-async function planBase(root: string, head: string | null, baseBranch: string | null): Promise<Plan> {
+async function planBase(
+  root: string,
+  head: string | null,
+  base: { label: string; sha: string } | null,
+): Promise<Plan> {
   if (head === null) return { notice: NO_COMMITS, baseLabel: null, commits: [] };
-  const base = await resolveBase(root, baseBranch);
   if (base === null) {
     return { notice: "Could not find the base branch.", baseLabel: null, commits: await recentCommits(root, head) };
   }

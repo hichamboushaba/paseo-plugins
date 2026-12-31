@@ -111,7 +111,13 @@ export function Composer({
 
   const sendToMainChat = () => {
     const quote = (anchor?.lines ?? []).slice(0, 6).map((line) => `> ${line}`);
-    onSendToMainChat(lineRange, [`${selection.path} ${lineRange}`, ...quote, draft.trim()].filter(Boolean).join("\n"));
+    const body = draft.trim();
+    const parts = [`From an inline diff review comment on ${selection.path} (${lineRange}):`, ...quote];
+    if (body !== "") {
+      if (quote.length > 0) parts.push("");
+      parts.push(body);
+    }
+    onSendToMainChat(lineRange, parts.join("\n"));
   };
 
   const step = (edge: "start" | "end", delta: -1 | 1) => {

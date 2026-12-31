@@ -63,7 +63,7 @@ function truncate(text: string): string {
 }
 
 function anchorHeader(thread: ThreadView): string {
-  return `${thread.anchor.path} ${formatLines(thread.anchor.startLine, thread.anchor.endLine)}`;
+  return `From an inline diff review thread on ${thread.anchor.path} (${formatLines(thread.anchor.startLine, thread.anchor.endLine)}):`;
 }
 
 function findTextMessage(messages: ChatMessage[], wanted: "user" | "assistant", last: boolean): string | undefined {
@@ -84,9 +84,8 @@ export function buildHandoff(thread: ThreadView, messages: ChatMessage[], kind: 
     return truncate(lastUser !== undefined ? `${header}\n${lastUser}` : `${header}\n${thread.title}`);
   }
   const parts: string[] = [header];
-  thread.anchor.lines.slice(0, 6).forEach((line) => {
-    parts.push(`> ${line}`);
-  });
+  const quote = thread.anchor.lines.slice(0, 6).map((line) => `> ${line}`);
+  if (quote.length > 0) parts.push(...quote, "");
   const firstUser = findTextMessage(messages, "user", false);
   if (firstUser !== undefined) parts.push(`Question: ${firstUser}`);
   const lastAssistant = findTextMessage(messages, "assistant", true);

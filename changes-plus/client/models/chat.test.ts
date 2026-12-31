@@ -91,12 +91,12 @@ test("toMessages skips reasoning and other non-chat items", () => {
 test("note handoff uses anchor header and last user message", () => {
   const messages: ChatMessage[] = toMessages([user(1, "first"), assistant(2, "answer"), user(3, "last one")]);
   const result = buildHandoff(makeThreadView(), messages, "note");
-  assert.equal(result, "src/a.ts L10–L12\nlast one");
+  assert.equal(result, "From an inline diff review thread on src/a.ts (L10–L12):\nlast one");
 });
 
 test("note handoff falls back to title when there is no user message", () => {
   const result = buildHandoff(makeThreadView(), toMessages([assistant(1, "answer")]), "note");
-  assert.equal(result, "src/a.ts L10–L12\nReview the change");
+  assert.equal(result, "From an inline diff review thread on src/a.ts (L10–L12):\nReview the change");
 });
 
 test("summary handoff includes header, quoted lines, first question, last answer and edits", () => {
@@ -113,7 +113,7 @@ test("summary handoff includes header, quoted lines, first question, last answer
     assistant(3, "last answer"),
   ]);
   const result = buildHandoff(thread, messages, "summary");
-  assert.equal(result.startsWith("src/a.ts L10–L12"), true);
+  assert.equal(result.startsWith("From an inline diff review thread on src/a.ts (L10–L12):"), true);
   assert.equal(result.includes("> one"), true);
   assert.equal(result.includes("> six"), true);
   assert.equal(result.includes("> seven"), false);

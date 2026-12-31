@@ -151,6 +151,7 @@ export function ChangesPlusPanel({
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [jump, setJump] = useState<{ target: JumpTarget; scopeKey: string } | null>(null);
   const focusRequest = useRef(false);
+  const autoFallbackPendingRef = useRef(params.threadId === undefined && state.scope.kind === "uncommitted");
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findIndex, setFindIndex] = useState(0);
@@ -193,6 +194,14 @@ export function ChangesPlusPanel({
     onExpandError: (message) => toast.error(`Could not load more lines: ${message}`),
   });
   const { files, expandedByPath, eofByPath } = diff;
+
+  useEffect(() => {
+    if (!autoFallbackPendingRef.current || diff.loading) return;
+    autoFallbackPendingRef.current = false;
+    if (scope.kind === "uncommitted" && diff.error === null && files.length === 0) {
+      patch({ scope: { kind: "base" } });
+    }
+  }, [diff.loading, diff.error, files.length, scope.kind, patch]);
 
   useEffect(() => {
     setTitle("Changes+");
@@ -556,6 +565,7 @@ export function ChangesPlusPanel({
     },
     onNoteEdit: noteEdit,
     onViewUncommitted: (path) => {
+      autoFallbackPendingRef.current = false;
       setThreadSheetId(null);
       patch({ scope: { kind: "uncommitted" } });
       revealFile(path);
@@ -693,9 +703,13 @@ export function ChangesPlusPanel({
         }
         scope={scope}
         branch={diff.branch ?? workspace?.branch ?? null}
+        baseBranch={diff.baseBranch}
         baseLabel={diff.baseLabel}
         commits={diff.commits}
-        onScopeChange={(next) => patch({ scope: next })}
+        onScopeChange={(next) => {
+          autoFallbackPendingRef.current = false;
+          patch({ scope: next });
+        }}
         additions={visibleFiles.reduce((sum, file) => sum + file.additions, 0)}
         deletions={visibleFiles.reduce((sum, file) => sum + file.deletions, 0)}
         threadCount={openThreadCount}

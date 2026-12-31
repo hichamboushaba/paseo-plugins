@@ -166,6 +166,7 @@ export function useDiff({
     files,
     commits: metaRef.current?.commits ?? [],
     branch: metaRef.current?.branch ?? null,
+    baseBranch: metaRef.current?.baseBranch ?? null,
     baseLabel: current?.baseLabel ?? null,
     notice: current?.notice ?? null,
     loading: current === undefined && query.error === null,

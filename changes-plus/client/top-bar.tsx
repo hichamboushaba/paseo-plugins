@@ -20,6 +20,7 @@ export interface TopBarProps {
   onToggleFiles(): void;
   scope: DiffScope;
   branch: string | null;
+  baseBranch: string | null;
   baseLabel: string | null;
   commits: CommitSummary[];
   onScopeChange(scope: DiffScope): void;
@@ -44,46 +45,106 @@ export interface TopBarProps {
 export function TopBar(props: TopBarProps) {
   const { theme, compact, fileCount, filesOpen, filtered, threadCount, attention, threadsOpen } = props;
   const p = palette(theme);
+  const branchInfo = branchContext(props.branch, props.baseBranch, props.baseLabel, props.scope);
+  return (
+    <View style={{ borderBottomWidth: 1, borderBottomColor: p.border, backgroundColor: p.surface0 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: compact ? 4 : 8,
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+        }}
+      >
+        <BarButton
+          icon="FolderTree"
+          label={compact ? undefined : "Files"}
+          count={fileCount}
+          accessibilityLabel={filtered ? `Files, ${fileCount} shown, filtered by folder` : `Files, ${fileCount}`}
+          active={filesOpen}
+          onPress={props.onToggleFiles}
+          theme={theme}
+        >
+          {filtered ? <Icon name="ListFilter" size={14} color={p.infoText} /> : null}
+        </BarButton>
+        <ScopeMenu {...props} />
+        {compact || branchInfo === null ? null : <BranchBadge info={branchInfo} theme={theme} />}
+        <View style={{ flex: 1 }} />
+        {compact ? null : <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />}
+        <BarButton
+          icon="MessagesSquare"
+          label={compact ? undefined : "Threads"}
+          count={threadCount}
+          accessibilityLabel={`Threads, ${threadCount} open${attention === null ? "" : `, ${attention.label}`}`}
+          active={threadsOpen}
+          outlined
+          onPress={props.onToggleThreads}
+          theme={theme}
+        >
+          {attention === null ? null : <StatusDot tone={attention.tone} theme={theme} />}
+        </BarButton>
+        <MoreMenu {...props} />
+      </View>
+      {compact && branchInfo !== null ? (
+        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingBottom: 5 }}>
+          <BranchBadge info={branchInfo} theme={theme} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+interface BranchInfo {
+  branch: string;
+  target: string | null;
+}
+
+function branchContext(
+  branch: string | null,
+  baseBranch: string | null,
+  baseLabel: string | null,
+  scope: DiffScope,
+): BranchInfo | null {
+  if (branch === null) return null;
+  if (scope.kind === "commit") return { branch, target: baseLabel };
+  if (baseBranch !== null && baseBranch !== branch) return { branch, target: baseBranch };
+  if (baseLabel !== null && baseLabel !== branch) return { branch, target: baseLabel };
+  return { branch, target: null };
+}
+
+function BranchBadge({ info, theme }: { info: BranchInfo; theme: PluginTheme }) {
+  const p = palette(theme);
   return (
     <View
       style={{
+        flexShrink: 1,
+        minWidth: 0,
         flexDirection: "row",
         alignItems: "center",
-        gap: compact ? 4 : 8,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderBottomWidth: 1,
-        borderBottomColor: p.border,
-        backgroundColor: p.surface0,
+        gap: 4,
+        paddingHorizontal: 4,
       }}
     >
-      <BarButton
-        icon="FolderTree"
-        label={compact ? undefined : "Files"}
-        count={fileCount}
-        accessibilityLabel={filtered ? `Files, ${fileCount} shown, filtered by folder` : `Files, ${fileCount}`}
-        active={filesOpen}
-        onPress={props.onToggleFiles}
-        theme={theme}
+      <Icon name="GitBranch" size={14} color={p.foregroundMuted} />
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="middle"
+        style={{ flexShrink: 1, minWidth: 0, color: p.foreground, fontFamily: p.mono, fontSize: p.fontSize.sm }}
       >
-        {filtered ? <Icon name="ListFilter" size={14} color={p.infoText} /> : null}
-      </BarButton>
-      <ScopeMenu {...props} />
-      <View style={{ flex: 1 }} />
-      {compact ? null : <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />}
-      <BarButton
-        icon="MessagesSquare"
-        label={compact ? undefined : "Threads"}
-        count={threadCount}
-        accessibilityLabel={`Threads, ${threadCount} open${attention === null ? "" : `, ${attention.label}`}`}
-        active={threadsOpen}
-        outlined
-        onPress={props.onToggleThreads}
-        theme={theme}
-      >
-        {attention === null ? null : <StatusDot tone={attention.tone} theme={theme} />}
-      </BarButton>
-      <MoreMenu {...props} />
+        {info.branch}
+      </Text>
+      {info.target === null ? null : (
+        <>
+          <Text style={{ flexShrink: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>→</Text>
+          <Text
+            numberOfLines={1}
+            style={{ flexShrink: 0, color: p.foregroundMuted, fontFamily: p.mono, fontSize: p.fontSize.sm }}
+          >
+            {info.target}
+          </Text>
+        </>
+      )}
     </View>
   );
 }
@@ -153,6 +214,7 @@ function ScopeMenu({
   compact,
   scope,
   branch,
+  baseBranch,
   baseLabel,
   commits,
   onScopeChange,
@@ -167,7 +229,8 @@ function ScopeMenu({
     setOpen(false);
     onScopeChange(next);
   };
-  const comparison = scope.kind === "base" && baseLabel !== null ? `vs ${baseLabel}` : null;
+  const targetBase = scope.kind === "base" ? (baseLabel ?? baseBranch) : baseBranch;
+  const comparison = targetBase !== null ? `vs ${targetBase}` : null;
   return (
     <>
       <Pressable
@@ -192,9 +255,6 @@ function ScopeMenu({
         <View style={{ flexShrink: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
             {scopeTitle(scope, commits)}
-            {comparison === null || compact ? null : (
-              <Text style={{ color: p.foregroundMuted, fontWeight: "400" }}>{`  ${comparison}`}</Text>
-            )}
           </Text>
           {compact ? <LineStats additions={additions} deletions={deletions} theme={theme} /> : null}
         </View>
