@@ -37,7 +37,18 @@ import {
 } from "./data.js";
 import { type AgentProfile, errorMessage } from "./helpers.js";
 import { HostProjectIcon } from "./project-icon.js";
-import { Button, ErrorBanner, FieldLabel, fieldStyle, InlineLoading, MONO, Muted, type PluginTheme, sizes } from "./ui.js";
+import {
+  Button,
+  ErrorBanner,
+  FieldLabel,
+  fieldStyle,
+  InlineLoading,
+  LayoutProvider,
+  MONO,
+  Muted,
+  type PluginTheme,
+  sizes,
+} from "./ui.js";
 
 const NO_PROFILE = "";
 
@@ -53,13 +64,15 @@ function SettingsPage({
   children: ReactNode;
 }) {
   return (
-    <View style={{ gap: compact ? 16 : 20 }}>
-      {settings.error ? (
-        <ErrorBanner theme={theme} message={`Could not read the saved settings: ${settings.error}`} />
-      ) : null}
-      {children}
-      {settings.saveError ? <ErrorBanner theme={theme} message={`Could not save: ${settings.saveError}`} /> : null}
-    </View>
+    <LayoutProvider compact={compact}>
+      <View style={{ gap: compact ? 16 : 20 }}>
+        {settings.error ? (
+          <ErrorBanner theme={theme} message={`Could not read the saved settings: ${settings.error}`} />
+        ) : null}
+        {children}
+        {settings.saveError ? <ErrorBanner theme={theme} message={`Could not save: ${settings.saveError}`} /> : null}
+      </View>
+    </LayoutProvider>
   );
 }
 

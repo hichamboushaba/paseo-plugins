@@ -1,7 +1,16 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { FlatList, Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { createContext, type ReactNode, type RefObject, useContext, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Modal as RNModal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from "react-native";
 import type { IssueLabel, IssueStateType, IssueSummary } from "../shared/types.js";
 import {
   cycleLabel,
@@ -10,12 +19,21 @@ import {
   formatRelativeTime,
   isClosedState,
   partitionPickerOptions,
+  placeAnchoredPopover,
+  type PopoverPlacement,
   type StatusTab,
   type Tone,
 } from "./helpers.js";
 import { extraColors, softTint } from "./theme.js";
 
 export type PluginTheme = PluginHostProps["theme"];
+
+export const LayoutContext = createContext(false);
+
+/** Tells pickers whether the screen is compact, where they open as a bottom sheet. */
+export function LayoutProvider({ compact, children }: { compact: boolean; children: ReactNode }) {
+  return <LayoutContext.Provider value={compact}>{children}</LayoutContext.Provider>;
+}
 
 export function sizes(theme: PluginTheme) {
   return {
@@ -730,8 +748,88 @@ export interface PickerOption {
 }
 
 const SEARCHABLE_FROM = 9;
+const POPOVER_MAX_WIDTH = 420;
+const POPOVER_MAX_HEIGHT = 400;
 
-/** A list of options in Paseo's dialog or bottom sheet. */
+/** A floating card attached to `anchorRef`. It is as tall as its content, up to the room beside the anchor. */
+function AnchoredPopover({
+  theme,
+  title,
+  anchorRef,
+  minWidth,
+  onClose,
+  children,
+}: {
+  theme: PluginTheme;
+  title: string;
+  anchorRef: RefObject<View | null>;
+  minWidth: number;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const stageRef = useRef<View>(null);
+  const [placement, setPlacement] = useState<PopoverPlacement | null>(null);
+  const measure = () => {
+    stageRef.current?.measureInWindow((stageX, stageY, stageWidth, stageHeight) => {
+      anchorRef.current?.measureInWindow((x, y, width, height) => {
+        setPlacement(
+          placeAnchoredPopover(
+            { x, y, width, height },
+            { x: stageX, y: stageY, width: stageWidth, height: stageHeight },
+            { width: Math.max(minWidth, Math.min(width, POPOVER_MAX_WIDTH)), maxHeight: POPOVER_MAX_HEIGHT },
+          ),
+        );
+      });
+    });
+  };
+  return (
+    <RNModal
+      visible
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      accessibilityLabel={title}
+      onShow={measure}
+      onRequestClose={onClose}
+    >
+      <View ref={stageRef} collapsable={false} onLayout={measure} style={{ flex: 1 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Close ${title.toLowerCase()}`}
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <View
+          pointerEvents={placement ? "auto" : "none"}
+          style={{
+            position: "absolute",
+            left: placement?.left ?? 0,
+            top: placement?.top,
+            bottom: placement?.bottom,
+            width: placement?.width ?? minWidth,
+            maxHeight: placement?.maxHeight ?? POPOVER_MAX_HEIGHT,
+            // Hidden until it is measured, so it does not flash in the corner.
+            opacity: placement ? 1 : 0,
+            overflow: "hidden",
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            borderRadius: 12,
+            backgroundColor: theme.colors.surface0,
+            shadowColor: "#000000",
+            shadowOpacity: theme.appearance === "light" ? 0.12 : 0.36,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 8,
+          }}
+        >
+          {children}
+        </View>
+      </View>
+    </RNModal>
+  );
+}
+
+/** A list of options in a popover beside `anchorRef`, or in Paseo's bottom sheet on compact screens. */
 export function PickerModal({
   theme,
   title,
@@ -742,6 +840,8 @@ export function PickerModal({
   clearValue,
   clearLabel = "Clear",
   pinSelected = clearValue !== undefined || options.length >= SEARCHABLE_FROM,
+  anchorRef,
+  popoverWidth = 300,
   onClose,
   onChange,
 }: {
@@ -757,10 +857,15 @@ export function PickerModal({
   clearLabel?: string;
   /** Shows the selected option above the others. */
   pinSelected?: boolean;
+  /** The trigger that the popover attaches to. Without it, the picker is always Paseo's dialog. */
+  anchorRef?: RefObject<View | null>;
+  /** The popover grows past this to match a wider trigger. */
+  popoverWidth?: number;
   onClose: () => void;
   onChange: (value: string) => void;
 }) {
   const sz = sizes(theme);
+  const compact = useContext(LayoutContext);
   const [query, setQuery] = useState("");
   const { pinned, items } = partitionPickerOptions(options, value, { pinSelected, clearValue, query });
   const close = () => {
@@ -821,52 +926,80 @@ export function PickerModal({
       ) : null}
     </View>
   ) : null;
-  // Paseo sizes its own scrolling body to the content, but gives a plugin's list the full dialog height.
   const long = options.length >= SEARCHABLE_FROM;
+  const footer = status ? <View style={{ padding: 12 }}>{status}</View> : null;
+  const searchField = (placeholder: string, autoFocus: boolean) => (
+    <View style={{ justifyContent: "center" }}>
+      <TextInput
+        value={query}
+        onChangeText={setQuery}
+        autoFocus={autoFocus}
+        placeholder={placeholder}
+        placeholderTextColor={theme.colors.foregroundMuted}
+        accessibilityLabel={`Search ${title.toLowerCase()}`}
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={{ ...fieldStyle(theme), paddingRight: 36 }}
+      />
+      {query.length > 0 ? <FieldClearButton theme={theme} onPress={() => setQuery("")} /> : null}
+    </View>
+  );
+  const list = (style: ViewStyle) => (
+    <FlatList
+      style={style}
+      contentContainerStyle={{ padding: 8 }}
+      keyboardShouldPersistTaps="handled"
+      data={items}
+      extraData={value}
+      keyExtractor={(option) => option.value}
+      ListHeaderComponent={pinnedSection}
+      ListEmptyComponent={
+        <View style={{ alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 32 }}>
+          <Muted theme={theme}>No matches</Muted>
+          <Button theme={theme} inline variant="subtle" size="sm" label="Clear search" onPress={() => setQuery("")} />
+        </View>
+      }
+      ListFooterComponent={footer}
+      renderItem={({ item }) => row(item)}
+    />
+  );
+  if (!compact && anchorRef) {
+    if (!open) return null;
+    // Without `flexGrow`, the lists are as tall as their rows and scroll once the popover reaches its maximum height.
+    return (
+      <AnchoredPopover theme={theme} title={title} anchorRef={anchorRef} minWidth={popoverWidth} onClose={close}>
+        {long ? (
+          <>
+            <View style={{ padding: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
+              {searchField(`Search ${title.toLowerCase()}…`, true)}
+            </View>
+            {list({ flexGrow: 0, flexShrink: 1 })}
+          </>
+        ) : (
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ padding: 8 }}>
+            {pinnedSection}
+            {items.map((option) => row(option))}
+            {footer}
+          </ScrollView>
+        )}
+      </AnchoredPopover>
+    );
+  }
+  // Paseo sizes its own scrolling body to the content, but gives a plugin's list the full dialog height.
   return (
     <Modal title={title} open={open} onOpenChange={(next) => (next ? undefined : close())}>
       {long ? (
         <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
           <View style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ paddingHorizontal: 16, paddingBottom: 8, paddingTop: 12 }}>
-              <View style={{ justifyContent: "center" }}>
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Search"
-                  placeholderTextColor={theme.colors.foregroundMuted}
-                  accessibilityLabel={`Search ${title.toLowerCase()}`}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={{ ...fieldStyle(theme), paddingRight: 36 }}
-                />
-                {query.length > 0 ? <FieldClearButton theme={theme} onPress={() => setQuery("")} /> : null}
-              </View>
-            </View>
-            <FlatList
-              style={{ flex: 1, minHeight: 0 }}
-              contentContainerStyle={{ padding: 8 }}
-              keyboardShouldPersistTaps="handled"
-              data={items}
-              extraData={value}
-              keyExtractor={(option) => option.value}
-              ListHeaderComponent={pinnedSection}
-              ListEmptyComponent={
-                <View style={{ alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 32 }}>
-                  <Muted theme={theme}>No matches</Muted>
-                  <Button theme={theme} inline variant="subtle" size="sm" label="Clear search" onPress={() => setQuery("")} />
-                </View>
-              }
-              ListFooterComponent={status ? <View style={{ padding: 12 }}>{status}</View> : null}
-              renderItem={({ item }) => row(item)}
-            />
+            <View style={{ paddingHorizontal: 16, paddingBottom: 8, paddingTop: 12 }}>{searchField("Search", false)}</View>
+            {list({ flex: 1, minHeight: 0 })}
           </View>
         </Modal.Content>
       ) : (
         <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
           {pinnedSection}
           {items.map((option) => row(option))}
-          {status ? <View style={{ padding: 12 }}>{status}</View> : null}
+          {footer}
         </Modal.Content>
       )}
     </Modal>
@@ -894,22 +1027,25 @@ export function FilterPicker({
   clearable?: boolean;
   onChange: (value: string) => void;
 }) {
+  const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const current = options.find((option) => option.value === value);
   const active = value !== defaultValue;
   return (
     <>
-      <Chip
-        theme={theme}
-        label={title}
-        // A saved value has no name until the options load, or when Linear no longer has it.
-        value={current?.label ?? "Selected"}
-        selected={active}
-        trailingIcon="ChevronDown"
-        onPress={() => setOpen(true)}
-        clearLabel={`Clear ${title.toLowerCase()} filter`}
-        onClear={clearable && active ? () => onChange(defaultValue) : undefined}
-      />
+      <View ref={anchorRef} collapsable={false}>
+        <Chip
+          theme={theme}
+          label={title}
+          // A saved value has no name until the options load, or when Linear no longer has it.
+          value={current?.label ?? "Selected"}
+          selected={active}
+          trailingIcon="ChevronDown"
+          onPress={() => setOpen(true)}
+          clearLabel={`Clear ${title.toLowerCase()} filter`}
+          onClear={clearable && active ? () => onChange(defaultValue) : undefined}
+        />
+      </View>
       <PickerModal
         theme={theme}
         title={title}
@@ -919,6 +1055,7 @@ export function FilterPicker({
         status={status}
         clearValue={clearable ? defaultValue : undefined}
         pinSelected={clearable}
+        anchorRef={anchorRef}
         onClose={() => setOpen(false)}
         onChange={onChange}
       />
@@ -945,38 +1082,41 @@ export function SelectField({
   /** See `PickerModal`. By default, only long lists do this. */
   pinSelected?: boolean;
 }) {
+  const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const current = options.find((option) => option.value === value);
   const text = current?.label ?? (value || placeholder);
   return (
     <View style={{ gap: 6 }}>
       <FieldLabel theme={theme}>{label}</FieldLabel>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${label}: ${text}`}
-        onPress={() => setOpen(true)}
-        style={({ pressed }) => ({
-          ...fieldBoxStyle(theme),
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          opacity: pressed ? 0.8 : 1,
-        })}
-      >
-        {current?.leading}
-        <Text
-          numberOfLines={1}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            color: current || value ? theme.colors.foreground : theme.colors.foregroundMuted,
-            fontSize: sizes(theme).base,
-          }}
+      <View ref={anchorRef} collapsable={false}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${label}: ${text}`}
+          onPress={() => setOpen(true)}
+          style={({ pressed }) => ({
+            ...fieldBoxStyle(theme),
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            opacity: pressed ? 0.8 : 1,
+          })}
         >
-          {text}
-        </Text>
-        <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
-      </Pressable>
+          {current?.leading}
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              color: current || value ? theme.colors.foreground : theme.colors.foregroundMuted,
+              fontSize: sizes(theme).base,
+            }}
+          >
+            {text}
+          </Text>
+          <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      </View>
       <PickerModal
         theme={theme}
         title={label}
@@ -984,6 +1124,7 @@ export function SelectField({
         value={value}
         options={options}
         pinSelected={pinSelected}
+        anchorRef={anchorRef}
         onClose={() => setOpen(false)}
         onChange={onChange}
       />

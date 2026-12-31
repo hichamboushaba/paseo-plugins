@@ -1,7 +1,7 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type DimensionValue, Pressable, Text, View } from "react-native";
 import { addCommentRpc } from "../shared/rpc.js";
 import type { IssueDetail, IssueRef, LaunchAction, LinkedPr } from "../shared/types.js";
@@ -45,7 +45,6 @@ function FacetsStatus({
   what: string;
 }) {
   if (facets.isPending) return <InlineLoading theme={theme} label={`Loading ${what}`} />;
-  if (facets.data) return null;
   return (
     <ErrorBanner
       theme={theme}
@@ -56,20 +55,23 @@ function FacetsStatus({
 }
 
 function StatusControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetail }) {
+  const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const facets = useTeamFacets(issue.team.id);
   const update = useUpdateIssue();
   const states = facets.data?.states ?? [issue.state];
   return (
     <>
-      <ValueButton
-        theme={theme}
-        name="Status"
-        value={issue.state.name}
-        leading={<StateDot color={issue.state.color} type={issue.state.type} size={11} />}
-        saving={update.isPending}
-        onPress={() => setOpen(true)}
-      />
+      <View ref={anchorRef} collapsable={false} style={{ flexShrink: 1 }}>
+        <ValueButton
+          theme={theme}
+          name="Status"
+          value={issue.state.name}
+          leading={<StateDot color={issue.state.color} type={issue.state.type} size={11} />}
+          saving={update.isPending}
+          onPress={() => setOpen(true)}
+        />
+      </View>
       <PickerModal
         theme={theme}
         title="Status"
@@ -81,7 +83,8 @@ function StatusControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetai
           label: state.name,
           leading: <StateDot color={state.color} type={state.type} />,
         }))}
-        status={<FacetsStatus theme={theme} facets={facets} what="statuses" />}
+        status={facets.data ? undefined : <FacetsStatus theme={theme} facets={facets} what="statuses" />}
+        anchorRef={anchorRef}
         onClose={() => setOpen(false)}
         onChange={(stateId) => {
           if (stateId !== issue.state.id) update.mutate({ issueId: issue.id, stateId });
@@ -92,6 +95,7 @@ function StatusControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetai
 }
 
 function AssigneeControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetail }) {
+  const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const facets = useTeamFacets(issue.team.id);
   const viewer = useCatalog().data?.viewer ?? null;
@@ -102,14 +106,16 @@ function AssigneeControl({ theme, issue }: { theme: PluginTheme; issue: IssueDet
   };
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
-      <ValueButton
-        theme={theme}
-        name="Assignee"
-        value={issue.assignee?.displayName ?? "Unassigned"}
-        leading={<Icon name="CircleUser" size={14} color={theme.colors.foregroundMuted} />}
-        saving={update.isPending}
-        onPress={() => setOpen(true)}
-      />
+      <View ref={anchorRef} collapsable={false} style={{ flexShrink: 1 }}>
+        <ValueButton
+          theme={theme}
+          name="Assignee"
+          value={issue.assignee?.displayName ?? "Unassigned"}
+          leading={<Icon name="CircleUser" size={14} color={theme.colors.foregroundMuted} />}
+          saving={update.isPending}
+          onPress={() => setOpen(true)}
+        />
+      </View>
       {viewer && viewer.id !== current ? (
         <Button
           theme={theme}
@@ -130,7 +136,8 @@ function AssigneeControl({ theme, issue }: { theme: PluginTheme; issue: IssueDet
         clearValue={UNASSIGNED}
         clearLabel="Unassign"
         options={assigneeOptions(viewer, facets.data?.members ?? [], issue.assignee)}
-        status={<FacetsStatus theme={theme} facets={facets} what="team members" />}
+        status={facets.data ? undefined : <FacetsStatus theme={theme} facets={facets} what="team members" />}
+        anchorRef={anchorRef}
         onClose={() => setOpen(false)}
         onChange={assign}
       />

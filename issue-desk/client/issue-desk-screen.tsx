@@ -40,6 +40,7 @@ import {
   FilterPicker,
   IconButton,
   InlineLoading,
+  LayoutProvider,
   Muted,
   type PluginTheme,
   SegmentedControl,
@@ -571,5 +572,9 @@ export function IssueDeskScreen(props: IssueDeskScreenProps) {
       </View>
     );
   }
-  return <IssueDesk {...props} settings={settings} />;
+  return (
+    <LayoutProvider compact={props.layout.compact}>
+      <IssueDesk {...props} settings={settings} />
+    </LayoutProvider>
+  );
 }

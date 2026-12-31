@@ -214,6 +214,46 @@ export function partitionPickerOptions<Option extends { value: string; label: st
     : { pinned: null, items: [...options] };
 }
 
+// Popover placement
+
+export type PopoverRect = { x: number; y: number; width: number; height: number };
+
+/** Coordinates relative to the stage. A popover below its anchor has a `top`, and one above has a `bottom`. */
+export type PopoverPlacement = {
+  side: "below" | "above";
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+};
+
+/** Fixes the edge next to the anchor, so a popover that changes height grows and shrinks at the far edge only. */
+export function placeAnchoredPopover(
+  anchor: PopoverRect,
+  stage: PopoverRect,
+  options: { width: number; maxHeight: number; gap?: number; margin?: number; minHeight?: number },
+): PopoverPlacement {
+  const { gap = 6, margin = 12, minHeight = 180 } = options;
+  const width = Math.min(options.width, Math.max(200, stage.width - margin * 2));
+  const anchorTop = anchor.y - stage.y;
+  const anchorBottom = anchorTop + anchor.height;
+  const left = Math.min(Math.max(anchor.x - stage.x, margin), Math.max(margin, stage.width - margin - width));
+  const spaceBelow = stage.height - (anchorBottom + gap) - margin;
+  const spaceAbove = anchorTop - gap - margin;
+  const heightIn = (space: number) => Math.max(120, Math.min(options.maxHeight, space));
+  if (spaceBelow >= Math.min(minHeight, options.maxHeight) || spaceBelow >= spaceAbove) {
+    return { side: "below", left, top: Math.max(margin, anchorBottom + gap), width, maxHeight: heightIn(spaceBelow) };
+  }
+  return {
+    side: "above",
+    left,
+    bottom: Math.max(margin, stage.height - (anchorTop - gap)),
+    width,
+    maxHeight: heightIn(spaceAbove),
+  };
+}
+
 // Assignee
 
 export const UNASSIGNED = "";

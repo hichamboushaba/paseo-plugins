@@ -18,6 +18,7 @@ import {
   groupIssuesByState,
   launchSummary,
   partitionPickerOptions,
+  placeAnchoredPopover,
   relationLabel,
   resolveProfile,
   type AgentProfile,
@@ -550,5 +551,56 @@ describe("buildWorkspaceCreateInput", () => {
       () => buildWorkspaceCreateInput({ ...base, agent: { kind: "profile", profile, defaultModel: null } }),
       /has no model/,
     );
+  });
+});
+
+describe("placeAnchoredPopover", () => {
+  const stage = { x: 0, y: 0, width: 1000, height: 800 };
+  const size = { width: 300, maxHeight: 400 };
+
+  it("goes below the anchor, aligned with its left edge", () => {
+    assert.deepEqual(placeAnchoredPopover({ x: 100, y: 50, width: 80, height: 28 }, stage, size), {
+      side: "below",
+      left: 100,
+      top: 84,
+      width: 300,
+      maxHeight: 400,
+    });
+  });
+
+  it("stays inside the right edge", () => {
+    assert.equal(placeAnchoredPopover({ x: 900, y: 50, width: 80, height: 28 }, stage, size).left, 688);
+  });
+
+  it("stays below with less height while there is enough room", () => {
+    const placement = placeAnchoredPopover({ x: 100, y: 500, width: 80, height: 28 }, stage, size);
+    assert.equal(placement.side, "below");
+    assert.equal(placement.maxHeight, 254);
+  });
+
+  it("goes above, fixed at its bottom edge, when there is little room below", () => {
+    assert.deepEqual(placeAnchoredPopover({ x: 100, y: 700, width: 80, height: 28 }, stage, size), {
+      side: "above",
+      left: 100,
+      bottom: 106,
+      width: 300,
+      maxHeight: 400,
+    });
+  });
+
+  it("narrows to fit a narrow stage", () => {
+    const placement = placeAnchoredPopover({ x: 100, y: 50, width: 80, height: 28 }, { ...stage, width: 280 }, size);
+    assert.equal(placement.width, 256);
+    assert.equal(placement.left, 12);
+  });
+
+  it("measures from the stage's origin", () => {
+    const placement = placeAnchoredPopover(
+      { x: 300, y: 150, width: 80, height: 28 },
+      { ...stage, x: 200, y: 100 },
+      size,
+    );
+    assert.equal(placement.left, 100);
+    assert.equal(placement.top, 84);
   });
 });
