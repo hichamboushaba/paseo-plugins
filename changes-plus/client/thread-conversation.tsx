@@ -1,6 +1,6 @@
 import type { AgentPermissionRequest } from "@getpaseo/plugin";
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { Icon, Markdown, ScrollView, StreamedText, TextInput } from "@getpaseo/plugin/client/ui";
+import { AgentChat, Icon, Markdown, ScrollView, StreamedText, TextInput } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useRef, useState } from "react";
 import { type ScrollView as NativeScrollView, Text, View } from "react-native";
 import {
@@ -97,6 +97,7 @@ export function ThreadConversation({
   const atEndRef = useRef(true);
   const running = chat.isRunning || thread.agentStatus === "running";
   const lastKey = chat.messages[chat.messages.length - 1]?.key;
+  const useNativeChat = typeof AgentChat === "function";
 
   const respond = (requestId: string, behavior: "allow" | "deny") =>
     actions.run(async () => {
@@ -105,7 +106,13 @@ export function ThreadConversation({
     });
 
   return (
-    <View style={maxHeight === undefined ? { flex: 1, minHeight: 0, gap: 10 } : { gap: 8 }}>
+    <View
+      style={
+        maxHeight === undefined
+          ? { flex: 1, minHeight: 0, gap: useNativeChat ? 4 : 10 }
+          : { gap: useNativeChat ? 4 : 8 }
+      }
+    >
       {thread.mode === "edit" && !running && host.editBlocked !== null ? (
         <InlineNotice tone="warning" text={host.editBlocked} theme={theme} />
       ) : null}
@@ -113,54 +120,87 @@ export function ThreadConversation({
         <InlineNotice tone="info" text="Ask mode is requested, but this provider can still edit files." theme={theme} />
       ) : null}
       {actions.error === null ? null : <InlineNotice tone="danger" text={actions.error} theme={theme} />}
-      {chat.error === null ? null : (
-        <InlineNotice tone="danger" text={`Could not load messages: ${chat.error}`} theme={theme} />
-      )}
 
-      <ScrollView
-        ref={scrollRef}
-        nestedScrollEnabled
-        keyboardShouldPersistTaps="handled"
-        style={maxHeight === undefined ? { flex: 1, minHeight: 0 } : { maxHeight, ...containScrollStyle() }}
-        contentContainerStyle={{ gap: 8, paddingBottom: 6 }}
-        scrollEventThrottle={64}
-        onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-          atEndRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < STICK_TO_END_DISTANCE;
-        }}
-        onContentSizeChange={() => {
-          if (atEndRef.current) scrollRef.current?.scrollToEnd({ animated: false });
-        }}
-      >
-        {quote}
-        {chat.messages.length === 0 ? (
-          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
-            {chat.loading ? "Loading messages…" : "No messages yet."}
-          </Text>
-        ) : (
-          chat.messages.map((message) => (
-            <MessageRow
-              key={message.key}
-              message={message}
-              streaming={running && message.key === lastKey}
-              workspaceId={host.workspaceId}
-              p={p}
+      {useNativeChat ? (
+        <>
+          {quote === null || quote === undefined ? null : (
+            <ScrollView
+              nestedScrollEnabled
+              style={{
+                flexGrow: 0,
+                flexShrink: 0,
+                maxHeight: maxHeight === undefined ? 180 : 140,
+                ...containScrollStyle(),
+              }}
+            >
+              {quote}
+            </ScrollView>
+          )}
+          <View
+            style={
+              maxHeight === undefined
+                ? { flex: 1, minHeight: 0 }
+                : { height: maxHeight, minHeight: 220, overflow: "hidden", ...containScrollStyle() }
+            }
+          >
+            <AgentChat agentId={thread.agentId} composer={false} />
+          </View>
+          {thread.lastEdit === null ? null : (
+            <EditSummaryBox thread={thread} edit={thread.lastEdit} host={host} actions={actions} />
+          )}
+        </>
+      ) : (
+        <>
+          {chat.error === null ? null : (
+            <InlineNotice tone="danger" text={`Could not load messages: ${chat.error}`} theme={theme} />
+          )}
+
+          <ScrollView
+            ref={scrollRef}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            style={maxHeight === undefined ? { flex: 1, minHeight: 0 } : { maxHeight, ...containScrollStyle() }}
+            contentContainerStyle={{ gap: 8, paddingBottom: 6 }}
+            scrollEventThrottle={64}
+            onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+              atEndRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < STICK_TO_END_DISTANCE;
+            }}
+            onContentSizeChange={() => {
+              if (atEndRef.current) scrollRef.current?.scrollToEnd({ animated: false });
+            }}
+          >
+            {quote}
+            {chat.messages.length === 0 ? (
+              <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+                {chat.loading ? "Loading messages…" : "No messages yet."}
+              </Text>
+            ) : (
+              chat.messages.map((message) => (
+                <MessageRow
+                  key={message.key}
+                  message={message}
+                  streaming={running && message.key === lastKey}
+                  workspaceId={host.workspaceId}
+                  p={p}
+                />
+              ))
+            )}
+            {thread.lastEdit === null ? null : (
+              <EditSummaryBox thread={thread} edit={thread.lastEdit} host={host} actions={actions} />
+            )}
+          </ScrollView>
+
+          {chat.pendingPermissions.map((permission) => (
+            <PermissionBox
+              key={permission.id}
+              permission={permission}
+              busy={actions.busy}
+              theme={theme}
+              onRespond={(behavior) => respond(permission.id, behavior)}
             />
-          ))
-        )}
-        {thread.lastEdit === null ? null : (
-          <EditSummaryBox thread={thread} edit={thread.lastEdit} host={host} actions={actions} />
-        )}
-      </ScrollView>
-
-      {chat.pendingPermissions.map((permission) => (
-        <PermissionBox
-          key={permission.id}
-          permission={permission}
-          busy={actions.busy}
-          theme={theme}
-          onRespond={(behavior) => respond(permission.id, behavior)}
-        />
-      ))}
+          ))}
+        </>
+      )}
 
       <ReplyBox thread={thread} host={host} running={running} onSent={chat.refetch} />
     </View>
@@ -208,7 +248,7 @@ export function ReplyBox({
   };
 
   return (
-    <View style={{ gap: 6, paddingTop: 8 }}>
+    <View style={{ gap: 6 }}>
       {error === null ? null : <InlineNotice tone="danger" text={error} theme={theme} />}
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
         <TextInput
@@ -361,7 +401,7 @@ function PermissionBox({
   );
 }
 
-function EditSummaryBox({
+export function EditSummaryBox({
   thread,
   edit,
   host,

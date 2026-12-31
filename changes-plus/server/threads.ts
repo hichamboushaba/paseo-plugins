@@ -482,6 +482,34 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       }
     }),
 
+    server.addHook("agent.message.before", async ({ request }, context) => {
+      const thread = store.byAgent(request.agent.id);
+      if (!thread) return undefined;
+      if (thread.mode !== "edit") return undefined;
+      if (activeEdits.has(thread.agentId)) return undefined;
+      // Paseo fails open on thrown hook errors, so fail closed for Edit-mode diff threads.
+      try {
+        const repo = await findRepo(request.agent.cwd);
+        if (!repo) {
+          return { type: "deny", message: "This workspace is not a Git repository." };
+        }
+        const blocked = await getEditBlockReason(context.paseo, repo.root, thread.id);
+        if (blocked) {
+          return { type: "deny", message: blocked.slice(0, 350) };
+        }
+        const baseline = await captureBaseline(repo);
+        activeEdits.set(thread.agentId, {
+          threadId: thread.id,
+          root: repo.root,
+          baseline,
+          mixed: false,
+        });
+        return { type: "allow" };
+      } catch {
+        return { type: "deny", message: "Edit check failed for diff thread." };
+      }
+    }),
+
     server.addHook("agent.turn.before", async ({ agent }) => {
       if (!agent.background && activeEdits.size > 0) {
         const repo = await findRepo(agent.cwd);

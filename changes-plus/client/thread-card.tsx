@@ -10,6 +10,7 @@ import { IconButton, InlineNotice, PillButton, SegmentedPill, StatusBadge, useTo
 import { MenuItem, Popover } from "./popover.js";
 import { palette } from "./theme.js";
 import {
+  EditSummaryBox,
   ReplyBox,
   type ThreadActions,
   ThreadConversation,
@@ -22,7 +23,7 @@ import { useThreadMessages } from "./use-thread-messages.js";
 /** Where a thread sits in the shown diff. Null when its lines are gone. */
 export type ThreadLines = { startLine: number; endLine: number; movedFrom: string | null } | null;
 
-const INLINE_MESSAGES_HEIGHT = 320;
+const INLINE_MESSAGES_HEIGHT = 360;
 
 function anchorLabel(thread: ThreadView, lines: ThreadLines): string {
   return lines === null
@@ -103,7 +104,7 @@ export function InlineThread({
     <View
       style={{
         margin: 8,
-        maxWidth: 760,
+        maxWidth: 860,
         padding: 10,
         gap: 8,
         borderRadius: 8,
@@ -384,15 +385,24 @@ export function FullChatSheet({
   return (
     <Modal title={thread?.title ?? "Thread"} open={thread !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
       <Modal.Content scrollable={false} style={{ flex: 1 }} contentContainerStyle={{ flex: 1, padding: 12, gap: 10 }}>
-        {thread === null ? null : (
-          <>
-            <View style={{ flex: 1, minHeight: 0 }}>
-              <AgentChat agentId={thread.agentId} composer={false} />
-            </View>
-            <ReplyBox thread={thread} host={host} running={thread.agentStatus === "running"} />
-          </>
-        )}
+        {thread === null ? null : <FullChatSheetBody key={thread.id} thread={thread} host={host} />}
       </Modal.Content>
     </Modal>
+  );
+}
+
+function FullChatSheetBody({ thread, host }: { thread: ThreadView; host: ThreadHost }) {
+  const actions = useThreadActions(thread, host);
+  return (
+    <>
+      {actions.error === null ? null : <InlineNotice tone="danger" text={actions.error} theme={host.theme} />}
+      <View style={{ flex: 1, minHeight: 0 }}>
+        <AgentChat agentId={thread.agentId} composer={false} />
+      </View>
+      {thread.lastEdit === null ? null : (
+        <EditSummaryBox thread={thread} edit={thread.lastEdit} host={host} actions={actions} />
+      )}
+      <ReplyBox thread={thread} host={host} running={thread.agentStatus === "running"} />
+    </>
   );
 }
