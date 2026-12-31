@@ -1,24 +1,23 @@
-import type { SettingsState } from "@getpaseo/plugin/client";
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, ProviderIcon, ScrollView, SettingsCard, TextInput } from "@getpaseo/plugin/client/ui";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { ProviderRule, rulesSettings } from "../shared/rules.js";
+import { isAllowed, type ProviderRule, rulesSettings } from "../shared/rules.js";
 import { Button, DialogFooter, ErrorRow, RadioRow } from "./parts.js";
 import {
   type DraftMode,
-  dialogRepos,
   draftToRule,
   matchRepos,
   type ProviderRow,
   repoHost,
   repoPath,
-  ruleRepos,
   withProviderRule,
 } from "./provider-rules.js";
-import { extraColors, type PluginTheme, sizes } from "./theme.js";
+import { extraColors, sizes } from "./theme.js";
 
-/** A list row with 16px side padding, used by repository rows and the add row. */
+/** A list row with 16px side padding. */
 function listRowStyle(theme: PluginTheme, compact: boolean, pressed: boolean) {
   return {
     flexDirection: "row" as const,
@@ -34,7 +33,6 @@ function listRowStyle(theme: PluginTheme, compact: boolean, pressed: boolean) {
 export function ProviderDialog({
   provider,
   rule,
-  settings,
   projectRepos,
   theme,
   compact,
@@ -42,18 +40,18 @@ export function ProviderDialog({
 }: {
   provider: ProviderRow;
   rule: ProviderRule | undefined;
-  settings: SettingsState<typeof rulesSettings.schema>;
   projectRepos: UseQueryResult<string[]>;
   theme: PluginTheme;
   compact: boolean;
   onClose(): void;
 }) {
+  // Its own call, so a save error from the screen behind it does not show up here.
+  const settings = useSettings(rulesSettings);
   const [mode, setMode] = useState<DraftMode>(rule?.mode ?? "all");
-  const [selectedWhenOpened] = useState(() => ruleRepos(rule));
+  const [selectedWhenOpened] = useState(rule?.repos ?? []);
   const [selected, setSelected] = useState(selectedWhenOpened);
   const [added, setAdded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
-  const [saveFailed, setSaveFailed] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
 
   const sz = sizes(theme);
@@ -63,12 +61,21 @@ export function ProviderDialog({
   const detail = { color: muted, fontSize: sz.sm };
   const note = { color: muted, fontSize: sz.sm, lineHeight: sz.baseLine };
   const everywhere = mode === "all";
-  const listed = dialogRepos(added, selectedWhenOpened, projectRepos.data ?? []);
+  // Added repositories first, then those selected when the dialog opened, then the other project repositories.
+  const listed = [...new Set([...added, ...selectedWhenOpened, ...(projectRepos.data ?? [])])];
   const { rows, addable } = matchRepos(listed, query);
   const ready = settings.status === "ready";
   const nothingSelected = selected.length === 0;
 
-  const allowed = (repo: string) => mode === "all" || (mode === "only") === selected.includes(repo);
+  const draft = draftToRule(mode, selected);
+  const verdict = (repo: string | null) => {
+    const allowed = isAllowed(draft ?? undefined, repo);
+    return (
+      <Text style={{ ...detail, lineHeight: sz.smLine, color: allowed ? muted : theme.colors.statusDanger }}>
+        {allowed ? "Allowed" : "Blocked"}
+      </Text>
+    );
+  };
 
   const toggle = (repo: string) =>
     setSelected((current) =>
@@ -83,19 +90,9 @@ export function ProviderDialog({
 
   const save = async () => {
     if (settings.status !== "ready") return;
-    setSaveFailed(false);
-    const next = withProviderRule(settings.values, provider.id, draftToRule(mode, selected));
-    const saved = await settings.save(next, settings.revision);
+    const saved = await settings.save(withProviderRule(settings.values, provider.id, draft), settings.revision);
     if (saved) onClose();
-    else setSaveFailed(true);
   };
-
-  const reload = async () => {
-    setSaveFailed(false);
-    await settings.reload();
-  };
-
-  const labelStyle = { color: muted, fontSize: sz.sm, lineHeight: sz.baseLine };
 
   return (
     <Modal
@@ -113,7 +110,7 @@ export function ProviderDialog({
           keyboardShouldPersistTaps="handled"
         >
           <View style={{ gap: 8 }}>
-            <Text style={labelStyle}>Allowed in</Text>
+            <Text style={note}>Allowed in</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel="Allowed in">
               <SettingsCard>
                 <RadioRow
@@ -154,8 +151,8 @@ export function ProviderDialog({
 
           <View style={{ gap: 8 }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-              <Text style={labelStyle}>Repositories</Text>
-              {everywhere ? null : <Text style={labelStyle}>{selected.length} selected</Text>}
+              <Text style={note}>Repositories</Text>
+              {everywhere ? null : <Text style={note}>{selected.length} selected</Text>}
             </View>
             <View style={{ opacity: everywhere ? 0.5 : 1, gap: 8 }}>
               <View
@@ -238,11 +235,7 @@ export function ProviderDialog({
                       {/* An en space at this size is the design's 6px gap. */}
                       <Text style={detail}>{`\u2002${repoHost(repo)}`}</Text>
                     </Text>
-                    <Text
-                      style={{ ...detail, lineHeight: sz.smLine, color: allowed(repo) ? muted : theme.colors.statusDanger }}
-                    >
-                      {allowed(repo) ? "Allowed" : "Blocked"}
-                    </Text>
+                    {verdict(repo)}
                   </Pressable>
                 ))}
 
@@ -265,27 +258,12 @@ export function ProviderDialog({
                   </Text>
                 ) : null}
 
-                <View
-                  accessible
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                    minHeight: compact ? 44 : 40,
-                    paddingLeft: 44,
-                    paddingRight: 16,
-                    paddingVertical: 8,
-                  }}
-                >
+                <View accessible style={{ ...listRowStyle(theme, compact, false), paddingLeft: 44 }}>
                   <Text style={{ ...name, flex: 1, minWidth: 0 }}>
                     Any other repository
                     <Text style={detail}>{"\u2002also folders with no Git remote"}</Text>
                   </Text>
-                  <Text
-                    style={{ ...detail, lineHeight: sz.smLine, color: mode === "only" ? theme.colors.statusDanger : muted }}
-                  >
-                    {mode === "only" ? "Blocked" : "Allowed"}
-                  </Text>
+                  {verdict(null)}
                 </View>
               </SettingsCard>
             </View>
@@ -296,14 +274,14 @@ export function ProviderDialog({
           compact={compact}
           theme={theme}
           error={
-            saveFailed && settings.saveError !== null ? (
+            settings.saveError === null ? null : (
               <ErrorRow
                 message={`Could not save: ${settings.saveError}`}
-                onReload={reload}
+                onReload={settings.reload}
                 compact={compact}
                 theme={theme}
               />
-            ) : null
+            )
           }
         >
           <Button label="Cancel" variant="ghost" compact={compact} fill={compact} theme={theme} onPress={onClose} />

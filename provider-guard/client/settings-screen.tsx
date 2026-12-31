@@ -1,3 +1,4 @@
+import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginSurfaceProps, usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, ProviderIcon, SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { type Rules, rulesSettings } from "../shared/rules.js";
 import { Banner, Button, DialogFooter, ErrorRow, RadioRow } from "./parts.js";
 import { ProviderDialog } from "./provider-dialog.js";
 import { type ProviderRow, providerRows, type SummarySegment, ruleSummary } from "./provider-rules.js";
-import { type PluginTheme, sizes } from "./theme.js";
+import { sizes } from "./theme.js";
 
 const APPLIES_OPTIONS: { value: Rules["appliesTo"]; title: string; hint: string }[] = [
   {
@@ -29,8 +30,6 @@ export function ProviderGuardSettingsScreen({ theme, layout }: PluginSurfaceProp
   const listRepos = useRpc(listReposRpc);
   const [editing, setEditing] = useState<ProviderRow | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
-  const [resetFailed, setResetFailed] = useState(false);
-  const [appliesFailed, setAppliesFailed] = useState(false);
 
   const providers = useQuery({
     queryKey: ["provider-guard", "providers"],
@@ -53,21 +52,7 @@ export function ProviderGuardSettingsScreen({ theme, layout }: PluginSurfaceProp
 
   const setAppliesTo = async (appliesTo: Rules["appliesTo"]) => {
     if (settings.status !== "ready") return;
-    setAppliesFailed(false);
-    const saved = await settings.save({ ...settings.values, appliesTo }, settings.revision);
-    if (!saved) setAppliesFailed(true);
-  };
-
-  const resetRules = async () => {
-    const reset = await settings.reset();
-    if (reset) setResetOpen(false);
-    else setResetFailed(true);
-  };
-
-  const reloadRules = async () => {
-    setAppliesFailed(false);
-    setResetFailed(false);
-    await settings.reload();
+    await settings.save({ ...settings.values, appliesTo }, settings.revision);
   };
 
   // A SettingsSection adds 24px below itself, so the gap only makes up the rest of the design's space.
@@ -93,10 +78,7 @@ export function ProviderGuardSettingsScreen({ theme, layout }: PluginSurfaceProp
               small
               compact={compact}
               theme={theme}
-              onPress={() => {
-                setResetFailed(false);
-                setResetOpen(true);
-              }}
+              onPress={() => setResetOpen(true)}
             />
           }
           compact={compact}
@@ -170,14 +152,14 @@ export function ProviderGuardSettingsScreen({ theme, layout }: PluginSurfaceProp
               ))}
             </SettingsCard>
           </View>
-          {appliesFailed && settings.saveError !== null ? (
+          {settings.saveError === null ? null : (
             <ErrorRow
               message={`Could not save: ${settings.saveError}`}
-              onReload={reloadRules}
+              onReload={settings.reload}
               compact={compact}
               theme={theme}
             />
-          ) : null}
+          )}
         </SettingsSection>
       ) : null}
 
@@ -185,7 +167,6 @@ export function ProviderGuardSettingsScreen({ theme, layout }: PluginSurfaceProp
         <ProviderDialog
           provider={editing}
           rule={savedRules[editing.id]}
-          settings={settings}
           projectRepos={projectRepos}
           theme={theme}
           compact={compact}
@@ -193,49 +174,55 @@ export function ProviderGuardSettingsScreen({ theme, layout }: PluginSurfaceProp
         />
       )}
 
-      <Modal
-        title="Reset rules?"
-        open={resetOpen}
-        onOpenChange={(open) => {
-          if (!open) setResetOpen(false);
-        }}
-      >
-        <Modal.Content contentContainerStyle={{ flexGrow: 1, padding: 0, gap: 0 }}>
-          <View style={{ flexGrow: 1, padding: 24 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.baseLine }}>
-              This removes all limits. Every provider will be allowed in all repositories.
-            </Text>
-          </View>
-          <DialogFooter
-            compact={compact}
-            theme={theme}
-            error={
-              resetFailed && settings.saveError !== null ? (
-                <ErrorRow message={settings.saveError} onReload={reloadRules} compact={compact} theme={theme} />
-              ) : null
-            }
-          >
-            <Button
-              label="Cancel"
-              variant="ghost"
-              compact={compact}
-              fill={compact}
-              theme={theme}
-              onPress={() => setResetOpen(false)}
-            />
-            <Button
-              label="Reset rules"
-              variant="danger"
-              compact={compact}
-              fill={compact}
-              theme={theme}
-              disabled={settings.saving}
-              onPress={resetRules}
-            />
-          </DialogFooter>
-        </Modal.Content>
-      </Modal>
+      {resetOpen ? <ResetDialog theme={theme} compact={compact} onClose={() => setResetOpen(false)} /> : null}
     </View>
+  );
+}
+
+function ResetDialog({ theme, compact, onClose }: { theme: PluginTheme; compact: boolean; onClose(): void }) {
+  const settings = useSettings(rulesSettings);
+  const sz = sizes(theme);
+
+  const reset = async () => {
+    if (await settings.reset()) onClose();
+  };
+
+  return (
+    <Modal
+      title="Reset rules?"
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal.Content contentContainerStyle={{ flexGrow: 1, padding: 0, gap: 0 }}>
+        <View style={{ flexGrow: 1, padding: 24 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.baseLine }}>
+            This removes all limits. Every provider will be allowed in all repositories.
+          </Text>
+        </View>
+        <DialogFooter
+          compact={compact}
+          theme={theme}
+          error={
+            settings.saveError === null ? null : (
+              <ErrorRow message={settings.saveError} onReload={settings.reload} compact={compact} theme={theme} />
+            )
+          }
+        >
+          <Button label="Cancel" variant="ghost" compact={compact} fill={compact} theme={theme} onPress={onClose} />
+          <Button
+            label="Reset rules"
+            variant="danger"
+            compact={compact}
+            fill={compact}
+            theme={theme}
+            disabled={settings.saving}
+            onPress={reset}
+          />
+        </DialogFooter>
+      </Modal.Content>
+    </Modal>
   );
 }
 

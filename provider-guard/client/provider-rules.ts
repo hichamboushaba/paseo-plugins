@@ -1,4 +1,4 @@
-import { normalizeRepo, parseRepo } from "../shared/repo.js";
+import { parseRepo } from "../shared/repo.js";
 import type { ProviderRule, Rules } from "../shared/rules.js";
 
 export interface SnapshotEntry {
@@ -21,19 +21,14 @@ export interface SummarySegment {
 }
 
 export function providerRows(entries: readonly SnapshotEntry[], rules: Rules["providers"]): ProviderRow[] {
-  const listed = entries.filter((entry) => entry.enabled && entry.status !== "unavailable");
-  const rows = listed.map((entry) => ({ id: entry.provider, name: entry.label ?? entry.provider }));
-  const listedIds = new Set(listed.map((entry) => entry.provider));
+  const rows = entries
+    .filter((entry) => entry.enabled && entry.status !== "unavailable")
+    .map((entry) => ({ id: entry.provider, name: entry.label ?? entry.provider }));
   for (const id of Object.keys(rules)) {
-    if (listedIds.has(id)) continue;
+    if (rows.some((row) => row.id === id)) continue;
     rows.push({ id, name: entries.find((entry) => entry.provider === id)?.label ?? id });
   }
   return rows;
-}
-
-/** The rule's repositories, normalized and without duplicates, because the file can be edited by hand. */
-export function ruleRepos(rule: ProviderRule | undefined): string[] {
-  return [...new Set((rule?.repos ?? []).map(normalizeRepo))];
 }
 
 export function repoHost(repo: string): string {
@@ -45,14 +40,14 @@ export function repoPath(repo: string): string {
 }
 
 /** The owner/repo part, or the full address when another known repository has the same part on a different host. */
-export function repoLabel(repo: string, known: readonly string[]): string {
+function repoLabel(repo: string, known: readonly string[]): string {
   const clash = known.some((other) => other !== repo && repoPath(other) === repoPath(repo));
   return clash ? repo : repoPath(repo);
 }
 
 export function ruleSummary(rule: ProviderRule | undefined, projectRepos: readonly string[]): SummarySegment[] {
   if (rule === undefined) return [{ text: "All repositories", tone: "muted" }];
-  const repos = ruleRepos(rule);
+  const { repos } = rule;
   if (repos.length === 0) {
     return rule.mode === "only"
       ? [{ text: "Blocked in all repositories", tone: "blocked" }]
@@ -76,20 +71,11 @@ function nameList(names: string[]): SummarySegment[] {
   ];
 }
 
-/** Added repositories first, then those selected when the dialog opened, then the other project repositories. */
-export function dialogRepos(
-  added: readonly string[],
-  selectedWhenOpened: readonly string[],
-  projectRepos: readonly string[],
-): string[] {
-  return [...new Set([...added, ...selectedWhenOpened, ...projectRepos])];
-}
-
 /** Rows whose address contains the text, plus the address the text names when it is not listed yet. */
 export function matchRepos(repos: readonly string[], text: string): { rows: string[]; addable: string | null } {
   const query = text.trim().toLowerCase();
   const address = parseRepo(text);
-  const rows = query === "" ? [...repos] : repos.filter((repo) => repo.includes(query) || repo === address);
+  const rows = repos.filter((repo) => repo.includes(query) || repo === address);
   return { rows, addable: address !== null && !repos.includes(address) ? address : null };
 }
 

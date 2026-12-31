@@ -1,7 +1,8 @@
+import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { extraColors, type PluginTheme, sizes } from "./theme.js";
+import { extraColors, sizes } from "./theme.js";
 
 export function Button({
   label,
@@ -36,7 +37,7 @@ export function Button({
     primary: theme.colors.accentForeground,
     secondary: theme.colors.foreground,
     ghost: theme.colors.foregroundMuted,
-    danger: theme.colors.accentForeground,
+    danger: "#ffffff",
   }[variant];
   return (
     <Pressable
@@ -148,7 +149,7 @@ export function Banner({
   theme,
 }: {
   title: string;
-  detail?: string;
+  detail: string;
   action: ReactNode;
   compact: boolean;
   theme: PluginTheme;
@@ -187,11 +188,9 @@ export function Banner({
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text style={{ ...text, color, fontWeight: "500" }}>{title}</Text>
-          {detail === undefined ? null : (
-            <Text selectable style={{ ...text, color: theme.colors.foregroundMuted }}>
-              {detail}
-            </Text>
-          )}
+          <Text selectable style={{ ...text, color: theme.colors.foregroundMuted }}>
+            {detail}
+          </Text>
         </View>
       </View>
       {/* On phones the button starts under the text, past the icon and its gap. */}

@@ -8,6 +8,13 @@ test("there are no limits by default, and a misspelled key is an error", () => {
   assert.equal(rulesSettings.schema.safeParse({ provider: {} }).success, false);
 });
 
+test("rule entries are normalized and listed once, since the file can be edited by hand", () => {
+  const rules = rulesSettings.schema.parse({
+    providers: { local: { mode: "only", repos: ["GitHub.com/Acme/API.git", "github.com/acme/api"] } },
+  });
+  assert.deepEqual(rules.providers.local?.repos, ["github.com/acme/api"]);
+});
+
 test("the SSH, HTTPS, and short forms of one repository are equal", () => {
   const forms = [
     "git@github.com:Acme/api.git",

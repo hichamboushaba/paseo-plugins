@@ -1,18 +1,44 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import type { Rules } from "../shared/rules.js";
 import { assertLaunchAllowed } from "./guard.js";
 import { listRepos } from "./repos.js";
-import { createSandbox } from "./sandbox.test-helper.js";
 
-const sandbox = createSandbox();
-after(() => sandbox.remove());
+// Real Git repositories in a temporary folder.
+const root = mkdtempSync(join(tmpdir(), "provider-guard-"));
+after(() => rmSync(root, { recursive: true, force: true }));
 
-const api = sandbox.repo("api", "git@github.com:acme/api.git");
-const web = sandbox.repo("web", "https://user:secret@github.com/acme/web.git");
-const noOrigin = sandbox.repo("no-origin");
-const plain = sandbox.folder("plain");
-const missing = sandbox.path("missing");
+const git = (directory: string, ...args: string[]) =>
+  execFileSync("git", ["-C", directory, "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
+    stdio: "ignore",
+  });
+const folder = (name: string) => {
+  const directory = join(root, name);
+  mkdirSync(directory);
+  return directory;
+};
+const repository = (name: string, remote?: string) => {
+  const directory = folder(name);
+  git(directory, "init");
+  git(directory, "commit", "--allow-empty", "-m", "first");
+  if (remote !== undefined) git(directory, "remote", "add", "origin", remote);
+  return directory;
+};
+const worktree = (of: string, name: string) => {
+  const directory = join(root, name);
+  git(of, "worktree", "add", directory);
+  return directory;
+};
+
+const api = repository("api", "git@github.com:acme/api.git");
+const web = repository("web", "https://user:secret@github.com/acme/web.git");
+const noOrigin = repository("no-origin");
+const plain = folder("plain");
+const missing = join(root, "missing");
 
 const reader = (values: Partial<Rules>) => ({
   read: async () => ({
@@ -34,7 +60,7 @@ const launch = (cwd: string, changes: Partial<Request> = {}): Request => ({
 });
 
 test("only: allowed in a listed repository, its subfolders, and its worktrees", async () => {
-  for (const cwd of [api, sandbox.folder("api/src"), sandbox.worktree(api, "api-worktree")]) {
+  for (const cwd of [api, folder("api/src"), worktree(api, "api-worktree")]) {
     await assertLaunchAllowed(launch(cwd), only);
   }
 });
@@ -79,7 +105,7 @@ test("unreadable rules refuse agents started by another agent and nothing else",
 });
 
 test("the repository list covers projects with a remote, once each, and skips the rest", async () => {
-  const projects = [web, api, sandbox.worktree(api, "api-second"), plain, missing].map((projectRootPath) => ({ projectRootPath }));
+  const projects = [web, api, worktree(api, "api-second"), plain, missing].map((projectRootPath) => ({ projectRootPath }));
   const paseo = { projects: { list: async () => ({ projects }) } } as unknown as Parameters<typeof listRepos>[0];
   assert.deepEqual(await listRepos(paseo), { repos: ["github.com/acme/api", "github.com/acme/web"] });
 });

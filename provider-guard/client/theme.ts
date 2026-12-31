@@ -1,6 +1,4 @@
-import type { PluginHostProps } from "@getpaseo/plugin/client";
-
-export type PluginTheme = PluginHostProps["theme"];
+import type { PluginTheme } from "@getpaseo/plugin";
 
 export function sizes(theme: PluginTheme) {
   const sm = theme.fontSize?.sm ?? 12;
@@ -8,7 +6,7 @@ export function sizes(theme: PluginTheme) {
   return { sm, base, smLine: sm + 4, baseLine: base + 6 };
 }
 
-// Paseo does not pass these to plugins. The values are its own dark and light ones.
+// Paseo does not pass these to plugins. The values come from the plugin's design.
 const DARK = {
   surface3: "#434645",
   destructive: "#c64f43",

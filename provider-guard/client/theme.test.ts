@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extraColors, type PluginTheme } from "./theme.js";
+import type { PluginTheme } from "@getpaseo/plugin";
+import { extraColors } from "./theme.js";
 
 const onSurface = (surface0: string) => extraColors({ colors: { surface0 } } as PluginTheme);
 

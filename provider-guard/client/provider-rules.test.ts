@@ -1,16 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Rules } from "../shared/rules.js";
-import {
-  dialogRepos,
-  draftToRule,
-  matchRepos,
-  providerRows,
-  repoLabel,
-  ruleRepos,
-  ruleSummary,
-  withProviderRule,
-} from "./provider-rules.js";
+import { draftToRule, matchRepos, providerRows, ruleSummary, withProviderRule } from "./provider-rules.js";
 
 const text = (segments: { text: string }[]) => segments.map((segment) => segment.text).join("");
 
@@ -70,25 +61,6 @@ test("a rule names one, two, or three or more repositories", () => {
 test("repositories with the same owner and name on different hosts show their full address", () => {
   const rule = { mode: "only" as const, repos: ["github.com/acme/api", "gitlab.com/acme/api"] };
   assert.equal(text(ruleSummary(rule, [])), "Only in github.com/acme/api and gitlab.com/acme/api");
-  assert.equal(repoLabel("github.com/acme/api", ["github.com/acme/api", "gitlab.com/acme/api"]), "github.com/acme/api");
-  assert.equal(repoLabel("github.com/acme/api", ["github.com/acme/api", "github.com/acme/web"]), "acme/api");
-});
-
-test("rule entries are normalized and listed once, since the file can be edited by hand", () => {
-  assert.deepEqual(ruleRepos({ mode: "only", repos: ["GitHub.com/Acme/API.git", "github.com/acme/api"] }), [
-    "github.com/acme/api",
-  ]);
-});
-
-test("the dialog lists added repositories, then the ones selected at opening, then the project's", () => {
-  assert.deepEqual(
-    dialogRepos(
-      ["github.com/acme/new"],
-      ["github.com/acme/api", "gitlab.com/northwind/billing"],
-      ["github.com/acme/web", "github.com/acme/api"],
-    ),
-    ["github.com/acme/new", "github.com/acme/api", "gitlab.com/northwind/billing", "github.com/acme/web"],
-  );
 });
 
 test("search matches addresses containing the text, and offers to add a full address that is not listed", () => {
