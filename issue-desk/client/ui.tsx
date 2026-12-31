@@ -556,7 +556,7 @@ export function SegmentedControl<Value extends string>({
               borderRadius: 999,
               borderWidth: 1,
               borderColor: selected ? theme.colors.border : "transparent",
-              backgroundColor: selected ? extraColors(theme).surface3 : "transparent",
+              backgroundColor: selected ? extraColors(theme).segmentThumb : "transparent",
             }}
           >
             {option.icon === undefined ? null : <Icon name={option.icon} size={14} color={color} />}
