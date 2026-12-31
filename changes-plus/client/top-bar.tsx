@@ -77,6 +77,7 @@ export function TopBar(props: TopBarProps) {
         count={threadCount}
         accessibilityLabel={`Threads, ${threadCount} open${attention === null ? "" : `, ${attention.label}`}`}
         active={threadsOpen}
+        outlined
         onPress={props.onToggleThreads}
         theme={theme}
       >
@@ -93,6 +94,7 @@ function BarButton({
   count,
   accessibilityLabel,
   active,
+  outlined = false,
   onPress,
   theme,
   children,
@@ -102,6 +104,7 @@ function BarButton({
   count: number;
   accessibilityLabel: string;
   active: boolean;
+  outlined?: boolean;
   onPress(): void;
   theme: PluginTheme;
   children?: ReactNode;
@@ -124,7 +127,9 @@ function BarButton({
         justifyContent: "center",
         paddingHorizontal: 10,
         borderRadius: 999,
-        backgroundColor: active ? p.surface2 : "transparent",
+        borderWidth: outlined ? 1 : 0,
+        borderColor: outlined && !active ? p.borderStrong : "transparent",
+        backgroundColor: active ? p.surface3 : "transparent",
         opacity: pressed ? 0.7 : 1,
       })}
     >
@@ -180,7 +185,7 @@ function ScopeMenu({
           minHeight: compact ? 44 : 28,
           paddingHorizontal: 12,
           borderRadius: 999,
-          backgroundColor: p.surface2,
+          backgroundColor: p.surface3,
           opacity: pressed ? 0.7 : 1,
         })}
       >

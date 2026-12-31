@@ -268,7 +268,7 @@ export function SegmentedPill<Value extends string>({
               justifyContent: "center",
               paddingHorizontal: touch ? 14 : 10,
               borderRadius: 999,
-              backgroundColor: selected ? p.surface0 : "transparent",
+              backgroundColor: selected ? p.segmentThumb : "transparent",
             }}
           >
             <Text

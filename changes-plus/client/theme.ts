@@ -10,6 +10,7 @@ export interface Palette {
   surface1: string;
   surface2: string;
   surface3: string;
+  segmentThumb: string;
   border: string;
   borderStrong: string;
   foreground: string;
@@ -143,6 +144,7 @@ function buildPalette(theme: PluginTheme): Palette {
     surface1: colors.surface1,
     surface2: colors.surface2,
     surface3,
+    segmentThumb: light ? colors.surface0 : surface3,
     border: colors.border,
     borderStrong,
     foreground: colors.foreground,
