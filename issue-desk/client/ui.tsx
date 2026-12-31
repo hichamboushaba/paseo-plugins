@@ -9,6 +9,7 @@ import {
   formatDueDate,
   formatRelativeTime,
   isClosedState,
+  partitionPickerOptions,
   type StatusTab,
   type Tone,
 } from "./helpers.js";
@@ -370,6 +371,17 @@ export function IconButton({
   );
 }
 
+/** Clears the search field it sits in. The field's parent centers its children vertically. */
+export function FieldClearButton({ theme, onPress }: { theme: PluginTheme; onPress: () => void }) {
+  return (
+    <View style={{ position: "absolute", right: 5 }}>
+      <IconButton theme={theme} icon="X" label="Clear search" onPress={onPress} />
+    </View>
+  );
+}
+
+const CHIP_CLEAR_WIDTH = 32;
+
 /** A selectable pill. `leading` can be any node, such as a state dot. */
 export function Chip({
   theme,
@@ -381,6 +393,8 @@ export function Chip({
   trailingIcon,
   count,
   role = "button",
+  clearLabel,
+  onClear,
 }: {
   theme: PluginTheme;
   label: string;
@@ -392,10 +406,13 @@ export function Chip({
   trailingIcon?: string;
   count?: number;
   role?: "button" | "tab" | "checkbox";
+  clearLabel?: string;
+  /** Puts a clear button at the end of the chip, in place of `trailingIcon`. */
+  onClear?: () => void;
 }) {
   const sz = sizes(theme);
   const color = selected ? theme.colors.foreground : theme.colors.foregroundMuted;
-  return (
+  const pill = (
     <Pressable
       accessibilityRole={role}
       accessibilityLabel={[label, value, count].filter((part) => part !== undefined).join(", ")}
@@ -406,7 +423,8 @@ export function Chip({
         alignItems: "center",
         gap: 6,
         minHeight: 28,
-        paddingHorizontal: 12,
+        paddingLeft: 12,
+        paddingRight: onClear ? CHIP_CLEAR_WIDTH : 12,
         paddingVertical: 4,
         borderRadius: 999,
         borderWidth: 1,
@@ -437,8 +455,33 @@ export function Chip({
           {count}
         </Text>
       )}
-      {trailingIcon === undefined ? null : <Icon name={trailingIcon} size={14} color={color} />}
+      {trailingIcon === undefined || onClear ? null : <Icon name={trailingIcon} size={14} color={color} />}
     </Pressable>
+  );
+  if (!onClear) return pill;
+  // Beside the pill instead of inside it, because screen readers cannot reach a button within a button.
+  return (
+    <View>
+      {pill}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={clearLabel}
+        hitSlop={{ top: 8, bottom: 8, right: 3 }}
+        onPress={onClear}
+        style={({ pressed }) => ({
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          width: CHIP_CLEAR_WIDTH,
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed ? 0.5 : 1,
+        })}
+      >
+        <Icon name="X" size={14} color={color} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -696,6 +739,9 @@ export function PickerModal({
   value,
   options,
   status,
+  clearValue,
+  clearLabel = "Clear",
+  pinSelected = clearValue !== undefined || options.length >= SEARCHABLE_FROM,
   onClose,
   onChange,
 }: {
@@ -706,29 +752,32 @@ export function PickerModal({
   options: readonly PickerOption[];
   /** Shown under the options, such as while more of them load. */
   status?: ReactNode;
+  /** The value that means "no choice". Pressing the pinned option goes back to it. */
+  clearValue?: string;
+  clearLabel?: string;
+  /** Shows the selected option above the others. */
+  pinSelected?: boolean;
   onClose: () => void;
   onChange: (value: string) => void;
 }) {
   const sz = sizes(theme);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? options.filter((option) => `${option.label} ${option.detail ?? ""}`.toLowerCase().includes(needle))
-    : options;
+  const { pinned, items } = partitionPickerOptions(options, value, { pinSelected, clearValue, query });
   const close = () => {
     setQuery("");
     onClose();
   };
-  const row = (option: PickerOption) => {
+  const row = (option: PickerOption, resetTo?: string) => {
     const selected = option.value === value;
+    const clears = resetTo !== undefined;
     return (
       <Pressable
         key={option.value}
-        accessibilityRole="radio"
-        accessibilityLabel={option.label}
-        accessibilityState={{ checked: selected }}
+        accessibilityRole={clears ? "button" : "radio"}
+        accessibilityLabel={clears ? `${clearLabel} ${option.label}` : option.label}
+        accessibilityState={clears ? { selected } : { checked: selected }}
         onPress={() => {
-          onChange(option.value);
+          onChange(resetTo ?? option.value);
           close();
         }}
         style={({ pressed }) => ({
@@ -752,9 +801,26 @@ export function PickerModal({
           ) : null}
         </View>
         {selected ? <Icon name="Check" size={14} color={theme.colors.statusSuccess} /> : null}
+        {clears ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontWeight: "500" }}>{clearLabel}</Text>
+            <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
+          </View>
+        ) : null}
       </Pressable>
     );
   };
+  const pinnedSection = pinned ? (
+    <View>
+      <View style={{ paddingHorizontal: 12, paddingTop: 4 }}>
+        <FieldLabel theme={theme}>Selected</FieldLabel>
+      </View>
+      {row(pinned, clearValue)}
+      {items.length > 0 ? (
+        <View style={{ height: 1, marginVertical: 8, backgroundColor: theme.colors.border }} />
+      ) : null}
+    </View>
+  ) : null;
   // Paseo sizes its own scrolling body to the content, but gives a plugin's list the full dialog height.
   const long = options.length >= SEARCHABLE_FROM;
   return (
@@ -763,27 +829,32 @@ export function PickerModal({
         <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
           <View style={{ flex: 1, minHeight: 0 }}>
             <View style={{ paddingHorizontal: 16, paddingBottom: 8, paddingTop: 12 }}>
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Search"
-                placeholderTextColor={theme.colors.foregroundMuted}
-                accessibilityLabel={`Search ${title.toLowerCase()}`}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={fieldStyle(theme)}
-              />
+              <View style={{ justifyContent: "center" }}>
+                <TextInput
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Search"
+                  placeholderTextColor={theme.colors.foregroundMuted}
+                  accessibilityLabel={`Search ${title.toLowerCase()}`}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={{ ...fieldStyle(theme), paddingRight: 36 }}
+                />
+                {query.length > 0 ? <FieldClearButton theme={theme} onPress={() => setQuery("")} /> : null}
+              </View>
             </View>
             <FlatList
               style={{ flex: 1, minHeight: 0 }}
               contentContainerStyle={{ padding: 8 }}
               keyboardShouldPersistTaps="handled"
-              data={visible}
+              data={items}
               extraData={value}
               keyExtractor={(option) => option.value}
+              ListHeaderComponent={pinnedSection}
               ListEmptyComponent={
-                <View style={{ padding: 12 }}>
-                  <Muted theme={theme}>Nothing matches your search.</Muted>
+                <View style={{ alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 32 }}>
+                  <Muted theme={theme}>No matches</Muted>
+                  <Button theme={theme} inline variant="subtle" size="sm" label="Clear search" onPress={() => setQuery("")} />
                 </View>
               }
               ListFooterComponent={status ? <View style={{ padding: 12 }}>{status}</View> : null}
@@ -793,7 +864,8 @@ export function PickerModal({
         </Modal.Content>
       ) : (
         <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
-          {options.map(row)}
+          {pinnedSection}
+          {items.map((option) => row(option))}
           {status ? <View style={{ padding: 12 }}>{status}</View> : null}
         </Modal.Content>
       )}
@@ -808,6 +880,8 @@ export function FilterPicker({
   value,
   defaultValue,
   options,
+  status,
+  clearable = false,
   onChange,
 }: {
   theme: PluginTheme;
@@ -815,10 +889,14 @@ export function FilterPicker({
   value: string;
   defaultValue: string;
   options: readonly PickerOption[];
+  status?: ReactNode;
+  /** Lets the user go back to `defaultValue` from the chip and from the top of the list. */
+  clearable?: boolean;
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const current = options.find((option) => option.value === value);
+  const active = value !== defaultValue;
   return (
     <>
       <Chip
@@ -826,9 +904,11 @@ export function FilterPicker({
         label={title}
         // A saved value has no name until the options load, or when Linear no longer has it.
         value={current?.label ?? "Selected"}
-        selected={value !== defaultValue}
+        selected={active}
         trailingIcon="ChevronDown"
         onPress={() => setOpen(true)}
+        clearLabel={`Clear ${title.toLowerCase()} filter`}
+        onClear={clearable && active ? () => onChange(defaultValue) : undefined}
       />
       <PickerModal
         theme={theme}
@@ -836,6 +916,9 @@ export function FilterPicker({
         open={open}
         value={value}
         options={options}
+        status={status}
+        clearValue={clearable ? defaultValue : undefined}
+        pinSelected={clearable}
         onClose={() => setOpen(false)}
         onChange={onChange}
       />
@@ -851,6 +934,7 @@ export function SelectField({
   options,
   onChange,
   placeholder = "Choose",
+  pinSelected,
 }: {
   theme: PluginTheme;
   label: string;
@@ -858,6 +942,8 @@ export function SelectField({
   options: readonly PickerOption[];
   onChange: (value: string) => void;
   placeholder?: string;
+  /** See `PickerModal`. By default, only long lists do this. */
+  pinSelected?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const current = options.find((option) => option.value === value);
@@ -897,6 +983,7 @@ export function SelectField({
         open={open}
         value={value}
         options={options}
+        pinSelected={pinSelected}
         onClose={() => setOpen(false)}
         onChange={onChange}
       />

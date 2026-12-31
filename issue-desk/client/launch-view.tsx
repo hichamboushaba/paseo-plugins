@@ -105,6 +105,7 @@ function RepositoryCard({
           theme={theme}
           label="Project"
           value={selected?.id ?? ""}
+          pinSelected
           options={projects.map((project) => ({
             value: project.id,
             label: project.name,
@@ -241,6 +242,7 @@ function CheckoutOptions({
             theme={theme}
             label="Base branch"
             value={baseBranch}
+            pinSelected
             placeholder="Repository default"
             options={bases.map((branch) => ({ value: branch, label: branch }))}
             onChange={onBaseBranchChange}

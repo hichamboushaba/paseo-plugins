@@ -16,6 +16,7 @@ import {
   formatRelativeTime,
   groupIssuesByState,
   launchSummary,
+  partitionPickerOptions,
   relationLabel,
   resolveProfile,
   type AgentProfile,
@@ -49,6 +50,52 @@ function issue(identifier: string, state: IssueState): IssueSummary {
     linkedPrs: [],
   };
 }
+
+describe("partitionPickerOptions", () => {
+  const any = { value: "any", label: "Any" };
+  const bug = { value: "bug", label: "Bug" };
+  const crash = { value: "crash", label: "Crash", detail: "Mobile" };
+  const options = [any, bug, crash];
+
+  it("moves the selected option out of the list and above it", () => {
+    assert.deepEqual(partitionPickerOptions(options, "crash", { pinSelected: true, clearValue: "any", query: " " }), {
+      pinned: crash,
+      items: [any, bug],
+    });
+  });
+
+  it("does not pin the clear value or a value without an option", () => {
+    for (const value of ["any", "deleted"]) {
+      assert.deepEqual(partitionPickerOptions(options, value, { pinSelected: true, clearValue: "any", query: "" }), {
+        pinned: null,
+        items: options,
+      });
+    }
+  });
+
+  it("pins an empty value when nothing clears the picker", () => {
+    const fallback = { value: "", label: "Provider default" };
+    assert.deepEqual(partitionPickerOptions([bug, fallback], "", { pinSelected: true, query: "" }), {
+      pinned: fallback,
+      items: [bug],
+    });
+  });
+
+  it("keeps the order when pinning is off", () => {
+    assert.deepEqual(partitionPickerOptions(options, "crash", { pinSelected: false, query: "" }), {
+      pinned: null,
+      items: options,
+    });
+  });
+
+  it("searches labels and details, and keeps the selected option among the matches", () => {
+    const search = (query: string) =>
+      partitionPickerOptions(options, "crash", { pinSelected: true, clearValue: "any", query });
+    assert.deepEqual(search(" MOBILE "), { pinned: null, items: [crash] });
+    assert.deepEqual(search("bug"), { pinned: null, items: [bug] });
+    assert.deepEqual(search("zzz"), { pinned: null, items: [] });
+  });
+});
 
 describe("groupIssuesByState", () => {
   it("orders columns by state type, then position, and keeps issue order", () => {

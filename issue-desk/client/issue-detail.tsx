@@ -75,6 +75,7 @@ function StatusControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetai
         title="Status"
         open={open}
         value={issue.state.id}
+        pinSelected={false}
         options={states.map((state) => ({
           value: state.id,
           label: state.name,
@@ -126,6 +127,8 @@ function AssigneeControl({ theme, issue }: { theme: PluginTheme; issue: IssueDet
         title="Assignee"
         open={open}
         value={current}
+        clearValue={UNASSIGNED}
+        clearLabel="Unassign"
         options={assigneeOptions(viewer, facets.data?.members ?? [], issue.assignee)}
         status={<FacetsStatus theme={theme} facets={facets} what="team members" />}
         onClose={() => setOpen(false)}

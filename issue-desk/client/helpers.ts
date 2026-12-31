@@ -132,6 +132,30 @@ export function filtersForTeam(
   };
 }
 
+// Pickers
+
+/**
+ * What a picker lists. The selected option moves above the rest, unless it is the "no choice" option or the user is
+ * searching. Pickers whose order has a meaning, such as statuses, turn `pinSelected` off.
+ */
+export function partitionPickerOptions<Option extends { value: string; label: string; detail?: string }>(
+  options: readonly Option[],
+  value: string,
+  { pinSelected, clearValue, query }: { pinSelected: boolean; clearValue?: string; query: string },
+): { pinned: Option | null; items: Option[] } {
+  const needle = query.trim().toLowerCase();
+  if (needle) {
+    return {
+      pinned: null,
+      items: options.filter((option) => `${option.label} ${option.detail ?? ""}`.toLowerCase().includes(needle)),
+    };
+  }
+  const pinned = pinSelected && value !== clearValue ? options.find((option) => option.value === value) : undefined;
+  return pinned
+    ? { pinned, items: options.filter((option) => option.value !== value) }
+    : { pinned: null, items: [...options] };
+}
+
 // Assignee
 
 export const UNASSIGNED = "";

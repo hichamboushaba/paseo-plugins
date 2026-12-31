@@ -27,9 +27,11 @@ import {
   Chip,
   EmptyState,
   ErrorBanner,
+  FieldClearButton,
   fieldStyle,
   FilterPicker,
   IconButton,
+  InlineLoading,
   Muted,
   type PluginTheme,
   SegmentedControl,
@@ -192,11 +194,12 @@ function Toolbar({
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
-          style={{ ...fieldStyle(theme), paddingLeft: 36 }}
+          style={{ ...fieldStyle(theme), paddingLeft: 36, paddingRight: 36 }}
         />
         <View pointerEvents="none" style={{ position: "absolute", left: 13 }}>
           <Icon name="Search" size={15} color={theme.colors.foregroundMuted} />
         </View>
+        {search.length > 0 ? <FieldClearButton theme={theme} onPress={() => onSearchChange("")} /> : null}
       </View>
       {compact ? actions : null}
       <SegmentedControl<AssigneeScope>
@@ -249,6 +252,7 @@ function FilterBar({
   const allLabels = mergeById(catalog?.labels ?? [], facets.data?.labels ?? []);
   const teamCycles = teamId ? cycles.filter((cycle) => cycle.teamId === teamId) : [];
   const labels = allLabels.filter((label) => !teamId || !label.teamId || label.teamId === teamId);
+  const facetsStatus = facets.isLoading ? <InlineLoading theme={theme} label="Loading team options…" /> : undefined;
   return (
     <ScrollView
       horizontal
@@ -261,6 +265,7 @@ function FilterBar({
         title="Team"
         value={teamId ?? ANY}
         defaultValue={ANY}
+        clearable
         options={[
           { value: ANY, label: "Any" },
           ...(catalog?.teams ?? []).map((team) => ({
@@ -279,6 +284,8 @@ function FilterBar({
         title="Cycle"
         value={ui.cycle}
         defaultValue={ANY}
+        clearable
+        status={facetsStatus}
         options={[...RELATIVE_CYCLES, ...teamCycles.map((cycle) => ({ value: `cycle:${cycle.id}`, label: cycleLabel(cycle) }))]}
         onChange={(cycle) => onUiChange({ cycle })}
       />
@@ -287,6 +294,8 @@ function FilterBar({
         title="Label"
         value={ui.labelId ?? ANY}
         defaultValue={ANY}
+        clearable
+        status={facetsStatus}
         options={[
           { value: ANY, label: "Any" },
           ...labels.map((label) => ({

@@ -8,6 +8,8 @@ Versions match the npm package and the `issue-desk/v<version>` tags.
 
 - Refreshed the design to match Paseo's own controls: pill buttons, chips, and segmented controls,
   tinted badges, and radio rows for checkout options.
+- Pickers show the selected value at the top. Press it there to clear a filter or unassign an issue.
+- Team, cycle, and label filters, and search fields, have a × that clears them.
 
 ## [0.1.0]
 

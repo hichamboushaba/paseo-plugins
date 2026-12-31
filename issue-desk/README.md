@@ -43,7 +43,7 @@ Open **Linear** in the sidebar and paste a personal API key, which you can creat
 
 - **List** has a tab for each status, with counts. In a wide window the selected issue opens beside the list.
 - **Board** has a column for each status, in workflow order. In a narrow window the columns stack and can be collapsed.
-- Filter by assignee, team, cycle, and label, sort by updated, priority, due, or created, and turn on **Show closed** for finished issues. The view and every filter except the search text are saved on the host, so they are still applied when you come back. **Clear** resets the search, team, cycle, label, and closed filters.
+- Filter by assignee, team, cycle, and label, sort by updated, priority, due, or created, and turn on **Show closed** for finished issues. The view and every filter except the search text are saved on the host, so they are still applied when you come back. Press the × on a team, cycle, or label filter to clear only that one. **Clear** resets the search, team, cycle, label, and closed filters.
 - The issue page shows the description, pull requests, parent, sub-issues, relations, and comments. You can post a comment from it.
 - Select the status or the assignee on the issue page to change it in Linear. **Assign to me** takes the issue in one step. This needs an API key with write access.
 
