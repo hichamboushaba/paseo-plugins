@@ -7,6 +7,7 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
+  Select,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
@@ -51,13 +52,36 @@ export function DisplaySettingsScreen({ theme, layout, pluginHost }: PluginSurfa
   return (
     <View style={{ gap: layout.compact ? 16 : 20 }}>
       <SettingsSection
-        title="Composer pill"
-        info="Shows a chat's profile above the composer."
+        title="Profile indicator"
+        info="Where running chats show their profile."
       >
         <SettingsCard>
+          <SettingsRow
+            label="Placement"
+            hint="Above can be grouped with other plugins' pills. Inside stays next to the model."
+          >
+            <Select
+              title="Profile indicator placement"
+              icon="Users"
+              value={settings?.composerProfilePlacement ?? "above"}
+              options={[
+                { value: "above", label: "Above the composer" },
+                { value: "inside", label: "Inside the composer" },
+              ]}
+              disabled={settings === undefined}
+              onValueChange={({ value }) =>
+                updateSettings.mutate(
+                  { composerProfilePlacement: value === "inside" ? "inside" : "above" },
+                  {
+                    onError: (cause) => toast.error(errorMessage(cause, "Could not save setting.")),
+                  },
+                )
+              }
+            />
+          </SettingsRow>
           <SettingsSwitch
             label="Show the default profile"
-            hint="When off, the composer pill and sidebar badge show only other profiles, or a failed setup."
+            hint="When off, the pill and sidebar badge hide the default profile unless its setup failed."
             value={settings?.showDefaultPill ?? false}
             disabled={settings === undefined}
             onValueChange={(value) =>

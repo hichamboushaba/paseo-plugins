@@ -137,17 +137,29 @@ test("ensureProfilePrepared refuses to replace a plain file where a symlink is e
   );
 });
 
-test("ensureProfilePrepared mirrors Claude MCP entries without copying identity and preserves profile-only entries", async (t) => {
+test("ensureProfilePrepared withholds Claude MCP entries carrying keys, mirrors plain ones, and preserves profile-only entries", async (t) => {
   const root = tempRoot(t), home = path.join(root, "home"), dataDir = path.join(root, "data");
   mkdirSync(home, { recursive: true });
   writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { secret: true }, projects: { x: 1 }, mcpServers: { host: { command: "host", token: "secret" } } }));
   const prepared = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" });
   const target = path.join(prepared.paths.claudeDir, ".claude.json");
-  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { mcpServers: { host: { command: "host", token: "secret" } } });
+  // The host server carries a token, so nothing is mirrored and no identity leaks either.
+  assert.deepEqual(prepared.mirroredClaudeKeys, []);
+  assert.equal(existsSync(target) ? JSON.parse(readFileSync(target, "utf8")).mcpServers?.host : undefined, undefined);
+
+  // The same server, explicitly allowed for this profile, is copied unchanged.
+  const allowed = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" }, { allowedMcpServers: { claude: ["host"] } });
+  assert.deepEqual(allowed.mirroredClaudeKeys, ["host"]);
+  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")).mcpServers, { host: { command: "host", token: "secret" } });
+
   writeFileSync(target, JSON.stringify({ oauthAccount: "profile", mcpServers: { local: { command: "local" }, host: { command: "old" } } }));
   writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { host: { command: "new" } } }));
   await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" }, { previousMirrored: { claude: ["host"] } });
   assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { oauthAccount: "profile", mcpServers: { local: { command: "local" }, host: { command: "new" } } });
+  // With sharing off, the previously mirrored entry is removed rather than left behind.
+  const off = await ensureProfilePrepared(profile(), { homeDir: home, dataDir, platform: "linux" }, { shareMcpServers: false, previousMirrored: { claude: ["host"] } });
+  assert.deepEqual(off.mirroredClaudeKeys, []);
+  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { oauthAccount: "profile", mcpServers: { local: { command: "local" } } });
 });
 
 test("Claude MCP mirror skips busy locks and leaves corrupt profile JSON untouched", async (t) => {

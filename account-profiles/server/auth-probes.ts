@@ -40,6 +40,9 @@ const CLAUDE_KEYCHAIN_TIMEOUT_MS = 2_000;
 const CLAUDE_KEYCHAIN_SERVICE_PREFIX = "Claude Code-credentials";
 const CLAUDE_KEYCHAIN_ACCOUNT_PATTERN = /^[a-zA-Z0-9._-]+$/;
 const CLAUDE_KEYCHAIN_FALLBACK_ACCOUNT = "claude-code-user";
+/** The exit code of `security` for errSecItemNotFound. */
+const KEYCHAIN_ITEM_NOT_FOUND = 44;
+const MAX_KEYCHAIN_DELETES = 5;
 const ANTIGRAVITY_USAGE_TIMEOUT_MS = 20_000;
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u;
 const ANTIGRAVITY_SIGNED_OUT_PATTERN = /not signed in|sign in/iu;
@@ -223,6 +226,25 @@ async function readClaudeKeychainCredentials(
   return null;
 }
 
+/** Removes an isolated Claude profile's sign-in from the macOS Keychain. Throws when an entry may still be there. */
+export async function deleteClaudeKeychainCredentials(
+  claudeDir: string,
+  deps: { readonly env: NodeJS.ProcessEnv; readonly runCommand: RunCommand },
+): Promise<void> {
+  // The service name is a hash of this profile's folder, so every match belongs to it. Each run deletes one entry.
+  for (let attempt = 0; attempt < MAX_KEYCHAIN_DELETES; attempt += 1) {
+    const result = await deps
+      .runCommand("security", ["delete-generic-password", "-s", claudeKeychainService(claudeDir)], {
+        env: deps.env,
+        timeoutMs: CLAUDE_KEYCHAIN_TIMEOUT_MS,
+      })
+      .catch(() => null);
+    if (result?.exitCode === KEYCHAIN_ITEM_NOT_FOUND) return;
+    if (result?.exitCode !== 0) break;
+  }
+  throw new Error("Could not remove this profile's Claude Code sign-in from the macOS Keychain. Nothing was reset. Try again.");
+}
+
 /** Reads an isolated Claude profile's OAuth credentials from macOS Keychain first, then `.credentials.json`. */
 export async function readClaudeCredentials(
   paths: ResolvedProfilePaths,
@@ -262,10 +284,11 @@ export async function probeClaudeAuthStatus(paths: ResolvedProfilePaths, deps: P
   const claudePath = await resolveExecutableOnPath("claude", pathEnvOf(deps.env));
   if (claudePath === null) return authStatus("not_installed", paths.claudeDir);
 
+  const env = claudeEnv(paths, deps);
   let result: CommandResult;
   try {
     result = await deps.runCommand(claudePath, ["auth", "status", "--json"], {
-      env: claudeEnv(paths, deps),
+      env,
       timeoutMs: AUTH_TIMEOUT_MS,
     });
   } catch {
@@ -282,10 +305,8 @@ export async function probeClaudeAuthStatus(paths: ResolvedProfilePaths, deps: P
     return authStatus("error", paths.claudeDir, { message: "Claude sign-in status could not be read." });
   }
 
-  const accountFile = isolatedClaudeDir(paths, deps.homeDir)
-    ? path.join(paths.claudeDir, ".claude.json")
-    : path.join(deps.homeDir, ".claude.json");
-  const account = await readClaudeAccountFile(accountFile);
+  // Claude keeps this file in CLAUDE_CONFIG_DIR when that is set, and in the home folder otherwise.
+  const account = await readClaudeAccountFile(path.join(env.CLAUDE_CONFIG_DIR || deps.homeDir, ".claude.json"));
   const fields = {
     email: stringOrNull(status.email) ?? account.emailAddress,
     accountId: account.accountUuid,

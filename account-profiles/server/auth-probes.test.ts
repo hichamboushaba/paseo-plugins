@@ -147,6 +147,16 @@ test("a Claude login takes the account and plan from .claude.json when the statu
   );
 });
 
+test("a Claude login on a moved CLAUDE_CONFIG_DIR takes its account from that folder, not from the home folder", async (t) => {
+  const f = probeFixture(t);
+  const moved = path.join(f.home, "claude-alt");
+  mkdirSync(moved);
+  writeFileSync(path.join(f.home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-home" } }));
+  writeFileSync(path.join(moved, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-moved" } }));
+  const run = commandReturning({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" });
+  assert.equal((await probeClaudeAuthStatus(f.paths, f.deps(run, { CLAUDE_CONFIG_DIR: moved }))).accountId, "acc-moved");
+});
+
 test("a Claude probe never passes a secure-storage override to the CLI, and isolated profiles get their own config folder", async (t) => {
   const f = probeFixture(t);
   const seen: NodeJS.ProcessEnv[] = [];

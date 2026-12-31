@@ -209,6 +209,7 @@ test("claudeUsageSource skips signed-out profiles, labels signed-in profiles, an
 
   const ok = await source.fetch({ profileId: "work" });
   assert.equal(ok.status, "available");
+  if (ok.status === "available") assert.equal(ok.planLabel, "Work · Max 5x");
   assert.equal(seenHeaders[0]?.["anthropic-beta"], "oauth-2025-04-20");
   assert.equal(seenHeaders[0]?.authorization, "Bearer secret-claude-token");
 
@@ -297,6 +298,7 @@ test("codexUsageSource skips signed-out and API key profiles, sends required hea
 
   const ok = await source.fetch({ profileId: "work" });
   assert.equal(ok.status, "available");
+  if (ok.status === "available") assert.equal(ok.planLabel, "Work · Pro");
   assert.equal(seenHeaders[0]?.originator, "paseo");
   assert.equal(seenHeaders[0]?.["chatgpt-account-id"], "acc-123");
   assert.equal(seenHeaders[0]?.["x-openai-fedramp"], "true");
@@ -366,6 +368,7 @@ test("antigravityUsageSource filters global to authenticated profiles and serves
   const report = await source.fetch({ profileId: "work" });
   assert.equal(report.status, "available");
   if (report.status !== "available") return;
+  assert.equal(report.planLabel, "Work");
   assert.deepEqual(
     report.windows.map((w) => ({ id: w.id, summary: w.summary })),
     [

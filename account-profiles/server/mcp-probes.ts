@@ -138,22 +138,22 @@ export async function probeMcpStatuses(paths: ResolvedProfilePaths, deps: ProbeD
   const probe = async (provider: ManagedProviderId, args: string[], timeoutMs: number, parse: (text: string) => McpServerStatus[]): Promise<ProviderMcpStatus> => {
     try {
       const result = await deps.runCommand(provider === "antigravity" ? "agy" : provider, args, { env: environment(deps, paths, provider), timeoutMs });
-      if (result.exitCode !== 0) return { status: "error", servers: [], message: "Could not read MCP server status.", checkedAt: Date.now() };
-      return { status: "ok", servers: parse(result.stdout), message: null, checkedAt: Date.now() };
+      if (result.exitCode !== 0) return { status: "error", servers: [], message: "Could not read MCP server status.", checkedAt: Date.now(), credentialServers: [] };
+      return { status: "ok", servers: parse(result.stdout), message: null, checkedAt: Date.now(), credentialServers: [] };
     } catch (error) {
       const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
-      return { status: missing ? "not_installed" : "error", servers: [], message: missing ? `${provider} CLI is not installed.` : "Could not read MCP server status.", checkedAt: Date.now() };
+      return { status: missing ? "not_installed" : "error", servers: [], message: missing ? `${provider} CLI is not installed.` : "Could not read MCP server status.", checkedAt: Date.now(), credentialServers: [] };
     }
   };
   const antigravityFromDisk = async (): Promise<ProviderMcpStatus | null> => {
     const configPath = path.join(paths.agyGeminiDir, "config", "mcp_config.json");
     let config: string;
     try { config = await fs.readFile(configPath, "utf8"); }
-    catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return null; return { status: "error", servers: [], message: "Could not read Antigravity MCP configuration.", checkedAt: Date.now() }; }
+    catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return null; return { status: "error", servers: [], message: "Could not read Antigravity MCP configuration.", checkedAt: Date.now(), credentialServers: [] }; }
     let tokens: string | null = null;
     try { tokens = await fs.readFile(path.join(paths.agyDataDir, "mcp_oauth_tokens.json"), "utf8"); }
     catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) tokens = "<invalid>"; }
-    return { status: "ok", servers: parseAntigravityMcpConfig(config, tokens), message: null, checkedAt: Date.now() };
+    return { status: "ok", servers: parseAntigravityMcpConfig(config, tokens), message: null, checkedAt: Date.now(), credentialServers: [] };
   };
   const [claude, codex, diskAgy] = await Promise.all([probe("claude", ["mcp", "list"], 15_000, parseClaudeMcpList), probe("codex", ["mcp", "list", "--json"], 10_000, parseCodexMcpListJson), antigravityFromDisk()]);
   const antigravity = diskAgy ?? await probe("antigravity", ["mcp", "list"], 10_000, parseAgyMcpList);
