@@ -1,0 +1,6 @@
+{
+  "id": "changes-plus",
+  "name": "Changes+",
+  "description": "The Changes tab, upgraded with a folder sidebar, multi-line selection, commit-safe anchors, and inline AI threads.",
+  "requirements": { "paseo": ">=0.23.0" }
+}

@@ -1,11 +1,12 @@
 {
-  "name": "paseo-diff-threads",
+  "name": "paseo-changes-plus",
   "version": "0.1.0",
-  "description": "Review workspace diffs in a folder tree with multi-line selection and inline AI discussion threads.",
+  "description": "The Changes tab, upgraded with a folder sidebar, multi-line selection, commit-safe anchors, and inline AI threads.",
   "keywords": [
     "paseo",
     "paseo-plugin",
-    "diff-threads",
+    "changes-plus",
+    "changes",
     "diff",
     "review",
     "threads"
@@ -15,7 +16,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/hichamboushaba/paseo-plugins.git",
-    "directory": "diff-threads"
+    "directory": "changes-plus"
   },
   "type": "module",
   "files": [

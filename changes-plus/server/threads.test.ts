@@ -351,7 +351,7 @@ describe("threads and watch", () => {
     assert.equal(harness.createCalls.length, 1);
     const call = harness.createCalls[0];
     assert.equal(call.background, true);
-    assert.deepEqual(call.labels, { "diff-threads": "thread" });
+    assert.deepEqual(call.labels, { "changes-plus": "thread" });
     assert.equal("parent" in call, false);
     assert.ok(store.get(threadId));
     dispose();

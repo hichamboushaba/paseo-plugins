@@ -13,7 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { z } from "zod";
-import { formatLines, placeThread, scopeLabel, sideLines } from "../shared/anchor.js";
+import { formatLines, placeThread, sideLines } from "../shared/anchor.js";
 import {
   type DiffFile,
   type DiffScope,
@@ -102,7 +102,7 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-export function DiffThreadsPanel({
+export function ChangesPlusPanel({
   workspaceId,
   tab,
   params,
@@ -185,8 +185,8 @@ export function DiffThreadsPanel({
   const { files, expandedByPath, eofByPath } = diff;
 
   useEffect(() => {
-    setTitle(`Diff · ${scopeLabel(scope)}`);
-  }, [setTitle, scopeKey]);
+    setTitle("Changes+");
+  }, [setTitle]);
 
   // Files
   const visibleFiles = useMemo(() => filterFilesByFolder(files, folderFilter), [files, folderFilter]);
@@ -426,7 +426,7 @@ export function DiffThreadsPanel({
     if (mainAgentId === null) return;
     const names = edit.files.map((file) => file.path).join(", ");
     const lines = formatLines(thread.anchor.startLine, thread.anchor.endLine);
-    const note = `Edited ${names} in Diff Threads (${thread.anchor.path} ${lines})`;
+    const note = `Edited ${names} via Changes+ (${thread.anchor.path} ${lines})`;
     if (mainComposer !== undefined) {
       mainComposer.insertText(note);
       toast.show(`Added to the draft in ${mainAgentTitle}`, { variant: "success" });

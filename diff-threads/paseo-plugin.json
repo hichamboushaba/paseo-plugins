@@ -1,6 +1,0 @@
-{
-  "id": "diff-threads",
-  "name": "Diff Threads",
-  "description": "Review workspace diffs in a folder tree with multi-line selection and inline AI discussion threads.",
-  "requirements": { "paseo": ">=0.23.0" }
-}

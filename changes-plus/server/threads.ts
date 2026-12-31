@@ -21,7 +21,7 @@ import { findRepo } from "./git.js";
 import type { Store, StoredThread } from "./store.js";
 import type { Watcher } from "./watch.js";
 
-const THREAD_LABEL_KEY = "diff-threads";
+const THREAD_LABEL_KEY = "changes-plus";
 const THREAD_LABEL_VALUE = "thread";
 const TITLE_LIMIT = 60;
 const SYSTEM_PROMPT = [
@@ -469,7 +469,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
     server.addHook("agent.permission.before", async ({ agent, request }, context) => {
       const thread = store.byAgent(agent.id);
       if (!thread) return undefined;
-      // Paseo fails open on thrown hook errors, so fail closed for diff threads.
+      // Paseo fails open on thrown hook errors, so fail closed for Changes+ threads.
       try {
         const root = (await findRepo(agent.cwd))?.root ?? agent.cwd;
         const blocked =

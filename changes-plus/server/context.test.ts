@@ -25,7 +25,7 @@ type ForkResult = Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["buil
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "diff-threads-slice4-"));
+  const dir = await mkdtemp(join(tmpdir(), "changes-plus-slice4-"));
   tempDirs.push(dir);
   return dir;
 }

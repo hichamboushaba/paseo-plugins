@@ -41,7 +41,7 @@ export function createWatcher(
         fanOut(entry.subscribers, { changed: "diff" });
       }
     } catch (error) {
-      console.error(`diff-threads watch poll failed for workspace ${workspaceId}:`, error);
+      console.error(`changes-plus watch poll failed for workspace ${workspaceId}:`, error);
     } finally {
       entry.inFlight = false;
     }

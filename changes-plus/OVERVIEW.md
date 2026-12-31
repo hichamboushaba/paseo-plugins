@@ -1,6 +1,6 @@
-# Diff Threads
+# Changes+
 
-Review workspace Git diffs in Paseo: every changed file in one collapsible list, a folder sidebar to narrow it, and AI discussion threads on the lines you select. Threads can take their background from your main chat.
+The Changes tab in Paseo, upgraded with every changed file in one collapsible list, a folder sidebar to narrow it, multi-line selection, commit-safe anchors, and inline AI discussion threads. Published on npm as `paseo-changes-plus`.
 
 ## What it does
 
@@ -20,14 +20,14 @@ Review workspace Git diffs in Paseo: every changed file in one collapsible list,
 
 ## How to open
 
-- Open **Diff Threads** from the workspace `+` tab menu or Explorer panel menu.
-- Press `Cmd+Shift+D` / `Ctrl+Shift+D` or run **Open Diff Threads** in the Command Center.
+- Open **Changes+** from the workspace `+` tab menu or Explorer panel menu (the tab title stays **Changes+** while the toolbar shows the active scope).
+- Press `Cmd+Shift+D` / `Ctrl+Shift+D` or run **Open Changes+** in the Command Center.
 
 ## What it reads and writes
 
 - Runs read-only `git` commands inside the workspace's repository root to read diffs, commits, and file context.
 - Stores thread metadata and latest undo snapshots under Paseo's plugin data directory (`threads.json` and `undo/<threadId>.json`).
-- Creates hidden background Paseo agents (labeled `diff-threads: thread`) in the workspace when you start threads, and archives them when you delete a thread.
+- Creates hidden background Paseo agents (labeled `changes-plus: thread`) in the workspace when you start threads, and archives them when you delete a thread.
 - Writes working-tree files only when a thread is switched to **Edit** mode and edits files, or when you confirm **Undo edit**.
 
 ## Limits

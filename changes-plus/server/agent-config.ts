@@ -7,7 +7,7 @@ export interface AgentMode {
   isUnattended?: boolean;
 }
 
-const DENY_MODE_CHANGE = "Mode changes are controlled by the Diff Threads Ask/Edit switch.";
+const DENY_MODE_CHANGE = "Mode changes are controlled by the Changes+ Ask/Edit switch.";
 const DENY_ASK_MODE =
   "Thread is in Ask (read-only) mode. Switch to Edit mode to modify files or run commands.";
 
