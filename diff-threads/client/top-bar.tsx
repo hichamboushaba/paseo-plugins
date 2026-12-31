@@ -1,292 +1,314 @@
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { type ReactNode, type Ref, useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { CommitSummary, DiffScope } from "../shared/contracts.js";
-import { PillButton, SegmentedPill, StatusBadge } from "./parts.js";
+import { ContextOptions } from "./context-options.js";
+import { formatRelativeDate } from "./models/format.js";
+import type { StatusTone } from "./models/thread-status.js";
+import { IconButton, LineStats, StatusDot, useTouchTargets } from "./parts.js";
+import { MenuItem, MenuSection, Popover } from "./popover.js";
 import { palette, type PluginTheme } from "./theme.js";
 
 export type ViewMode = "unified" | "split";
 
-const SCOPE_OPTIONS = [
-  { value: "uncommitted", label: "Uncommitted" },
-  { value: "base", label: "Branch" },
-  { value: "commit", label: "Commits" },
-];
-
-const VIEW_OPTIONS = [
-  { value: "unified", label: "Unified" },
-  { value: "split", label: "Split" },
-];
-
-export function TopBar({
-  theme,
-  branch,
-  scope,
-  commits,
-  onScopeChange,
-  contextLabel,
-  onCycleContext,
-  view,
-  splitAvailable,
-  onViewChange,
-  refreshing,
-  onRefresh,
-  threadCount,
-  jumperOpen = false,
-  onToggleJumper,
-  compact = false,
-  fileCount = 0,
-  filesOpen = false,
-  onToggleFiles,
-  threadsButton,
-}: {
+export interface TopBarProps {
   theme: PluginTheme;
-  branch: string | null;
+  compact: boolean;
+  fileCount: number;
+  filesOpen: boolean;
+  filtered: boolean;
+  onToggleFiles(): void;
   scope: DiffScope;
+  branch: string | null;
+  baseLabel: string | null;
   commits: CommitSummary[];
   onScopeChange(scope: DiffScope): void;
-  contextLabel: string;
-  onCycleContext(): void;
+  additions: number;
+  deletions: number;
+  threadCount: number;
+  attention: { label: string; tone: StatusTone } | null;
+  threadsOpen: boolean;
+  onToggleThreads(): void;
+  allCollapsed: boolean;
+  onToggleCollapseAll(): void;
   view: ViewMode;
   splitAvailable: boolean;
   onViewChange(view: ViewMode): void;
-  refreshing: boolean;
+  agentIds: string[];
+  mainAgentId: string | null;
+  onContextChange(agentId: string | null): void;
   onRefresh(): void;
-  threadCount?: number;
-  jumperOpen?: boolean;
-  onToggleJumper?(): void;
-  compact?: boolean;
-  fileCount?: number;
-  filesOpen?: boolean;
-  onToggleFiles?(): void;
-  threadsButton?: ReactNode;
-}) {
+}
+
+export function TopBar(props: TopBarProps) {
+  const { theme, compact, fileCount, filesOpen, filtered, threadCount, attention, threadsOpen } = props;
   const p = palette(theme);
-  const selectScope = (value: string) => {
-    if (value === scope.kind) return;
-    if (value === "commit") {
-      const first = commits[0];
-      if (first !== undefined) onScopeChange({ kind: "commit", sha: first.sha });
-      return;
-    }
-    onScopeChange(value === "base" ? { kind: "base" } : { kind: "uncommitted" });
-  };
-  const selectView = (value: string) => onViewChange(value === "split" ? "split" : "unified");
-
-  const filesPill =
-    fileCount > 0 && onToggleFiles !== undefined ? (
-      <TopBarTogglePill
-        icon="ListTree"
-        label={`Files (${fileCount})`}
-        active={filesOpen}
-        onPress={onToggleFiles}
-        theme={theme}
-      />
-    ) : null;
-
-  const branchBadge = (
-    <StatusBadge
-      tone="accent"
-      mono
-      icon="GitBranch"
-      label={branch ?? "Detached HEAD"}
-      maxWidth={compact ? 150 : 180}
-      theme={theme}
-    />
-  );
-
-  const scopeControl = (
-    <SegmentedPill options={SCOPE_OPTIONS} value={scope.kind} onChange={selectScope} theme={theme} />
-  );
-
-  const contextPill = (
-    <PillButton
-      tone="ghost"
-      size="sm"
-      icon="Bot"
-      label={`Context: ${contextLabel}`}
-      maxWidth={compact ? 180 : 200}
-      onPress={onCycleContext}
-      theme={theme}
-    />
-  );
-
-  const viewControl = splitAvailable ? (
-    <SegmentedPill options={VIEW_OPTIONS} value={view} onChange={selectView} theme={theme} />
-  ) : null;
-
-  const refreshButton = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Refresh"
-      onPress={onRefresh}
-      style={{ padding: 4, opacity: refreshing ? 0.5 : 1 }}
-    >
-      <Icon name="RefreshCw" size={14} color={p.foregroundMuted} />
-    </Pressable>
-  );
-
-  const threadsPill =
-    onToggleJumper === undefined ? null : (
-      <TopBarTogglePill
-        icon="MessageSquare"
-        label={`Threads (${threadCount ?? 0})`}
-        active={jumperOpen}
-        onPress={onToggleJumper}
-        theme={theme}
-      />
-    );
-
-  if (compact) {
-    return (
-      <View style={{ gap: 6, minWidth: 0 }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
-          {filesPill}
-          {scopeControl}
-          {threadsPill}
-          {refreshButton}
-          {threadsButton}
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
-          {branchBadge}
-          {contextPill}
-          {viewControl}
-        </View>
-      </View>
-    );
-  }
-
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minWidth: 0 }}>
-      {filesPill}
-      {branchBadge}
-      {scopeControl}
-      {contextPill}
-      {viewControl}
-      {refreshButton}
-      {threadsPill}
-      {threadsButton}
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: compact ? 4 : 8,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderBottomWidth: 1,
+        borderBottomColor: p.border,
+        backgroundColor: p.surface0,
+      }}
+    >
+      <BarButton
+        icon="FolderTree"
+        label={compact ? undefined : "Files"}
+        count={fileCount}
+        accessibilityLabel={filtered ? `Files, ${fileCount} shown, filtered by folder` : `Files, ${fileCount}`}
+        active={filesOpen}
+        onPress={props.onToggleFiles}
+        theme={theme}
+      >
+        {filtered ? <Icon name="ListFilter" size={13} color={p.infoText} /> : null}
+      </BarButton>
+      <ScopeMenu {...props} />
+      <View style={{ flex: 1 }} />
+      {compact ? null : <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />}
+      <BarButton
+        icon="MessagesSquare"
+        label={compact ? undefined : "Threads"}
+        count={threadCount}
+        accessibilityLabel={`Threads, ${threadCount} open${attention === null ? "" : `, ${attention.label}`}`}
+        active={threadsOpen}
+        onPress={props.onToggleThreads}
+        theme={theme}
+      >
+        {attention === null ? null : <StatusDot tone={attention.tone} theme={theme} />}
+      </BarButton>
+      <MoreMenu {...props} />
     </View>
   );
 }
 
-function TopBarTogglePill({
+function BarButton({
   icon,
   label,
+  count,
+  accessibilityLabel,
   active,
   onPress,
   theme,
+  children,
 }: {
   icon: string;
-  label: string;
+  label?: string;
+  count: number;
+  accessibilityLabel: string;
   active: boolean;
   onPress(): void;
   theme: PluginTheme;
+  children?: ReactNode;
 }) {
   const p = palette(theme);
+  const touch = useTouchTargets();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ expanded: active }}
       onPress={onPress}
       style={({ pressed }) => ({
+        flexShrink: 0,
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        minWidth: 0,
-        maxWidth: 160,
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: active ? p.selectBorder : p.border,
-        backgroundColor: active ? p.selectBg : p.surface2,
-        opacity: pressed ? 0.75 : 1,
+        minHeight: touch ? 44 : 28,
+        minWidth: touch ? 44 : undefined,
+        justifyContent: "center",
+        paddingHorizontal: 8,
+        borderRadius: 8,
+        backgroundColor: active ? p.surface2 : "transparent",
+        opacity: pressed ? 0.7 : 1,
       })}
     >
-      <Icon name={icon} size={12} color={active ? p.accent : p.foregroundMuted} />
-      <Text
-        numberOfLines={1}
-        style={{
-          flexShrink: 1,
-          color: active ? p.foreground : p.foregroundMuted,
-          fontSize: p.fontSize.xs,
-          fontWeight: "500",
-        }}
-      >
-        {label}
+      <Icon name={icon} size={touch ? 18 : 15} color={active ? p.foreground : p.foregroundMuted} />
+      <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
+        {label === undefined ? count : `${label} (${count})`}
       </Text>
+      {children}
     </Pressable>
   );
 }
 
-export function CommitStrip({
-  commits,
-  selectedSha,
-  onSelect,
+function scopeTitle(scope: DiffScope, commits: CommitSummary[]): string {
+  if (scope.kind === "uncommitted") return "Uncommitted";
+  if (scope.kind === "base") return "All changes";
+  return commits.find((commit) => commit.sha === scope.sha)?.subject ?? scope.sha.slice(0, 7);
+}
+
+function ScopeMenu({
   theme,
-}: {
-  commits: CommitSummary[];
-  selectedSha: string | null;
-  onSelect(sha: string): void;
-  theme: PluginTheme;
-}) {
+  compact,
+  scope,
+  branch,
+  baseLabel,
+  commits,
+  onScopeChange,
+  additions,
+  deletions,
+}: TopBarProps) {
+  const p = palette(theme);
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<View | null>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const pick = (next: DiffScope) => {
+    setOpen(false);
+    onScopeChange(next);
+  };
+  const comparison = scope.kind === "base" && baseLabel !== null ? `vs ${baseLabel}` : null;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-      {commits.map((commit) => (
-        <CommitChip
-          key={commit.sha}
-          commit={commit}
-          selected={commit.sha === selectedSha}
-          onSelect={onSelect}
+    <>
+      <Pressable
+        ref={triggerRef as Ref<View>}
+        accessibilityRole="button"
+        accessibilityLabel={`Showing ${scopeTitle(scope, commits)}. Change what the diff shows`}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(true)}
+        style={({ pressed }) => ({
+          flexShrink: 1,
+          minWidth: 0,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          minHeight: compact ? 44 : 28,
+          paddingHorizontal: 10,
+          borderRadius: 8,
+          backgroundColor: p.surface2,
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <View style={{ flexShrink: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+            {scopeTitle(scope, commits)}
+            {comparison === null || compact ? null : (
+              <Text style={{ color: p.foregroundMuted, fontWeight: "400" }}>{`  ${comparison}`}</Text>
+            )}
+          </Text>
+          {compact ? <LineStats additions={additions} deletions={deletions} theme={theme} /> : null}
+        </View>
+        <Icon name="ChevronDown" size={14} color={p.foregroundMuted} />
+      </Pressable>
+      <Popover
+        title="Show changes"
+        open={open}
+        triggerRef={triggerRef}
+        width={340}
+        compact={compact}
+        theme={theme}
+        onClose={close}
+      >
+        <MenuItem
+          icon="GitBranch"
+          label="All changes"
+          hint={[branch ?? "This branch", comparison].filter(Boolean).join(" ")}
+          selected={scope.kind === "base"}
+          onPress={() => pick({ kind: "base" })}
           theme={theme}
         />
-      ))}
-    </ScrollView>
+        <MenuItem
+          icon="FilePen"
+          label="Uncommitted"
+          hint="Not committed yet"
+          selected={scope.kind === "uncommitted"}
+          onPress={() => pick({ kind: "uncommitted" })}
+          theme={theme}
+        />
+        {commits.length === 0 ? null : <MenuSection label="Commits" theme={theme} />}
+        {commits.map((commit) => (
+          <MenuItem
+            key={commit.sha}
+            icon="GitCommitHorizontal"
+            label={commit.subject}
+            hint={`${commit.sha.slice(0, 7)} · ${commit.author} · ${formatRelativeDate(commit.date)}`}
+            selected={scope.kind === "commit" && scope.sha === commit.sha}
+            onPress={() => pick({ kind: "commit", sha: commit.sha })}
+            theme={theme}
+          />
+        ))}
+      </Popover>
+    </>
   );
 }
 
-function CommitChip({
-  commit,
-  selected,
-  onSelect,
+function MoreMenu({
   theme,
-}: {
-  commit: CommitSummary;
-  selected: boolean;
-  onSelect(sha: string): void;
-  theme: PluginTheme;
-}) {
-  const p = palette(theme);
-  const press = () => onSelect(commit.sha);
+  compact,
+  allCollapsed,
+  onToggleCollapseAll,
+  view,
+  splitAvailable,
+  onViewChange,
+  agentIds,
+  mainAgentId,
+  onContextChange,
+  onRefresh,
+}: TopBarProps) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<View | null>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const run = (action: () => void) => {
+    setOpen(false);
+    action();
+  };
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={press}
-      style={{
-        maxWidth: 260,
-        gap: 2,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 8,
-        borderWidth: selected ? 1 : 0,
-        borderColor: p.selectBorder,
-        backgroundColor: selected ? p.selectBg : p.surface2,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Text style={{ fontFamily: p.mono, fontSize: p.fontSize.xs, color: p.accent }}>
-          {commit.sha.slice(0, 7)}
-        </Text>
-        <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foreground, fontSize: p.fontSize.xs }}>
-          {commit.subject}
-        </Text>
-      </View>
-      <Text numberOfLines={1} style={{ color: p.foregroundMuted, fontSize: p.fontSize.xs }}>
-        {`${commit.author} · ${commit.date}`}
-      </Text>
-    </Pressable>
+    <>
+      <IconButton
+        icon="Ellipsis"
+        label="More options"
+        active={open}
+        buttonRef={triggerRef}
+        onPress={() => setOpen(true)}
+        theme={theme}
+      />
+      <Popover
+        title="Diff options"
+        open={open}
+        triggerRef={triggerRef}
+        align="right"
+        compact={compact}
+        theme={theme}
+        onClose={close}
+      >
+        <MenuItem
+          icon={allCollapsed ? "ChevronsUpDown" : "ChevronsDownUp"}
+          label={allCollapsed ? "Expand all files" : "Collapse all files"}
+          onPress={() => run(onToggleCollapseAll)}
+          theme={theme}
+        />
+        <MenuItem icon="RefreshCw" label="Refresh" onPress={() => run(onRefresh)} theme={theme} />
+        {splitAvailable ? (
+          <>
+            <MenuSection label="Layout" theme={theme} />
+            <MenuItem
+              icon="Rows3"
+              label="Unified"
+              selected={view === "unified"}
+              onPress={() => run(() => onViewChange("unified"))}
+              theme={theme}
+            />
+            <MenuItem
+              icon="Columns2"
+              label="Split"
+              selected={view === "split"}
+              onPress={() => run(() => onViewChange("split"))}
+              theme={theme}
+            />
+          </>
+        ) : null}
+        <MenuSection label="Context for new threads" theme={theme} />
+        <ContextOptions
+          agentIds={agentIds}
+          mainAgentId={mainAgentId}
+          onSelect={(agentId) => run(() => onContextChange(agentId))}
+          theme={theme}
+        />
+      </Popover>
+    </>
   );
 }

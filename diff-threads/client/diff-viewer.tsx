@@ -1,154 +1,290 @@
-import { FlatList } from "@getpaseo/plugin/client/ui";
-import { forwardRef, type ReactNode, useImperativeHandle, useMemo, useRef } from "react";
-import type { FlatList as NativeFlatList } from "react-native";
-import { Text, View } from "react-native";
-import type { DiffFile, LineSide } from "../shared/contracts.js";
-import { buildRows, type ViewerRow } from "./models/rows.js";
+import { FlatList, Icon } from "@getpaseo/plugin/client/ui";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type FlatList as NativeFlatList, PixelRatio, Pressable, Text, View } from "react-native";
+import type { LineSide } from "../shared/contracts.js";
+import { codeInset, DiffRow, type RowHandlers } from "./diff-row.js";
+import { createHeightIndex, type RowMetrics } from "./models/layout.js";
+import { type DocumentRow, fileHeaderIndices } from "./models/rows.js";
 import type { Selection } from "./models/selection.js";
-import { InlineNotice, StatusBadge } from "./parts.js";
-import { type ExpandRow, DiffRow, type LinePress } from "./diff-row.js";
-import { palette, type PluginTheme } from "./theme.js";
+import { FILE_STATUS, InlineNotice, LineStats, StatusBadge, useTouchTargets } from "./parts.js";
+import { type Palette, palette, type PluginTheme } from "./theme.js";
 
-export const SPLIT_MIN_WIDTH = 580;
-
-export interface DiffViewerHandle {
-  scrollToThread(threadId: string): void;
-}
+export type JumpTarget = { path: string } | { threadId: string };
 
 export interface DiffViewerProps {
-  file: DiffFile;
-  view: "unified" | "split";
-  viewerWidth?: number;
-  expanded: Record<number, string>;
-  threads: { id: string; side: LineSide; endLine: number }[];
+  rows: DocumentRow[];
+  width: number;
   selection: Selection | null;
-  showComposer?: boolean;
+  /** A row to scroll to as soon as it exists. */
+  jump: JumpTarget | null;
+  handlers: RowHandlers;
   theme: PluginTheme;
-  onSelectLine: LinePress;
-  onExpand(row: ExpandRow): void;
-  onDragStateChange?: (dragging: boolean) => void;
-  renderThread?(threadId: string): ReactNode;
-  renderComposer?(selection: Selection): ReactNode;
+  footer: ReactNode;
+  bottomInset: number;
+  onJumped(): void;
+  onToggleFile(path: string, collapsed: boolean): void;
+  renderComposer(): ReactNode;
+  renderThread(threadId: string): ReactNode;
 }
 
-const STATUS_LABEL: Record<DiffFile["status"], string> = {
-  added: "Added",
-  modified: "Modified",
-  deleted: "Deleted",
-  renamed: "Renamed",
-  untracked: "Untracked",
+const NARROW_WIDTH = 520;
+const MONO_CHAR_RATIO = 0.602;
+/** Rows above a jump target start with guessed heights; these re-aim once they have been measured. */
+const SETTLE_DELAYS = [80, 250, 600];
+const FLASH_MS = 1600;
+const NOTICE_TEXT = {
+  binary: "Binary file. There is no text diff to show.",
+  too_large: "This file is too large to show here.",
+  truncated: "Not shown because this diff is over the line limit. Pick a single commit to see it.",
 };
 
-const STATUS_TONE: Record<DiffFile["status"], "success" | "accent" | "danger" | "info" | "neutral"> = {
-  added: "success",
-  modified: "accent",
-  deleted: "danger",
-  renamed: "info",
-  untracked: "neutral",
-};
+function rowMatches(row: DocumentRow, target: JumpTarget): boolean {
+  if ("path" in target) return row.kind === "file-header" && row.path === target.path;
+  return (row.kind === "thread" || row.kind === "outdated-thread") && row.threadId === target.threadId;
+}
 
-export const DiffViewer = forwardRef<DiffViewerHandle, DiffViewerProps>(function DiffViewer(props, ref) {
-  const {
-    file,
-    view,
-    viewerWidth = 0,
-    expanded,
-    threads,
-    selection,
-    showComposer = true,
-    theme,
-    onSelectLine,
-    onExpand,
-    onDragStateChange,
-    renderThread,
-    renderComposer,
-  } = props;
+function inSelection(selection: Selection | null, path: string, side: LineSide, line: number | null | undefined) {
+  return (
+    selection !== null &&
+    line != null &&
+    selection.path === path &&
+    selection.side === side &&
+    line >= selection.from &&
+    line <= selection.to
+  );
+}
+
+export function DiffViewer({
+  rows,
+  width,
+  selection,
+  jump,
+  handlers,
+  theme,
+  footer,
+  bottomInset,
+  onJumped,
+  onToggleFile,
+  renderComposer,
+  renderThread,
+}: DiffViewerProps) {
   const p = palette(theme);
-  const compactGutter = viewerWidth > 0 && viewerWidth < 520;
-  const listRef = useRef<NativeFlatList<ViewerRow>>(null);
+  const touch = useTouchTargets();
+  const narrow = width < NARROW_WIDTH;
+  const listRef = useRef<NativeFlatList<DocumentRow>>(null);
+  const [heights] = useState(createHeightIndex);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const scrollYRef = useRef(0);
+  const settleTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  const rows = useMemo(
-    () => buildRows({ file, view, expanded, threads, selection, showComposer }),
-    [file, view, expanded, threads, selection, showComposer],
-  );
-  const extraData = useMemo(() => ({ selection, compactGutter, view }), [selection, compactGutter, view]);
+  const headerHeight = touch ? 44 : 34;
+  const metrics = useMemo<RowMetrics>(() => {
+    const charWidth = p.fontSize.code * MONO_CHAR_RATIO * PixelRatio.getFontScale();
+    return {
+      unifiedColumns: Math.floor((width - codeInset(narrow ? 1 : 2)) / charWidth),
+      splitColumns: Math.floor((width / 2 - codeInset(1)) / charWidth),
+      codeLineHeight: p.codeLineHeight * PixelRatio.getFontScale(),
+      codePadding: 2,
+      headerHeight,
+      barHeight: touch ? 44 : 28,
+    };
+  }, [p, width, narrow, touch, headerHeight]);
+  heights.sync(rows, metrics);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      scrollToThread(threadId: string) {
-        const index = rows.findIndex((row) => row.kind === "thread" && row.threadId === threadId);
-        if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true });
-      },
-    }),
-    [rows],
-  );
+  const headerIndices = useMemo(() => fileHeaderIndices(rows), [rows]);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
 
-  const renderItem = (info: { item: ViewerRow }) => {
-    const row = info.item;
-    if (row.kind === "composer") {
-      return selection === null ? null : <>{renderComposer?.(selection) ?? null}</>;
+  const stopSettling = () => {
+    settleTimersRef.current.forEach(clearTimeout);
+    settleTimersRef.current = [];
+  };
+  useEffect(() => stopSettling, []);
+
+  useEffect(() => {
+    if (jump === null || !rows.some((row) => rowMatches(row, jump))) return;
+    const aim = () => {
+      const index = rowsRef.current.findIndex((row) => rowMatches(row, jump));
+      if (index < 0) return;
+      const viewOffset = rowsRef.current[index].kind === "file-header" ? 0 : headerHeight + p.codeLineHeight * 4;
+      listRef.current?.scrollToIndex({ index, viewOffset, animated: false });
+    };
+    stopSettling();
+    aim();
+    settleTimersRef.current = SETTLE_DELAYS.map((delay) => setTimeout(aim, delay));
+    if ("threadId" in jump) setFlashId(jump.threadId);
+    onJumped();
+  }, [jump, rows, headerHeight, p]);
+
+  useEffect(() => {
+    if (flashId === null) return;
+    const timer = setTimeout(() => setFlashId(null), FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [flashId]);
+
+  const toggleFile = (path: string, collapsed: boolean) => {
+    if (collapsed) {
+      const index = rows.findIndex((row) => row.kind === "file-header" && row.path === path);
+      const { offset } = heights.layoutOf(index);
+      // The header was stuck above a scrolled file; without this the view lands in a later file.
+      if (offset < scrollYRef.current) listRef.current?.scrollToOffset({ offset, animated: false });
     }
-    if (row.kind === "thread") return <>{renderThread?.(row.threadId) ?? null}</>;
-    return (
-      <DiffRow
-        row={row}
-        path={file.path}
-        theme={theme}
-        selection={selection}
-        compactGutter={compactGutter}
-        onSelectLine={onSelectLine}
-        onExpand={onExpand}
-        onDragStateChange={onDragStateChange}
-      />
-    );
+    onToggleFile(path, collapsed);
+  };
+
+  const renderRow = (row: DocumentRow): ReactNode => {
+    switch (row.kind) {
+      case "file-header":
+        return <FileHeader row={row} height={headerHeight} narrow={narrow} theme={theme} onToggle={toggleFile} />;
+      case "file-notice":
+        return (
+          <View style={{ padding: 8 }}>
+            <InlineNotice tone="info" text={NOTICE_TEXT[row.content]} theme={theme} />
+          </View>
+        );
+      case "composer":
+        return renderComposer();
+      case "thread":
+      case "outdated-thread":
+        return (
+          <View style={{ backgroundColor: flashId === row.threadId ? p.selectBg : undefined }}>
+            {renderThread(row.threadId)}
+          </View>
+        );
+      case "line":
+        return (
+          <DiffRow
+            row={row}
+            p={p}
+            narrow={narrow}
+            touch={touch}
+            selectedLeft={inSelection(selection, row.path, "old", row.line.oldLine)}
+            selectedRight={inSelection(selection, row.path, "new", row.line.newLine)}
+            handlers={handlers}
+          />
+        );
+      case "split":
+        return (
+          <DiffRow
+            row={row}
+            p={p}
+            narrow={narrow}
+            touch={touch}
+            selectedLeft={inSelection(selection, row.path, "old", row.left?.oldLine)}
+            selectedRight={inSelection(selection, row.path, "new", row.right?.newLine)}
+            handlers={handlers}
+          />
+        );
+      case "hunk":
+      case "expand":
+        return (
+          <DiffRow
+            row={row}
+            p={p}
+            narrow={narrow}
+            touch={touch}
+            selectedLeft={false}
+            selectedRight={false}
+            handlers={handlers}
+          />
+        );
+    }
   };
 
   return (
-    <View style={{ flex: 1, minHeight: 0, minWidth: 0, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}
-        >
-          {file.path}
-        </Text>
-        <StatusBadge tone={STATUS_TONE[file.status]} label={STATUS_LABEL[file.status]} theme={theme} />
-        <Text style={{ color: p.statusSuccess, fontSize: p.fontSize.xs, fontVariant: ["tabular-nums"], flexShrink: 0 }}>
-          {`+${file.additions}`}
-        </Text>
-        <Text style={{ color: p.statusDanger, fontSize: p.fontSize.xs, fontVariant: ["tabular-nums"], flexShrink: 0 }}>
-          {`-${file.deletions}`}
-        </Text>
-      </View>
-      {file.content === "text" ? null : (
-        <InlineNotice
-          tone="info"
-          text={file.content === "binary" ? "Binary file. No text diff to show." : "File is too large to show a diff."}
-          theme={theme}
-        />
-      )}
-      <View
-        style={{
-          flex: 1,
-          minHeight: 0,
-          minWidth: 0,
-          backgroundColor: p.codeBg,
-          borderWidth: 1,
-          borderColor: p.border,
-          borderRadius: 8,
-          overflow: "hidden",
+    <View
+      style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: p.codeBg }}
+      {...{ onWheel: stopSettling }}
+    >
+      <FlatList
+        ref={listRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: bottomInset }}
+        data={rows}
+        extraData={renderRow}
+        keyExtractor={(row: DocumentRow) => row.key}
+        renderItem={({ item }: { item: DocumentRow }) => (
+          <View onLayout={(event) => heights.report(item.key, event.nativeEvent.layout.height)}>
+            {renderRow(item)}
+          </View>
+        )}
+        getItemLayout={(_, index) => heights.layoutOf(index)}
+        stickyHeaderIndices={headerIndices}
+        initialNumToRender={40}
+        maxToRenderPerBatch={40}
+        windowSize={9}
+        keyboardShouldPersistTaps="handled"
+        scrollEventThrottle={32}
+        onScroll={(event) => {
+          scrollYRef.current = event.nativeEvent.contentOffset.y;
         }}
-      >
-        <FlatList
-          ref={listRef}
-          data={rows}
-          extraData={extraData}
-          keyExtractor={(row: ViewerRow) => row.key}
-          renderItem={renderItem}
-        />
-      </View>
+        onScrollBeginDrag={stopSettling}
+        onScrollToIndexFailed={({ index }) =>
+          listRef.current?.scrollToOffset({ offset: heights.layoutOf(index).offset, animated: false })
+        }
+        ListFooterComponent={<>{footer}</>}
+      />
     </View>
   );
-});
+}
+
+function FileHeader({
+  row,
+  height,
+  narrow,
+  theme,
+  onToggle,
+}: {
+  row: Extract<DocumentRow, { kind: "file-header" }>;
+  height: number;
+  narrow: boolean;
+  theme: PluginTheme;
+  onToggle(path: string, collapsed: boolean): void;
+}) {
+  const p = palette(theme);
+  const { file, collapsed } = row;
+  const status = FILE_STATUS[file.status];
+  const slash = file.path.lastIndexOf("/");
+  const from = file.oldPath === null ? "" : `  ← ${file.oldPath}`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${collapsed ? "Expand" : "Collapse"} ${file.path}`}
+      accessibilityState={{ expanded: !collapsed }}
+      onPress={() => onToggle(file.path, !collapsed)}
+      style={{
+        minHeight: height,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingHorizontal: 8,
+        backgroundColor: p.surface1,
+        borderBottomWidth: 1,
+        borderBottomColor: p.border,
+      }}
+    >
+      <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={15} color={p.foregroundMuted} />
+      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+        <Text style={{ color: p.foreground, fontWeight: "600" }}>{file.path.slice(slash + 1)}</Text>
+        {`${slash < 0 ? "" : `  ${file.path.slice(0, slash)}`}${from}`}
+      </Text>
+      <HeaderThreads open={row.threadCount} outdated={row.outdatedCount} p={p} />
+      <StatusBadge tone={status.tone} label={narrow ? status.letter : status.label} theme={theme} />
+      <LineStats additions={file.additions} deletions={file.deletions} theme={theme} />
+    </Pressable>
+  );
+}
+
+function HeaderThreads({ open, outdated, p }: { open: number; outdated: number; p: Palette }) {
+  if (open === 0) return null;
+  const color = outdated > 0 ? p.statusWarning : p.infoText;
+  return (
+    <View
+      accessibilityLabel={outdated > 0 ? `${open} open threads, ${outdated} outdated` : `${open} open threads`}
+      style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
+    >
+      <Icon name="MessageSquare" size={13} color={color} />
+      <Text style={{ color, fontSize: p.fontSize.sm, fontWeight: "600" }}>{open}</Text>
+    </View>
+  );
+}

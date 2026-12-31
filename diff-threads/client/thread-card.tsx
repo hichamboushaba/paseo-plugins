@@ -1,308 +1,109 @@
-import type { AgentPermissionRequest } from "@getpaseo/plugin";
-import { usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { Icon, Markdown, StreamedText } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { AgentChat, Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { useCallback, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import { formatLines } from "../shared/anchor.js";
+import type { ThreadView } from "../shared/contracts.js";
+import { CodeQuote } from "./code-quote.js";
+import { MODE_OPTIONS } from "./composer.js";
+import { threadStatus } from "./models/thread-status.js";
+import { IconButton, InlineNotice, PillButton, SegmentedPill, StatusBadge, useTouchTargets } from "./parts.js";
+import { MenuItem, Popover } from "./popover.js";
+import { palette } from "./theme.js";
 import {
-  deleteThreadRpc,
-  type DiffScope,
-  type EditSummary,
-  replyThreadRpc,
-  type ThreadMode,
-  type ThreadView,
-  undoEditRpc,
-  updateThreadRpc,
-} from "../shared/contracts.js";
-import type { ChatMessage } from "./models/chat.js";
-import { type BadgeTone, InlineNotice, PillButton, SegmentedPill, StatusBadge } from "./parts.js";
-import { type Palette, palette, type PluginTheme } from "./theme.js";
+  ReplyBox,
+  type ThreadActions,
+  ThreadConversation,
+  type ThreadHost,
+  type ThreadMessages,
+  useThreadActions,
+} from "./thread-conversation.js";
 import { useThreadMessages } from "./use-thread-messages.js";
-import { isSubmitKey } from "./web.js";
 
-const MODE_OPTIONS = [
-  { value: "ask", label: "Ask" },
-  { value: "edit", label: "Edit" },
-];
+/** Where a thread sits in the shown diff. Null when its lines are gone. */
+export type ThreadLines = { startLine: number; endLine: number; movedFrom: string | null } | null;
 
-export interface ThreadCardProps {
-  thread: ThreadView;
-  startLine: number;
-  endLine: number;
-  movedFrom: string | null;
-  editBlocked: string | null;
-  mainAgentId: string | null;
-  workspaceId: string;
-  scopeKind: DiffScope["kind"];
-  isCollapsed: boolean;
-  isNarrow?: boolean;
-  draft: string;
-  theme: PluginTheme;
-  onToggleCollapse(threadId: string): void;
-  onChangeDraft(threadId: string, text: string): void;
-  onOpenFullChat(thread: ThreadView): void;
-  onSendToMainChat(thread: ThreadView, messages: ChatMessage[]): void;
-  onNoteEditToMainChat(thread: ThreadView, filesLabel: string): void;
-  onViewInUncommitted(path: string): void;
-  onMutated(refreshDiff?: boolean): void;
+const INLINE_MESSAGES_HEIGHT = 320;
+
+function anchorLabel(thread: ThreadView, lines: ThreadLines): string {
+  return lines === null
+    ? formatLines(thread.anchor.startLine, thread.anchor.endLine)
+    : formatLines(lines.startLine, lines.endLine);
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function statusMeta(thread: ThreadView, isRunning: boolean): { label: string; tone: BadgeTone } {
-  if (thread.agentStatus === "needs_approval") return { label: "Approval", tone: "warning" };
-  if (isRunning || thread.agentStatus === "running") return { label: "Running", tone: "info" };
-  if (thread.status === "resolved") return { label: "Resolved", tone: "success" };
-  return { label: "Open", tone: "neutral" };
-}
-
-function permissionSummary(permission: AgentPermissionRequest): string {
-  const parts: string[] = [];
-  if (permission.title) parts.push(permission.title);
-  else parts.push(permission.name);
-  if (permission.description) parts.push(permission.description);
-  const detail = permission.detail;
-  if (detail !== undefined) {
-    if (detail.type === "shell") parts.push(detail.command);
-    else if (detail.type === "read" || detail.type === "edit" || detail.type === "write") {
-      parts.push(detail.filePath);
-    }
-  }
-  return parts.join(" — ");
-}
-
-function formatEditFiles(edit: EditSummary): string {
-  return edit.files.map((file) => {
-    const base = file.path.split("/").pop() ?? file.path;
-    return `${base} +${file.additions} -${file.deletions}`;
-  }).join(", ");
-}
-
-function toolStatusIcon(status: Extract<ChatMessage, { kind: "tool" }>["status"]): string {
-  switch (status) {
-    case "running":
-      return "Loader";
-    case "completed":
-      return "Check";
-    case "failed":
-      return "X";
-    case "canceled":
-      return "Slash";
-  }
-}
-
-export function ThreadCard(props: ThreadCardProps) {
-  const {
-    thread,
-    startLine,
-    endLine,
-    movedFrom,
-    isCollapsed,
-    isNarrow = false,
-    theme,
-    onToggleCollapse,
-  } = props;
-  const p = palette(theme);
-  const linesLabel = formatLines(startLine, endLine);
-
-  if (isCollapsed) {
-    const status = statusMeta(thread, false);
-    const expand = () => onToggleCollapse(thread.id);
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Expand thread ${thread.title}`}
-        onPress={expand}
-        style={({ pressed }) => ({
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: 6,
-          minWidth: 0,
-          marginVertical: 4,
-          marginHorizontal: isNarrow ? 4 : 8,
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: p.border,
-          backgroundColor: p.surface1,
-          opacity: pressed ? 0.85 : 1,
-        })}
-      >
-        <StatusBadge tone="neutral" mono label={linesLabel} theme={theme} />
-        {movedFrom === null ? null : (
-          <StatusBadge
-            tone="warning"
-            label={`Moved from ${movedFrom}`}
-            maxWidth={isNarrow ? 160 : undefined}
-            theme={theme}
-          />
-        )}
-        <StatusBadge
-          tone={thread.mode === "edit" ? "info" : "neutral"}
-          label={thread.mode === "edit" ? "Edit" : "Ask"}
-          theme={theme}
-        />
-        <StatusBadge tone={status.tone} label={status.label} theme={theme} />
-        <Text
-          numberOfLines={1}
-          style={{ flex: 1, minWidth: 80, color: p.foreground, fontSize: p.fontSize.xs }}
-        >
-          {thread.title}
-        </Text>
-        <Icon name="ChevronDown" size={14} color={p.foregroundMuted} />
-      </Pressable>
-    );
-  }
-
-  return <ExpandedThreadCard {...props} linesLabel={linesLabel} p={p} />;
-}
-
-function ExpandedThreadCard({
+export function ThreadPill({
   thread,
-  linesLabel,
-  movedFrom,
-  editBlocked,
-  mainAgentId,
-  workspaceId,
-  scopeKind,
-  isNarrow = false,
-  draft,
-  theme,
-  p,
-  onToggleCollapse,
-  onChangeDraft,
-  onOpenFullChat,
-  onSendToMainChat,
-  onNoteEditToMainChat,
-  onViewInUncommitted,
-  onMutated,
-}: ThreadCardProps & { linesLabel: string; p: Palette }) {
-  const paseo = usePaseo();
-  const replyThread = useRpc(replyThreadRpc);
-  const updateThread = useRpc(updateThreadRpc);
-  const deleteThread = useRpc(deleteThreadRpc);
-  const undoEdit = useRpc(undoEditRpc);
-  const { messages, pendingPermissions, loading, error, isRunning, refetch } = useThreadMessages(
-    thread.agentId,
-    true,
+  lines,
+  host,
+  onOpen,
+}: {
+  thread: ThreadView;
+  lines: ThreadLines;
+  host: ThreadHost;
+  onOpen(): void;
+}) {
+  const { theme } = host;
+  const p = palette(theme);
+  const touch = useTouchTargets();
+  const status = threadStatus(thread);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open thread: ${thread.title}. ${lines === null ? "Outdated. " : ""}${status.label}`}
+      onPress={onOpen}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: touch ? 44 : 34,
+        maxWidth: 760,
+        marginHorizontal: 8,
+        marginVertical: 4,
+        paddingHorizontal: 10,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: p.border,
+        backgroundColor: p.surface1,
+        opacity: pressed ? 0.8 : 1,
+      })}
+    >
+      <Icon name="MessageSquare" size={14} color={p.infoText} />
+      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.sm }}>
+        <Text style={{ fontFamily: p.mono, color: p.foregroundMuted }}>{`${anchorLabel(thread, lines)}  `}</Text>
+        {thread.title}
+      </Text>
+      {lines === null ? <StatusBadge tone="warning" label="Outdated" theme={theme} /> : null}
+      {thread.mode === "edit" ? <StatusBadge tone="info" label="Edit" theme={theme} /> : null}
+      {status.label === "Open" ? null : <StatusBadge tone={status.tone} label={status.label} theme={theme} />}
+      <Icon name="ChevronDown" size={14} color={p.foregroundMuted} />
+    </Pressable>
   );
+}
 
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+export function InlineThread({
+  thread,
+  lines,
+  host,
+  onCollapse,
+}: {
+  thread: ThreadView;
+  lines: ThreadLines;
+  host: ThreadHost;
+  onCollapse(): void;
+}) {
+  const { theme } = host;
+  const p = palette(theme);
+  const actions = useThreadActions(thread, host);
+  const chat = useThreadMessages(thread.agentId, true);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmUndo, setConfirmUndo] = useState(false);
-
-  const running = isRunning || thread.agentStatus === "running";
-  const lastAssistantKey = findLastAssistantKey(messages);
-
-  const runAction = async (task: () => Promise<void>) => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      await task();
-    } catch (err) {
-      setActionError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const changeMode = (value: string) => {
-    const mode: ThreadMode = value === "edit" ? "edit" : "ask";
-    if (mode === thread.mode) return;
-    void runAction(async () => {
-      await updateThread({ threadId: thread.id, mode });
-      onMutated(false);
-    });
-  };
-
-  const queueRefresh = () => {
-    void runAction(async () => {
-      await updateThread({ threadId: thread.id, refreshQueued: true });
-      onMutated(false);
-    });
-  };
-
-  const toggleStatus = () => {
-    const next = thread.status === "open" ? "resolved" : "open";
-    void runAction(async () => {
-      await updateThread({ threadId: thread.id, status: next });
-      onMutated(false);
-    });
-  };
-
-  const confirmDeleteThread = () => {
-    void runAction(async () => {
-      await deleteThread({ threadId: thread.id });
-      onMutated(false);
-    });
-  };
-
-  const sendReply = () => {
-    const text = draft.trim();
-    if (!text || busy) return;
-    void runAction(async () => {
-      await replyThread({ threadId: thread.id, text });
-      onChangeDraft(thread.id, "");
-      await refetch();
-      onMutated(false);
-    });
-  };
-
-  const stopAgent = () => {
-    void runAction(async () => {
-      await paseo.agents.ref(thread.agentId).cancel();
-      await refetch();
-      onMutated(false);
-    });
-  };
-
-  const respondPermission = (requestId: string, behavior: "allow" | "deny") => {
-    void runAction(async () => {
-      await paseo.agents.ref(thread.agentId).respondToPermission({
-        requestId,
-        response: { behavior },
-      });
-      await refetch();
-      onMutated(false);
-    });
-  };
-
-  const executeUndo = () => {
-    void runAction(async () => {
-      await undoEdit({ threadId: thread.id });
-      setConfirmUndo(false);
-      onMutated(true);
-    });
-  };
-
-  const collapse = () => onToggleCollapse(thread.id);
-  const handleDraft = (text: string) => onChangeDraft(thread.id, text);
-  const openFull = () => onOpenFullChat(thread);
-  const sendToMain = () => onSendToMainChat(thread, messages);
-  const toggleConfirmDelete = () => setConfirmDelete((current) => !current);
-  const cancelDelete = () => setConfirmDelete(false);
-  const openUndoConfirm = () => setConfirmUndo(true);
-  const cancelUndoConfirm = () => setConfirmUndo(false);
-  const viewUncommitted = () => onViewInUncommitted(thread.anchor.path);
-
-  const editSummary = thread.lastEdit;
-  const noteEdit = () => {
-    if (editSummary === null) return;
-    const filesLabel = editSummary.files.map((file) => file.path.split("/").pop() ?? file.path).join(", ");
-    onNoteEditToMainChat(thread, filesLabel);
-  };
-
+  const menuRef = useRef<View | null>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const status = threadStatus(thread);
   return (
     <View
       style={{
-        marginVertical: 6,
-        marginHorizontal: isNarrow ? 4 : 8,
-        minWidth: 0,
+        margin: 8,
+        maxWidth: 760,
         padding: 10,
         gap: 8,
         borderRadius: 8,
@@ -311,393 +112,287 @@ function ExpandedThreadCard({
         backgroundColor: p.surface1,
       }}
     >
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Collapse thread"
-          onPress={collapse}
-          style={{ padding: 2 }}
+          onPress={onCollapse}
+          style={{ flex: 1, minWidth: 0, minHeight: 28, flexDirection: "row", alignItems: "center", gap: 8 }}
         >
           <Icon name="ChevronUp" size={14} color={p.foregroundMuted} />
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+            <Text style={{ fontFamily: p.mono, fontWeight: "400", color: p.foregroundMuted }}>
+              {`${anchorLabel(thread, lines)}  `}
+            </Text>
+            {thread.title}
+          </Text>
+          {status.label === "Open" ? null : <StatusBadge tone={status.tone} label={status.label} theme={theme} />}
         </Pressable>
-        <StatusBadge tone="neutral" mono label={linesLabel} theme={theme} />
-        {movedFrom === null ? null : (
-          <StatusBadge
-            tone="warning"
-            label={`Moved from ${movedFrom}`}
-            maxWidth={isNarrow ? 160 : undefined}
-            theme={theme}
-          />
-        )}
-        <SegmentedPill options={MODE_OPTIONS} value={thread.mode} onChange={changeMode} theme={theme} />
-        {thread.mainAgentId === null ? (
-          <StatusBadge tone="neutral" label="Diff only" theme={theme} />
-        ) : (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, minWidth: 0 }}>
-            <StatusBadge
-              tone={thread.turnsBehind > 0 ? "warning" : "neutral"}
-              label={
-                thread.turnsBehind > 0
-                  ? `${thread.turnsBehind} behind`
-                  : `Synced · turn ${thread.syncedTurns}`
-              }
-              theme={theme}
-            />
-            {thread.refreshQueued ? (
-              <StatusBadge tone="info" label="Refresh queued" theme={theme} />
-            ) : (
-              <PillButton
-                tone="ghost"
-                size="sm"
-                icon="RefreshCw"
-                label="Refresh"
-                disabled={busy}
-                onPress={queueRefresh}
-                theme={theme}
-              />
-            )}
-          </View>
-        )}
-        <View style={{ flex: 1, minWidth: 8 }} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Expand full chat"
-          onPress={openFull}
-          style={{ padding: 4 }}
-        >
-          <Icon name="Maximize2" size={14} color={p.foregroundMuted} />
-        </Pressable>
+        <SegmentedPill
+          options={MODE_OPTIONS}
+          value={thread.mode}
+          disabled={actions.busy}
+          onChange={actions.setMode}
+          theme={theme}
+        />
         <PillButton
           tone="secondary"
-          size="sm"
-          icon="ArrowUpRight"
-          label="Send to main chat"
-          onPress={sendToMain}
+          label={thread.status === "open" ? "Resolve" : "Reopen"}
+          disabled={actions.busy}
+          onPress={actions.toggleResolved}
+          theme={theme}
+        />
+        <IconButton
+          icon="Ellipsis"
+          label="Thread options"
+          active={menuOpen}
+          buttonRef={menuRef}
+          onPress={() => setMenuOpen(true)}
+          theme={theme}
+        />
+      </View>
+      <Popover
+        title="Thread options"
+        open={menuOpen}
+        triggerRef={menuRef}
+        align="right"
+        width={260}
+        compact={false}
+        theme={theme}
+        onClose={closeMenu}
+      >
+        <ThreadMenuItems
+          thread={thread}
+          host={host}
+          actions={actions}
+          chat={chat}
+          onPicked={closeMenu}
+          onDelete={() => setConfirmDelete(true)}
+        />
+      </Popover>
+      {confirmDelete ? (
+        <DeleteConfirmation host={host} actions={actions} onCancel={() => setConfirmDelete(false)} />
+      ) : null}
+      {lines !== null && lines.movedFrom !== null ? (
+        <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>{`Moved from ${lines.movedFrom}`}</Text>
+      ) : null}
+      <ThreadConversation
+        thread={thread}
+        host={host}
+        actions={actions}
+        chat={chat}
+        quote={lines === null ? <OriginalLines thread={thread} host={host} /> : null}
+        maxHeight={INLINE_MESSAGES_HEIGHT}
+      />
+    </View>
+  );
+}
+
+/** A thread on its own: always on phones, and anywhere for a thread whose file left the diff. */
+export function ThreadSheet({
+  thread,
+  lines,
+  host,
+  onClose,
+}: {
+  thread: ThreadView | null;
+  lines: ThreadLines;
+  host: ThreadHost;
+  onClose(): void;
+}) {
+  return (
+    <Modal title={thread?.title ?? "Thread"} open={thread !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <Modal.Content scrollable={false} style={{ flex: 1 }} contentContainerStyle={{ flex: 1, padding: 12, gap: 10 }}>
+        {thread === null ? null : <ThreadSheetBody key={thread.id} thread={thread} lines={lines} host={host} />}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+function ThreadSheetBody({ thread, lines, host }: { thread: ThreadView; lines: ThreadLines; host: ThreadHost }) {
+  const { theme } = host;
+  const p = palette(theme);
+  const actions = useThreadActions(thread, host);
+  const chat = useThreadMessages(thread.agentId, true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const status = threadStatus(thread);
+  return (
+    <>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <SegmentedPill
+          options={MODE_OPTIONS}
+          value={thread.mode}
+          disabled={actions.busy}
+          onChange={actions.setMode}
           theme={theme}
         />
         <PillButton
-          tone="ghost"
-          size="sm"
+          tone="secondary"
           label={thread.status === "open" ? "Resolve" : "Reopen"}
-          disabled={busy}
-          onPress={toggleStatus}
+          disabled={actions.busy}
+          onPress={actions.toggleResolved}
           theme={theme}
         />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Delete thread"
-          onPress={toggleConfirmDelete}
-          style={{ padding: 4 }}
-        >
-          <Icon name="Trash2" size={14} color={p.foregroundMuted} />
-        </Pressable>
+        <View style={{ flex: 1 }} />
+        {status.label === "Open" ? null : <StatusBadge tone={status.tone} label={status.label} theme={theme} />}
+        <IconButton
+          icon="Ellipsis"
+          label="Thread options"
+          active={menuOpen}
+          onPress={() => setMenuOpen((open) => !open)}
+          theme={theme}
+        />
       </View>
-
+      {menuOpen ? (
+        <View style={{ borderRadius: 8, borderWidth: 1, borderColor: p.border, padding: 4 }}>
+          <ThreadMenuItems
+            thread={thread}
+            host={host}
+            actions={actions}
+            chat={chat}
+            onPicked={() => setMenuOpen(false)}
+            onDelete={() => setConfirmDelete(true)}
+          />
+        </View>
+      ) : null}
       {confirmDelete ? (
-        <InlineNotice
-          tone="danger"
-          text="Delete this thread and its agent session?"
-          action={
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <PillButton tone="danger" size="sm" label="Delete" disabled={busy} onPress={confirmDeleteThread} theme={theme} />
-              <PillButton tone="ghost" size="sm" label="Cancel" onPress={cancelDelete} theme={theme} />
-            </View>
-          }
-          theme={theme}
-        />
+        <DeleteConfirmation host={host} actions={actions} onCancel={() => setConfirmDelete(false)} />
       ) : null}
-
-      {thread.mode === "edit" && editBlocked !== null ? (
-        <InlineNotice tone="warning" text={editBlocked} theme={theme} />
-      ) : null}
-
-      {!thread.askEnforced && thread.mode === "ask" ? (
-        <InlineNotice
-          tone="info"
-          text="Read-only is requested but not enforced for this provider."
-          theme={theme}
-        />
-      ) : null}
-
-      {actionError !== null ? <InlineNotice tone="danger" text={actionError} theme={theme} /> : null}
-      {error !== null ? <InlineNotice tone="danger" text={error} theme={theme} /> : null}
-
-      <View style={{ gap: 6 }}>
-        {loading && messages.length === 0 ? (
-          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.xs }}>Loading messages…</Text>
-        ) : messages.length === 0 && !loading ? (
-          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.xs }}>No messages yet.</Text>
-        ) : (
-          messages.map((message) => (
-            <MessageRow
-              key={message.key}
-              message={message}
-              streaming={running && message.key === lastAssistantKey}
-              workspaceId={workspaceId}
-              p={p}
+      <ThreadConversation
+        thread={thread}
+        host={host}
+        actions={actions}
+        chat={chat}
+        quote={
+          lines === null ? (
+            <OriginalLines thread={thread} host={host} />
+          ) : (
+            <CodeQuote
+              title={`${thread.anchor.path} · ${anchorLabel(thread, lines)}`}
+              lines={thread.anchor.lines.map((text) => ({ type: "context", text }))}
+              theme={theme}
             />
-          ))
-        )}
-      </View>
+          )
+        }
+      />
+    </>
+  );
+}
 
-      {pendingPermissions.map((permission) => (
-        <PermissionBox
-          key={permission.id}
-          permission={permission}
-          busy={busy}
+function OriginalLines({ thread, host }: { thread: ThreadView; host: ThreadHost }) {
+  const { path, startLine, endLine, originalHunk } = thread.anchor;
+  return (
+    <CodeQuote
+      title={`Original lines, since changed · ${path} · ${formatLines(startLine, endLine)}`}
+      lines={originalHunk.lines}
+      maxLines={12}
+      theme={host.theme}
+    />
+  );
+}
+
+function ThreadMenuItems({
+  thread,
+  host,
+  actions,
+  chat,
+  onPicked,
+  onDelete,
+}: {
+  thread: ThreadView;
+  host: ThreadHost;
+  actions: ThreadActions;
+  chat: ThreadMessages;
+  onPicked(): void;
+  onDelete(): void;
+}) {
+  const { theme } = host;
+  const pick = (action: () => void) => () => {
+    onPicked();
+    action();
+  };
+  const behind = thread.turnsBehind === 1 ? "1 turn behind" : `${thread.turnsBehind} turns behind`;
+  return (
+    <>
+      {thread.mainAgentId === null ? null : (
+        <MenuItem
+          icon="RefreshCw"
+          label="Refresh context"
+          hint={
+            thread.refreshQueued
+              ? "Will refresh with your next reply"
+              : thread.turnsBehind === 0
+                ? "Up to date with the main chat"
+                : behind
+          }
+          disabled={thread.refreshQueued || actions.busy}
+          onPress={pick(actions.refreshContext)}
           theme={theme}
-          p={p}
-          onRespond={respondPermission}
         />
-      ))}
-
-      {editSummary === null ? null : (
-        <View
-          style={{
-            gap: 6,
-            padding: 8,
-            borderRadius: 8,
-            backgroundColor: p.surface2,
-          }}
-        >
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-            <Icon name="FileDiff" size={13} color={p.foregroundMuted} />
-            <Text style={{ flexShrink: 1, fontFamily: p.mono, fontSize: p.fontSize.xs, color: p.foreground }}>
-              {editSummary.undone ? "Edit undone" : formatEditFiles(editSummary)}
-            </Text>
-            {scopeKind === "commit" ? (
-              <PillButton
-                tone="ghost"
-                size="sm"
-                label="View in Uncommitted"
-                onPress={viewUncommitted}
-                theme={theme}
-              />
-            ) : null}
-          </View>
-          {editSummary.undone ? null : (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-              {editSummary.undoBlocked !== null ? (
-                <>
-                  <PillButton
-                    tone="secondary"
-                    size="sm"
-                    icon="Undo2"
-                    label="Undo edit"
-                    disabled
-                    onPress={openUndoConfirm}
-                    theme={theme}
-                  />
-                  <Text style={{ flexShrink: 1, color: p.foregroundMuted, fontSize: p.fontSize.xs }}>
-                    {editSummary.undoBlocked}
-                  </Text>
-                </>
-              ) : confirmUndo ? (
-                <View style={{ flex: 1, gap: 6 }}>
-                  <Text style={{ color: p.foreground, fontSize: p.fontSize.xs }}>
-                    {`Restore ${editSummary.files.length} ${editSummary.files.length === 1 ? "file" : "files"}? (${editSummary.files.map((file) => file.path).join(", ")})`}
-                  </Text>
-                  <View style={{ flexDirection: "row", gap: 6 }}>
-                    <PillButton
-                      tone="danger"
-                      size="sm"
-                      label="Confirm"
-                      disabled={busy}
-                      onPress={executeUndo}
-                      theme={theme}
-                    />
-                    <PillButton
-                      tone="ghost"
-                      size="sm"
-                      label="Cancel"
-                      onPress={cancelUndoConfirm}
-                      theme={theme}
-                    />
-                  </View>
-                </View>
-              ) : (
-                <PillButton
-                  tone="secondary"
-                  size="sm"
-                  icon="Undo2"
-                  label="Undo edit"
-                  disabled={busy}
-                  onPress={openUndoConfirm}
-                  theme={theme}
-                />
-              )}
-              {mainAgentId !== null && !confirmUndo ? (
-                <PillButton
-                  tone="secondary"
-                  size="sm"
-                  icon="MessageSquarePlus"
-                  label="Note edit to main chat"
-                  onPress={noteEdit}
-                  theme={theme}
-                />
-              ) : null}
-            </View>
-          )}
-        </View>
       )}
-
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, minWidth: 0 }}>
-        <TextInput
-          multiline
-          value={draft}
-          onChangeText={handleDraft}
-          onKeyPress={(event) => {
-            if (!running && isSubmitKey(event)) {
-              event.preventDefault?.();
-              sendReply();
-            }
-          }}
-          placeholder="Reply in this thread…"
-          placeholderTextColor={p.foregroundMuted}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            minHeight: 36,
-            maxHeight: 120,
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: p.border,
-            backgroundColor: p.surface2,
-            color: p.foreground,
-            fontSize: p.fontSize.sm,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-          }}
-        />
-        {running ? (
-          <PillButton
-            tone="danger"
-            size="sm"
-            icon="Square"
-            label="Stop"
-            disabled={busy}
-            onPress={stopAgent}
-            theme={theme}
-          />
-        ) : (
-          <PillButton
-            tone="primary"
-            size="sm"
-            icon="Send"
-            label="Send"
-            disabled={busy || draft.trim().length === 0}
-            onPress={sendReply}
-            theme={theme}
-          />
-        )}
-      </View>
-    </View>
+      <MenuItem
+        icon="Maximize2"
+        label="Full chat"
+        onPress={pick(() => host.onOpenFullChat(thread.id))}
+        theme={theme}
+      />
+      <MenuItem
+        icon="ArrowUpRight"
+        label="Send to main chat"
+        onPress={pick(() => host.onSendToMainChat(thread, chat.messages))}
+        theme={theme}
+      />
+      <MenuItem icon="Trash2" label="Delete thread" tone="danger" onPress={pick(onDelete)} theme={theme} />
+    </>
   );
 }
 
-function findLastAssistantKey(messages: ChatMessage[]): string | null {
-  let key: string | null = null;
-  for (const message of messages) {
-    if (message.kind === "assistant") key = message.key;
-  }
-  return key;
-}
-
-function MessageRow({
-  message,
-  streaming,
-  workspaceId,
-  p,
+function DeleteConfirmation({
+  host,
+  actions,
+  onCancel,
 }: {
-  message: ChatMessage;
-  streaming: boolean;
-  workspaceId: string;
-  p: Palette;
+  host: ThreadHost;
+  actions: ThreadActions;
+  onCancel(): void;
 }) {
-  if (message.kind === "user") {
-    return (
-      <View
-        style={{
-          alignSelf: "flex-end",
-          maxWidth: "92%",
-          borderRadius: 8,
-          backgroundColor: p.surface2,
-          paddingHorizontal: 10,
-          paddingVertical: 7,
-        }}
-      >
-        <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, lineHeight: 19 }}>{message.text}</Text>
-      </View>
-    );
-  }
-  if (message.kind === "assistant") {
-    if (streaming && typeof StreamedText === "function") {
-      return (
-        <View style={{ paddingHorizontal: 2 }}>
-          <StreamedText
-            text={message.text}
-            phase="streaming"
-            style={{ color: p.foreground, fontSize: p.fontSize.sm, lineHeight: 19 }}
-          />
+  return (
+    <InlineNotice
+      tone="danger"
+      text="Delete this thread and its chat?"
+      action={
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <PillButton tone="danger" label="Delete" disabled={actions.busy} onPress={actions.remove} theme={host.theme} />
+          <PillButton tone="ghost" label="Keep" onPress={onCancel} theme={host.theme} />
         </View>
-      );
-    }
-    return (
-      <View style={{ paddingHorizontal: 2 }}>
-        <Markdown workspace={workspaceId}>{message.text}</Markdown>
-      </View>
-    );
-  }
-  if (message.kind !== "tool") return null;
-  const color = message.status === "failed" ? p.statusDanger : p.foregroundMuted;
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4, paddingVertical: 1 }}>
-      <Icon name={toolStatusIcon(message.status)} size={12} color={color} />
-      <Text numberOfLines={1} style={{ flex: 1, fontFamily: p.mono, fontSize: p.fontSize.xs, color }}>
-        {message.label}
-      </Text>
-    </View>
+      }
+      theme={host.theme}
+    />
   );
 }
 
-function PermissionBox({
-  permission,
-  busy,
-  theme,
-  p,
-  onRespond,
+export function FullChatSheet({
+  thread,
+  host,
+  onClose,
 }: {
-  permission: AgentPermissionRequest;
-  busy: boolean;
-  theme: PluginTheme;
-  p: Palette;
-  onRespond(requestId: string, behavior: "allow" | "deny"): void;
+  thread: ThreadView | null;
+  host: ThreadHost;
+  onClose(): void;
 }) {
-  const allow = () => onRespond(permission.id, "allow");
-  const deny = () => onRespond(permission.id, "deny");
   return (
-    <View
-      accessibilityRole="alert"
-      style={{
-        gap: 6,
-        padding: 10,
-        borderRadius: 8,
-        backgroundColor: p.warnTint,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name="ShieldAlert" size={14} color={p.statusWarning} />
-        <Text style={{ color: p.statusWarning, fontSize: p.fontSize.xs, fontWeight: "600" }}>
-          Permission required
-        </Text>
-      </View>
-      <Text style={{ fontFamily: p.mono, fontSize: p.fontSize.xs, color: p.foreground }}>
-        {permissionSummary(permission)}
-      </Text>
-      <View style={{ flexDirection: "row", gap: 6 }}>
-        <PillButton tone="primary" size="sm" label="Allow" disabled={busy} onPress={allow} theme={theme} />
-        <PillButton tone="ghost" size="sm" label="Deny" disabled={busy} onPress={deny} theme={theme} />
-      </View>
-    </View>
+    <Modal title={thread?.title ?? "Thread"} open={thread !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <Modal.Content scrollable={false} style={{ flex: 1 }} contentContainerStyle={{ flex: 1, padding: 12, gap: 10 }}>
+        {thread === null ? null : (
+          <>
+            <View style={{ flex: 1, minHeight: 0 }}>
+              <AgentChat agentId={thread.agentId} composer={false} />
+            </View>
+            <ReplyBox thread={thread} host={host} running={thread.agentStatus === "running"} />
+          </>
+        )}
+      </Modal.Content>
+    </Modal>
   );
 }

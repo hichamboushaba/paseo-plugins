@@ -73,8 +73,11 @@ export async function getDiff(directory: string, baseBranch: string | null, scop
     throw error;
   }
   if (plan.untracked) files.push(...(await untrackedFiles(root)));
-  limitFiles(files);
-  return { notice: null, branch, baseLabel: plan.baseLabel, files, commits: plan.commits };
+  const truncated = limitFiles(files);
+  const notice = truncated
+    ? "Some files were omitted because the diff exceeded the 25,000-line limit."
+    : null;
+  return { notice, branch, baseLabel: plan.baseLabel, files, commits: plan.commits };
 }
 
 export async function expandContext(
@@ -303,18 +306,24 @@ async function readUntracked(root: string, rel: string): Promise<DiffFile | null
   };
 }
 
-function limitFiles(files: DiffFile[]): void {
+export function limitFiles(files: DiffFile[]): boolean {
   let total = 0;
+  let truncated = false;
   for (const file of files) {
     if (file.content !== "text") continue;
     const lines = file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0);
-    if (lines > MAX_FILE_LINES || total >= MAX_TOTAL_LINES) {
+    if (lines > MAX_FILE_LINES) {
       file.content = "too_large";
       file.hunks = [];
+    } else if (total >= MAX_TOTAL_LINES) {
+      file.content = "truncated";
+      file.hunks = [];
+      truncated = true;
     } else {
       total += lines;
     }
   }
+  return truncated;
 }
 
 async function readText(root: string, scope: DiffScope, filePath: string): Promise<string> {

@@ -6,7 +6,7 @@ export default function contribute(client: PluginClientContext) {
   const stopPanel = client.addWorkspacePanel({
     id: "diff-threads",
     title: "Diff Threads",
-    icon: "FileDiff",
+    icon: "MessageSquareCode",
     locations: ["workspace", "explorer"],
     minWidth: 520,
     params: z.object({ threadId: z.string().optional() }),
@@ -15,7 +15,7 @@ export default function contribute(client: PluginClientContext) {
   const stopAction = client.addAction({
     id: "open",
     title: "Open Diff Threads",
-    icon: "FileDiff",
+    icon: "MessageSquareCode",
     context: "workspace",
     run({ workspaceLayout }) {
       workspaceLayout.open({ panelId: "diff-threads" });

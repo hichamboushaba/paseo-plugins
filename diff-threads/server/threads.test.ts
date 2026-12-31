@@ -357,6 +357,95 @@ describe("threads and watch", () => {
     dispose();
   });
 
+  test("threads.create with mode edit persists mode, captures baseline for turn 1 undo, and respects edit lock", async () => {
+    const repoDir = await makeRepo("before\n");
+    const dataDir = await makeTempDir("dt-threads-data-");
+    const store = await openStore(dataDir);
+    const harness = makeHarness({ workspaceDir: repoDir });
+    const dispose = registerThreads(harness.server, store, harness.watcher);
+
+    const { threadId } = await harness.call<{ threadId: string }>(createThreadRpc, {
+      workspaceId: "ws-1",
+      anchor: sampleAnchor,
+      prompt: "Change hello to world",
+      mainAgentId: null,
+      mode: "edit",
+    });
+
+    const thread = store.get(threadId)!;
+    assert.equal(thread.mode, "edit");
+    const attachments = harness.createCalls[0].attachments as { title: string }[];
+    assert.ok(attachments.some((attachment) => attachment.title === "Mode: Edit"));
+
+    await fs.writeFile(path.join(repoDir, "a.txt"), "after\n", "utf8");
+    await harness.fire("agent.turn.after", {
+      agent: {
+        id: thread.agentId,
+        workspaceId: "ws-1",
+        parentAgentId: null,
+        provider: "claude",
+        cwd: repoDir,
+        title: thread.title,
+        background: true,
+        metadata: {},
+      },
+      turnId: "turn-1",
+      outcome: { kind: "completed" },
+    });
+
+    const undoResult = await harness.call<{ restored: string[] }>(undoEditRpc, { threadId });
+    assert.deepEqual(undoResult.restored, ["a.txt"]);
+    assert.equal(await fs.readFile(path.join(repoDir, "a.txt"), "utf8"), "before\n");
+
+    const runningMain = makeAgent({ id: "main-running", cwd: repoDir, status: "running" });
+    harness.agents.set(runningMain.id, runningMain);
+    await assert.rejects(
+      () =>
+        harness.call(createThreadRpc, {
+          workspaceId: "ws-1",
+          anchor: sampleAnchor,
+          prompt: "Blocked edit",
+          mainAgentId: null,
+          mode: "edit",
+        }),
+      /Main agent is running/,
+    );
+    assert.equal(harness.createCalls.length, 1);
+    assert.equal(store.list("ws-1").length, 1);
+    dispose();
+  });
+
+  test("threads.create with mode edit clears active edit if agents.create throws", async () => {
+    const repoDir = await makeRepo("before\n");
+    const dataDir = await makeTempDir("dt-threads-data-");
+    const store = await openStore(dataDir);
+    const harness = makeHarness({
+      workspaceDir: repoDir,
+      onCreateAgent() {
+        throw new Error("create failed");
+      },
+    });
+    const dispose = registerThreads(harness.server, store, harness.watcher);
+
+    await assert.rejects(
+      () =>
+        harness.call(createThreadRpc, {
+          workspaceId: "ws-1",
+          anchor: sampleAnchor,
+          prompt: "Fail edit",
+          mainAgentId: null,
+          mode: "edit",
+        }),
+      /create failed/,
+    );
+    assert.equal(store.list("ws-1").length, 0);
+    const list = await harness.call<{ editBlocked: string | null }>(listThreadsRpc, {
+      workspaceId: "ws-1",
+    });
+    assert.equal(list.editBlocked, null);
+    dispose();
+  });
+
   test("threads.reply refuses while the thread agent is running", async () => {
     const repoDir = await makeRepo();
     const dataDir = await makeTempDir("dt-threads-data-");

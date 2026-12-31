@@ -1,214 +1,218 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { Pressable, Text, type TextInput as NativeTextInput, View } from "react-native";
 import { buildAnchor, formatLines } from "../shared/anchor.js";
-import { createThreadRpc, type DiffFile, type DiffScope } from "../shared/contracts.js";
-import type { Selection } from "./models/selection.js";
-import { InlineNotice, PillButton, StatusBadge } from "./parts.js";
+import { createThreadRpc, type DiffFile, type DiffLine, type DiffScope, type ThreadMode } from "../shared/contracts.js";
+import { CodeQuote } from "./code-quote.js";
+import { ContextOptions } from "./context-options.js";
+import { adjustSelection, type Selection } from "./models/selection.js";
+import { IconButton, InlineNotice, PillButton, SegmentedPill } from "./parts.js";
 import { palette, type PluginTheme } from "./theme.js";
-import { isSubmitKey } from "./web.js";
+import { errorText } from "./use-diff.js";
+import { growingInputProps, growingInputStyle, isEscapeKey, isSubmitKey } from "./web.js";
+
+export const MODE_OPTIONS = [
+  { value: "ask", label: "Ask" },
+  { value: "edit", label: "Edit" },
+] as const;
 
 export interface ComposerProps {
+  /** Sheets hide the diff, so they quote the lines and offer buttons to change the range. */
+  inSheet: boolean;
   workspaceId: string;
   file: DiffFile;
   scope: DiffScope;
   selection: Selection;
+  availableLines: number[];
+  expanded: Record<number, string> | undefined;
+  agentIds: string[];
   mainAgentId: string | null;
   contextLabel: string;
+  editBlocked: string | null;
   draft: string;
+  mode: ThreadMode;
+  /** Set to true to focus the input once. Scrolling the row back into view must not steal focus. */
+  focusRequest: RefObject<boolean>;
   theme: PluginTheme;
-  isNarrow?: boolean;
-  canExtendUp?: boolean;
-  canExtendDown?: boolean;
-  onAdjustSelection?(edge: "start" | "end", delta: -1 | 1): void;
+  onChangeSelection(selection: Selection): void;
+  onChangeContext(agentId: string | null): void;
   onChangeDraft(text: string): void;
+  onChangeMode(mode: ThreadMode): void;
   onCancel(): void;
-  onSendToMainChat(prefillText: string): void;
+  onSendToMainChat(lineRange: string, prefillText: string): void;
   onCreated(threadId: string): void;
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function RangeChip({
-  label,
-  accessibilityLabel,
-  disabled,
-  onPress,
-  theme,
-}: {
-  label: string;
-  accessibilityLabel: string;
-  disabled?: boolean;
-  onPress(): void;
-  theme: PluginTheme;
-}) {
-  const p = palette(theme);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: Boolean(disabled) }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: p.border,
-        backgroundColor: p.surface2,
-        opacity: disabled ? 0.4 : pressed ? 0.75 : 1,
-      })}
-    >
-      <Text style={{ color: p.foreground, fontSize: p.fontSize.xs, fontWeight: "500" }}>{label}</Text>
-    </Pressable>
-  );
+function quotedLines(file: DiffFile, selection: Selection, lines: string[]): Pick<DiffLine, "type" | "text">[] {
+  const changed = file.hunks
+    .flatMap((hunk) => hunk.lines)
+    .filter((line) => {
+      const number = selection.side === "old" ? line.oldLine : line.newLine;
+      return number !== null && number >= selection.from && number <= selection.to;
+    });
+  return changed.length === lines.length ? changed : lines.map((text) => ({ type: "context", text }));
 }
 
 export function Composer({
+  inSheet,
   workspaceId,
   file,
   scope,
   selection,
+  availableLines,
+  expanded,
+  agentIds,
   mainAgentId,
   contextLabel,
+  editBlocked,
   draft,
+  mode,
+  focusRequest,
   theme,
-  isNarrow = false,
-  canExtendUp = false,
-  canExtendDown = false,
-  onAdjustSelection,
+  onChangeSelection,
+  onChangeContext,
   onChangeDraft,
+  onChangeMode,
   onCancel,
   onSendToMainChat,
   onCreated,
 }: ComposerProps) {
   const p = palette(theme);
   const createThread = useRpc(createThreadRpc);
+  const inputRef = useRef<NativeTextInput>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [choosingContext, setChoosingContext] = useState(false);
+
+  useEffect(() => {
+    if (!focusRequest.current) return;
+    focusRequest.current = false;
+    inputRef.current?.focus();
+  });
 
   const lineRange = formatLines(selection.from, selection.to);
-  const count = selection.to - selection.from + 1;
-  const countLabel = count === 1 ? "1 line" : `${count} lines`;
+  const anchor = buildAnchor(file, scope, selection.side, selection.from, selection.to, expanded);
 
   const startThread = () => {
     const prompt = draft.trim();
-    if (!prompt || submitting) return;
-    const anchor = buildAnchor(file, scope, selection.side, selection.from, selection.to);
+    if (!prompt || submitting || (mode === "edit" && editBlocked !== null)) return;
     if (anchor === null) {
-      setError("Could not anchor the selected lines in this diff.");
+      setError("These lines are no longer in the diff. Select them again.");
       return;
     }
     setSubmitting(true);
     setError(null);
-    void createThread({ workspaceId, anchor, prompt, mainAgentId })
-      .then((result) => {
-        onChangeDraft("");
-        onCreated(result.threadId);
-      })
-      .catch((err) => {
-        setError(errorText(err));
-      })
-      .finally(() => {
-        setSubmitting(false);
-      });
+    createThread({ workspaceId, anchor, prompt, mainAgentId, mode })
+      .then((result) => onCreated(result.threadId))
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setSubmitting(false));
   };
 
-  const sendDirectToMain = () => {
-    const anchor = buildAnchor(file, scope, selection.side, selection.from, selection.to);
-    const lines: string[] = [`${selection.path} ${lineRange}`];
-    if (anchor !== null) {
-      for (const line of anchor.lines.slice(0, 6)) {
-        lines.push(`> ${line}`);
-      }
-    }
-    const trimmed = draft.trim();
-    if (trimmed.length > 0) lines.push(trimmed);
-    onSendToMainChat(lines.join("\n"));
+  const sendToMainChat = () => {
+    const quote = (anchor?.lines ?? []).slice(0, 6).map((line) => `> ${line}`);
+    onSendToMainChat(lineRange, [`${selection.path} ${lineRange}`, ...quote, draft.trim()].filter(Boolean).join("\n"));
+  };
+
+  const step = (edge: "start" | "end", delta: -1 | 1) => {
+    const next = adjustSelection(selection, availableLines, edge, delta);
+    return {
+      disabled: next === selection || submitting,
+      onPress: () => onChangeSelection(next),
+    };
   };
 
   return (
     <View
-      style={{
-        marginVertical: 6,
-        marginHorizontal: isNarrow ? 4 : 8,
-        minWidth: 0,
-        padding: 10,
-        gap: 8,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: p.border,
-        backgroundColor: p.surface1,
-      }}
+      style={
+        inSheet
+          ? { gap: 12 }
+          : {
+              margin: 8,
+              padding: 10,
+              gap: 8,
+              maxWidth: 760,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: p.border,
+              backgroundColor: p.surface1,
+            }
+      }
     >
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
-        <Text style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
-          {`New thread · ${lineRange}`}
-        </Text>
-        <StatusBadge tone="neutral" label={countLabel} theme={theme} />
-        {onAdjustSelection === undefined ? null : (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <RangeChip
-              label="↑ +1"
-              accessibilityLabel="Include previous line"
-              disabled={!canExtendUp || submitting}
-              onPress={() => onAdjustSelection("start", -1)}
-              theme={theme}
-            />
-            {count > 1 ? (
-              <RangeChip
-                label="↑ -1"
-                accessibilityLabel="Exclude first selected line"
-                disabled={submitting}
-                onPress={() => onAdjustSelection("start", 1)}
-                theme={theme}
-              />
-            ) : null}
-            <RangeChip
-              label="↓ +1"
-              accessibilityLabel="Include next line"
-              disabled={!canExtendDown || submitting}
-              onPress={() => onAdjustSelection("end", 1)}
-              theme={theme}
-            />
-            {count > 1 ? (
-              <RangeChip
-                label="↓ -1"
-                accessibilityLabel="Exclude last selected line"
-                disabled={submitting}
-                onPress={() => onAdjustSelection("end", -1)}
-                theme={theme}
-              />
-            ) : null}
+      {inSheet ? (
+        <>
+          <CodeQuote
+            title={`${selection.path} · ${lineRange}`}
+            lines={quotedLines(file, selection, anchor?.lines ?? [])}
+            maxLines={6}
+            theme={theme}
+          />
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <RangeStepper label="First line" previous={step("start", -1)} next={step("start", 1)} theme={theme} />
+            <RangeStepper label="Last line" previous={step("end", -1)} next={step("end", 1)} theme={theme} />
           </View>
-        )}
-        <View style={{ flex: 1, minWidth: 8 }} />
-        <StatusBadge
-          tone={mainAgentId === null ? "neutral" : "accent"}
-          icon="Bot"
-          label={mainAgentId === null ? "Diff only" : `Context: ${contextLabel}`}
-          maxWidth={isNarrow ? 180 : 220}
-          theme={theme}
-        />
-      </View>
+        </>
+      ) : null}
 
-      {error === null ? null : <InlineNotice tone="danger" text={error} theme={theme} />}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {inSheet ? null : (
+          <Text style={{ flexShrink: 0, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}>
+            {`Comment on ${lineRange}`}
+          </Text>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Context: ${contextLabel}. Change`}
+          accessibilityState={{ expanded: choosingContext }}
+          onPress={() => setChoosingContext((open) => !open)}
+          style={{
+            flexShrink: 1,
+            minWidth: 0,
+            minHeight: inSheet ? 44 : 24,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            marginLeft: inSheet ? 0 : "auto",
+          }}
+        >
+          <Icon name="Bot" size={14} color={p.foregroundMuted} />
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+            {`Context: ${contextLabel}`}
+          </Text>
+          <Icon name={choosingContext ? "ChevronUp" : "ChevronDown"} size={13} color={p.foregroundMuted} />
+        </Pressable>
+      </View>
+      {choosingContext ? (
+        <View style={{ borderRadius: 8, borderWidth: 1, borderColor: p.border, padding: 4 }}>
+          <ContextOptions
+            agentIds={agentIds}
+            mainAgentId={mainAgentId}
+            theme={theme}
+            onSelect={(agentId) => {
+              setChoosingContext(false);
+              onChangeContext(agentId);
+            }}
+          />
+        </View>
+      ) : null}
 
       <TextInput
+        ref={inputRef}
+        {...growingInputProps()}
         multiline
         value={draft}
         onChangeText={onChangeDraft}
         onKeyPress={(event) => {
           if (isSubmitKey(event)) {
-            event.preventDefault?.();
+            event.preventDefault();
             startThread();
+          } else if (isEscapeKey(event)) {
+            onCancel();
           }
         }}
-        placeholder="Ask a question or request a small change…"
+        placeholder={mode === "edit" ? "Describe a small change…" : "Ask about these lines…"}
         placeholderTextColor={p.foregroundMuted}
+        accessibilityLabel="Comment"
         style={{
           minHeight: 72,
           maxHeight: 180,
@@ -216,53 +220,82 @@ export function Composer({
           borderRadius: 8,
           borderWidth: 1,
           borderColor: p.border,
-          backgroundColor: p.surface2,
+          backgroundColor: p.surface0,
           color: p.foreground,
-          fontSize: p.fontSize.sm,
+          fontSize: inSheet ? 16 : p.fontSize.base,
           paddingHorizontal: 10,
           paddingVertical: 8,
+          ...growingInputStyle(),
         }}
       />
 
+      {mode === "edit" && editBlocked !== null ? <InlineNotice tone="warning" text={editBlocked} theme={theme} /> : null}
+      {error === null ? null : <InlineNotice tone="danger" text={error} theme={theme} />}
+
       <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 6,
-          minWidth: 0,
-        }}
+        style={
+          inSheet
+            ? { gap: 8 }
+            : { flexDirection: "row-reverse", flexWrap: "wrap", alignItems: "center", gap: 8 }
+        }
       >
-        {isNarrow ? (
-          <View />
-        ) : (
-          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.xs, flexShrink: 1 }}>
-            Drag line numbers or Shift-click to select multiple lines
-          </Text>
-        )}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-          <PillButton tone="ghost" size="sm" label="Cancel" disabled={submitting} onPress={onCancel} theme={theme} />
-          <PillButton
-            tone="secondary"
-            size="sm"
-            icon="ArrowUpRight"
-            label="Send to main chat"
-            disabled={mainAgentId === null || submitting}
-            onPress={sendDirectToMain}
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
+          {inSheet ? null : (
+            <PillButton tone="ghost" label="Cancel" disabled={submitting} onPress={onCancel} theme={theme} />
+          )}
+          <SegmentedPill
+            options={MODE_OPTIONS}
+            value={mode}
+            disabled={submitting}
+            onChange={onChangeMode}
             theme={theme}
           />
           <PillButton
             tone="primary"
-            size="sm"
-            icon="MessageSquarePlus"
             label={submitting ? "Starting…" : "Start thread"}
-            disabled={submitting || draft.trim().length === 0}
+            disabled={submitting || draft.trim() === "" || (mode === "edit" && editBlocked !== null)}
             onPress={startThread}
             theme={theme}
           />
         </View>
+        {inSheet ? null : <View style={{ flex: 1 }} />}
+        {mainAgentId === null ? null : (
+          <PillButton
+            tone="ghost"
+            icon="ArrowUpRight"
+            label="Send to main chat"
+            disabled={submitting}
+            onPress={sendToMainChat}
+            theme={theme}
+          />
+        )}
       </View>
+    </View>
+  );
+}
+
+interface Step {
+  disabled: boolean;
+  onPress(): void;
+}
+
+function RangeStepper({
+  label,
+  previous,
+  next,
+  theme,
+}: {
+  label: string;
+  previous: Step;
+  next: Step;
+  theme: PluginTheme;
+}) {
+  const p = palette(theme);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm, marginRight: 4 }}>{label}</Text>
+      <IconButton icon="ArrowUp" label={`Move ${label.toLowerCase()} up`} {...previous} theme={theme} />
+      <IconButton icon="ArrowDown" label={`Move ${label.toLowerCase()} down`} {...next} theme={theme} />
     </View>
   );
 }

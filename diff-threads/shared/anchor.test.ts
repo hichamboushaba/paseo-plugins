@@ -45,9 +45,9 @@ test("formatLines formats single line and en-dash range", () => {
   assert.equal(formatLines(42, 48), "L42\u2013L48");
 });
 
-test("scopeLabel formats uncommitted, branch, and short commit sha", () => {
+test("scopeLabel formats uncommitted, all changes, and short commit sha", () => {
   assert.equal(scopeLabel(uncommitted), "Uncommitted");
-  assert.equal(scopeLabel(base), "Branch");
+  assert.equal(scopeLabel(base), "All changes");
   assert.equal(scopeLabel(commitA), "abcdef1");
 });
 
@@ -240,6 +240,92 @@ test("placeThread matches renamed file via oldPath", () => {
     kind: "here",
     startLine: 2,
     endLine: 2,
+    movedFrom: null,
+  });
+});
+
+test("buildAnchor on only expanded lines synthesizes originalHunk", () => {
+  const file = makeFile("src/app.ts", [makeNewHunk(20, ["hunk line"])]);
+  const expanded: Record<number, string> = {
+    10: "ctx 10",
+    11: "ctx 11",
+    12: "ctx 12",
+    13: "target 13",
+    14: "target 14",
+    15: "ctx 15",
+    16: "ctx 16",
+    17: "ctx 17",
+  };
+  const anchor = buildAnchor(file, uncommitted, "new", 13, 14, expanded);
+  assert.ok(anchor);
+  assert.equal(anchor.startLine, 13);
+  assert.equal(anchor.endLine, 14);
+  assert.deepEqual(anchor.lines, ["target 13", "target 14"]);
+  assert.deepEqual(anchor.contextBefore, ["ctx 10", "ctx 11", "ctx 12"]);
+  assert.deepEqual(anchor.contextAfter, ["ctx 15", "ctx 16", "ctx 17"]);
+  assert.equal(anchor.originalHunk.oldStart, 10);
+  assert.equal(anchor.originalHunk.oldCount, 8);
+  assert.equal(anchor.originalHunk.newStart, 10);
+  assert.equal(anchor.originalHunk.newCount, 8);
+  assert.equal(anchor.originalHunk.lines.length, 8);
+  assert.ok(anchor.originalHunk.lines.every((l) => l.type === "context"));
+
+  const oldFile = makeFile("src/shifted.ts", [
+    {
+      oldStart: 22,
+      oldCount: 1,
+      newStart: 20,
+      newCount: 1,
+      lines: [{ type: "context", oldLine: 22, newLine: 20, text: "hunk line" }],
+    },
+  ]);
+  const oldExpanded: Record<number, string> = {
+    15: "expanded old 17",
+    16: "expanded old 18",
+  };
+  const oldAnchor = buildAnchor(oldFile, uncommitted, "old", 17, 18, oldExpanded);
+  assert.ok(oldAnchor);
+  assert.equal(oldAnchor.startLine, 17);
+  assert.equal(oldAnchor.endLine, 18);
+  assert.deepEqual(oldAnchor.lines, ["expanded old 17", "expanded old 18"]);
+  assert.equal(oldAnchor.originalHunk.oldStart, 17);
+  assert.equal(oldAnchor.originalHunk.oldCount, 3);
+  assert.equal(oldAnchor.originalHunk.newStart, 15);
+  assert.equal(oldAnchor.originalHunk.newCount, 3);
+});
+
+test("buildAnchor on range mixing expanded and hunk lines captures all lines", () => {
+  const hunk = makeNewHunk(10, ["hunk 10", "hunk 11", "hunk 12"]);
+  const file = makeFile("src/app.ts", [hunk]);
+  const expanded: Record<number, string> = {
+    8: "expanded 8",
+    9: "expanded 9",
+    10: "should not duplicate",
+  };
+
+  const anchor = buildAnchor(file, uncommitted, "new", 8, 11, expanded);
+  assert.ok(anchor);
+  assert.equal(anchor.startLine, 8);
+  assert.equal(anchor.endLine, 11);
+  assert.deepEqual(anchor.lines, ["expanded 8", "expanded 9", "hunk 10", "hunk 11"]);
+  assert.deepEqual(anchor.originalHunk, hunk);
+});
+
+test("placeThread places anchor created on expanded lines when expandedByPath includes them", () => {
+  const file = makeFile("src/app.ts", [makeNewHunk(20, ["hunk line"])]);
+  const expanded: Record<number, string> = {
+    5: "before",
+    6: "commented line",
+    7: "after",
+  };
+  const anchor = buildAnchor(file, uncommitted, "new", 6, 6, expanded);
+  assert.ok(anchor);
+
+  assert.deepEqual(placeThread(anchor, uncommitted, [file]), { kind: "outdated" });
+  assert.deepEqual(placeThread(anchor, uncommitted, [file], { "src/app.ts": expanded }), {
+    kind: "here",
+    startLine: 6,
+    endLine: 6,
     movedFrom: null,
   });
 });

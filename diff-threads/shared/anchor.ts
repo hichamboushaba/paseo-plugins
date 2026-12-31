@@ -11,18 +11,61 @@ export function formatLines(start: number, end: number): string {
 
 export function scopeLabel(scope: DiffScope): string {
   if (scope.kind === "uncommitted") return "Uncommitted";
-  if (scope.kind === "base") return "Branch";
+  if (scope.kind === "base") return "All changes";
   return scope.sha.slice(0, 7);
 }
 
-export function sideLines(file: DiffFile, side: LineSide): { line: number; text: string }[] {
+function offsetForNewLine(hunks: DiffHunk[], newLine: number): number {
+  if (hunks.length === 0) return 0;
+  for (const hunk of hunks) {
+    if (hunk.newStart > newLine) {
+      return hunk.oldStart - hunk.newStart;
+    }
+  }
+  const last = hunks[hunks.length - 1];
+  return last.oldStart - last.newStart;
+}
+
+function offsetForOldLine(hunks: DiffHunk[], oldLine: number): number {
+  if (hunks.length === 0) return 0;
+  for (const hunk of hunks) {
+    if (hunk.oldStart > oldLine) {
+      return hunk.oldStart - hunk.newStart;
+    }
+  }
+  const last = hunks[hunks.length - 1];
+  return last.oldStart - last.newStart;
+}
+
+export function sideLines(
+  file: DiffFile,
+  side: LineSide,
+  expanded?: Record<number, string>,
+): { line: number; text: string }[] {
   const result: { line: number; text: string }[] = [];
+  const seen = new Set<number>();
   for (const hunk of file.hunks) {
     for (const entry of hunk.lines) {
       const line = side === "old" ? entry.oldLine : entry.newLine;
       if (line !== null) {
         result.push({ line, text: entry.text });
+        seen.add(line);
       }
+    }
+  }
+  if (expanded) {
+    const entries = Object.entries(expanded);
+    if (entries.length > 0) {
+      for (const [key, text] of entries) {
+        const newLine = Number(key);
+        if (!Number.isInteger(newLine) || newLine <= 0) continue;
+        const line =
+          side === "new" ? newLine : newLine + offsetForNewLine(file.hunks, newLine);
+        if (line <= 0 || seen.has(line)) continue;
+        seen.add(line);
+        result.push({ line, text });
+      }
+      result.sort((a, b) => a.line - b.line);
     }
   }
   return result;
@@ -64,16 +107,59 @@ function findOriginalHunk(
   return firstOverlap;
 }
 
+function synthesizeHunk(
+  file: DiffFile,
+  side: LineSide,
+  all: { line: number; text: string }[],
+  sliceStart: number,
+  sliceEnd: number,
+): DiffHunk {
+  const lines = all.slice(sliceStart, sliceEnd).map((entry) => {
+    if (side === "new") {
+      const mappedOld = entry.line + offsetForNewLine(file.hunks, entry.line);
+      return {
+        type: "context" as const,
+        oldLine: mappedOld > 0 ? mappedOld : null,
+        newLine: entry.line,
+        text: entry.text,
+      };
+    }
+    const mappedNew = entry.line - offsetForOldLine(file.hunks, entry.line);
+    return {
+      type: "context" as const,
+      oldLine: entry.line,
+      newLine: mappedNew > 0 ? mappedNew : null,
+      text: entry.text,
+    };
+  });
+  let oldStart = 0;
+  let oldCount = 0;
+  let newStart = 0;
+  let newCount = 0;
+  for (const entry of lines) {
+    if (entry.oldLine !== null) {
+      if (oldCount === 0) oldStart = entry.oldLine;
+      oldCount++;
+    }
+    if (entry.newLine !== null) {
+      if (newCount === 0) newStart = entry.newLine;
+      newCount++;
+    }
+  }
+  return { oldStart, oldCount, newStart, newCount, lines };
+}
+
 export function buildAnchor(
   file: DiffFile,
   scope: DiffScope,
   side: LineSide,
   start: number,
   end: number,
+  expanded?: Record<number, string>,
 ): Anchor | null {
   const startLine = Math.min(start, end);
   const endLine = Math.max(start, end);
-  const all = sideLines(file, side);
+  const all = sideLines(file, side, expanded);
 
   let firstIdx = -1;
   let lastIdx = -1;
@@ -86,8 +172,11 @@ export function buildAnchor(
   }
   if (firstIdx === -1) return null;
 
-  const originalHunk = findOriginalHunk(file, side, startLine, endLine);
-  if (originalHunk === null) return null;
+  const sliceStart = Math.max(0, firstIdx - 3);
+  const sliceEnd = Math.min(all.length, lastIdx + 4);
+  const originalHunk =
+    findOriginalHunk(file, side, startLine, endLine) ??
+    synthesizeHunk(file, side, all, sliceStart, sliceEnd);
 
   return {
     scope,
@@ -96,8 +185,8 @@ export function buildAnchor(
     startLine: all[firstIdx].line,
     endLine: all[lastIdx].line,
     lines: collectTexts(all, firstIdx, lastIdx + 1),
-    contextBefore: collectTexts(all, Math.max(0, firstIdx - 3), firstIdx),
-    contextAfter: collectTexts(all, lastIdx + 1, Math.min(all.length, lastIdx + 4)),
+    contextBefore: collectTexts(all, sliceStart, firstIdx),
+    contextAfter: collectTexts(all, lastIdx + 1, sliceEnd),
     originalHunk,
   };
 }
@@ -204,14 +293,19 @@ function matchPass(
   };
 }
 
-export function placeThread(anchor: Anchor, scope: DiffScope, files: DiffFile[]): Placement {
+export function placeThread(
+  anchor: Anchor,
+  scope: DiffScope,
+  files: DiffFile[],
+  expandedByPath?: Record<string, Record<number, string>>,
+): Placement {
   const sameScope = isSameScope(anchor.scope, scope);
   const file = findMatchingFile(files, anchor.path);
   if (file === null || file.content !== "text") {
     return sameScope ? { kind: "outdated" } : { kind: "other" };
   }
 
-  const lines = sideLines(file, anchor.side);
+  const lines = sideLines(file, anchor.side, expandedByPath?.[file.path]);
   if (anchor.lines.length === 0 || lines.length < anchor.lines.length) {
     return sameScope ? { kind: "outdated" } : { kind: "other" };
   }

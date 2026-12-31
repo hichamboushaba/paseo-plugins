@@ -34,7 +34,7 @@ export const diffFileSchema = z.object({
   status: z.enum(["added", "modified", "deleted", "renamed", "untracked"]),
   additions: z.number().int(),
   deletions: z.number().int(),
-  content: z.enum(["text", "binary", "too_large"]),
+  content: z.enum(["text", "binary", "too_large", "truncated"]),
   hunks: z.array(diffHunkSchema),
 });
 export type DiffFile = z.infer<typeof diffFileSchema>;
@@ -145,6 +145,7 @@ export const createThreadRpc = defineRpc({
     anchor: anchorSchema,
     prompt: z.string().trim().min(1),
     mainAgentId: z.string().nullable(),
+    mode: modeSchema.optional(),
   }),
   output: z.object({ threadId: z.string() }),
 });

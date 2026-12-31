@@ -105,3 +105,33 @@ export function buildTree(
   }
   return roots.map(aggregateAndSort).sort(compareNodes).map(compact);
 }
+
+export type TreeRow =
+  | { kind: "folder"; key: string; depth: number; open: boolean; node: FolderNode }
+  | { kind: "file"; key: string; depth: number; node: FileNode };
+
+export function flattenTree(nodes: TreeNode[], collapsed: ReadonlySet<string>): TreeRow[] {
+  const rows: TreeRow[] = [];
+  const visit = (list: TreeNode[], depth: number) => {
+    for (const node of list) {
+      if (node.kind === "file") {
+        rows.push({ kind: "file", key: `file:${node.path}`, depth, node });
+        continue;
+      }
+      const open = !collapsed.has(node.path);
+      rows.push({ kind: "folder", key: `folder:${node.path}`, depth, open, node });
+      if (open) visit(node.children, depth + 1);
+    }
+  };
+  visit(nodes, 0);
+  return rows;
+}
+
+/** Puts the diff in the order the tree lists it. */
+export function sortFilesLikeTree(files: DiffFile[]): DiffFile[] {
+  const sorted: DiffFile[] = [];
+  for (const row of flattenTree(buildTree(files, {}, "", false), new Set())) {
+    if (row.kind === "file") sorted.push(row.node.file);
+  }
+  return sorted;
+}

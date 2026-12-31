@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DiffFile, DiffLine } from "../../shared/contracts.js";
-import { buildRows } from "./rows.js";
-import type { ViewerRow } from "./rows.js";
+import { buildDocumentRows, buildRows, fileHeaderIndices } from "./rows.js";
+import type { DocumentRow, ViewerRow } from "./rows.js";
 import { adjustSelection, selectLine } from "./selection.js";
 
 function line(type: DiffLine["type"], oldLine: number | null, newLine: number | null, text: string): DiffLine {
@@ -263,7 +263,13 @@ test("selection click, extend and tap", () => {
   const tapped = selectLine(first, { path: "a.ts", side: "new", line: 8 }, "tap");
   assert.deepEqual(tapped, { path: "a.ts", side: "new", from: 5, to: 8, anchor: 5 });
   const thirdTap = selectLine(tapped, { path: "a.ts", side: "new", line: 20 }, "tap");
-  assert.deepEqual(thirdTap, { path: "a.ts", side: "new", from: 20, to: 20, anchor: 20 });
+  assert.deepEqual(thirdTap, { path: "a.ts", side: "new", from: 5, to: 20, anchor: 5 });
+  const shrinkTap = selectLine(thirdTap, { path: "a.ts", side: "new", line: 3 }, "tap");
+  assert.deepEqual(shrinkTap, { path: "a.ts", side: "new", from: 3, to: 5, anchor: 5 });
+  const backToSingle = selectLine(shrinkTap, { path: "a.ts", side: "new", line: 5 }, "tap");
+  assert.deepEqual(backToSingle, { path: "a.ts", side: "new", from: 5, to: 5, anchor: 5 });
+  const toggledOff = selectLine(backToSingle, { path: "a.ts", side: "new", line: 5 }, "tap");
+  assert.equal(toggledOff, null);
   const tapNewFile = selectLine(tapped, { path: "b.ts", side: "new", line: 1 }, "tap");
   assert.deepEqual(tapNewFile, { path: "b.ts", side: "new", from: 1, to: 1, anchor: 1 });
 });
@@ -283,6 +289,7 @@ test("selection drag retains anchor when shrinking back up or down", () => {
 test("adjustSelection expands and shrinks start and end across available lines", () => {
   const lines = [12, 10, 11, 15, 10];
   let sel = selectLine(null, { path: "a.ts", side: "new", line: 11 }, "click");
+  assert.ok(sel);
   sel = adjustSelection(sel, lines, "start", -1);
   assert.equal(sel.from, 10);
   assert.equal(sel.to, 11);
@@ -309,4 +316,160 @@ test("adjustSelection expands and shrinks start and end across available lines",
   assert.deepEqual(adjustSelection(sel, lines, "start", 1), sel);
   assert.deepEqual(adjustSelection(sel, lines, "end", -1), sel);
   assert.deepEqual(adjustSelection(sel, [], "end", 1), sel);
+});
+
+test("pre-hunk expanded lines render in ascending order with expand row above them", () => {
+  const file = makeFile({
+    hunks: [
+      { oldStart: 101, oldCount: 1, newStart: 101, newCount: 1, lines: [line("context", 101, 101, "hunk")] },
+    ],
+  });
+  const expanded: Record<number, string> = {};
+  for (let n = 71; n <= 100; n++) expanded[n] = `line ${n}`;
+  const rows = buildRows({ file, view: "unified", expanded, threads: [], selection: null });
+  assertUniqueKeys(rows);
+  assert.equal(rows[0].kind, "expand");
+  if (rows[0].kind === "expand") {
+    assert.equal(rows[0].startLine, 41);
+    assert.equal(rows[0].endLine, 70);
+  }
+  const firstExpanded = rows[1];
+  const lastExpanded = rows[30];
+  assert.equal(firstExpanded.kind, "line");
+  assert.equal(lastExpanded.kind, "line");
+  if (firstExpanded.kind === "line") assert.equal(firstExpanded.line.newLine, 71);
+  if (lastExpanded.kind === "line") assert.equal(lastExpanded.line.newLine, 100);
+  assert.equal(rows[31].kind, "hunk");
+});
+
+test("endOfFile suppresses trailing expand down row", () => {
+  const file = makeFile();
+  const withEof = buildRows({ file, view: "unified", expanded: { 13: "last" }, threads: [], selection: null, endOfFile: true });
+  assert.equal(rowsOfKind(withEof, "expand").filter((row) => row.direction === "down").length, 0);
+  const trailing = rowsOfKind(withEof, "line").filter((row) => row.key.startsWith("expanded:trailing:"));
+  assert.equal(trailing.length, 1);
+  assert.equal(trailing[0].line.newLine, 13);
+});
+
+test("split mode renders full-width line rows for added, untracked, and deleted files", () => {
+  for (const status of ["added", "untracked", "deleted"] as const) {
+    const file = makeFile({
+      status,
+      hunks: [
+        {
+          oldStart: status === "deleted" ? 1 : 0,
+          oldCount: status === "deleted" ? 2 : 0,
+          newStart: status === "deleted" ? 0 : 1,
+          newCount: status === "deleted" ? 0 : 2,
+          lines:
+            status === "deleted"
+              ? [line("remove", 1, null, "bye 1"), line("remove", 2, null, "bye 2")]
+              : [line("add", null, 1, "hi 1"), line("add", null, 2, "hi 2")],
+        },
+      ],
+    });
+    const rows = buildRows({ file, view: "split", expanded: {}, threads: [], selection: null });
+    assert.equal(rowsOfKind(rows, "split").length, 0);
+    assert.equal(rowsOfKind(rows, "line").length, 2);
+  }
+});
+
+test("buildDocumentRows handles multiple files, unique keys, collapse, outdated threads, notices, and fileHeaderIndices", () => {
+  const fileA = makeFile({ path: "src/a.ts" });
+  const fileB = makeFile({ path: "src/b.ts", status: "added" });
+  const fileC = makeFile({ path: "assets/img.png", content: "binary", hunks: [] });
+  const fileD = makeFile({ path: "big.log", content: "truncated", hunks: [] });
+  const selection = selectLine(null, { path: "src/a.ts", side: "new", line: 11 }, "click");
+
+  const rows = buildDocumentRows({
+    files: [fileA, fileB, fileC, fileD],
+    collapsedFiles: new Set(["src/b.ts"]),
+    view: "split",
+    expandedByPath: {},
+    eofByPath: { "src/a.ts": true },
+    placedThreadsByPath: {
+      "src/a.ts": [{ id: "t1", side: "new", endLine: 11 }],
+    },
+    outdatedThreadsByPath: {
+      "src/a.ts": ["old-1"],
+      "src/b.ts": ["old-2"],
+    },
+    openThreadCountsByPath: {
+      "src/a.ts": 2,
+      "src/b.ts": 1,
+    },
+    selection,
+  });
+
+  assert.equal(new Set(rows.map((row) => row.key)).size, rows.length);
+  const headers = fileHeaderIndices(rows);
+  assert.equal(headers.length, 4);
+
+  const headerA = rows[headers[0]] as Extract<DocumentRow, { kind: "file-header" }>;
+  assert.equal(headerA.path, "src/a.ts");
+  assert.equal(headerA.collapsed, false);
+  assert.equal(headerA.threadCount, 2);
+  assert.equal(headerA.outdatedCount, 1);
+
+  assert.deepEqual(rows[headers[0] + 1], {
+    kind: "outdated-thread",
+    key: "src/a.ts:outdated:old-1",
+    path: "src/a.ts",
+    threadId: "old-1",
+  });
+
+  const hunkA = rows[headers[0] + 2] as Extract<DocumentRow, { kind: "hunk" }>;
+  assert.equal(hunkA.kind, "hunk");
+  assert.deepEqual(hunkA.expandUp, { direction: "up", startLine: 1, endLine: 9 });
+
+  assert.ok(rows.some((row) => row.kind === "composer" && row.path === "src/a.ts"));
+  assert.ok(rows.some((row) => row.kind === "thread" && row.threadId === "t1"));
+  assert.equal(rows.some((row) => row.kind === "expand" && row.path === "src/a.ts" && row.direction === "down"), false);
+
+  const headerB = rows[headers[1]] as Extract<DocumentRow, { kind: "file-header" }>;
+  assert.equal(headerB.collapsed, true);
+  assert.equal(headerB.outdatedCount, 1);
+  assert.equal(headers[2], headers[1] + 1);
+
+  assert.deepEqual(rows[headers[2] + 1], {
+    kind: "file-notice",
+    key: "assets/img.png:notice",
+    path: "assets/img.png",
+    content: "binary",
+  });
+  assert.deepEqual(rows[headers[3] + 1], {
+    kind: "file-notice",
+    key: "big.log:notice",
+    path: "big.log",
+    content: "truncated",
+  });
+});
+
+test("buildDocumentRows puts expand row above revealed pre-hunk lines instead of on hunk", () => {
+  const file = makeFile({
+    path: "src/long.ts",
+    hunks: [
+      { oldStart: 101, oldCount: 1, newStart: 101, newCount: 1, lines: [line("context", 101, 101, "h")] },
+    ],
+  });
+  const expanded: Record<number, string> = {};
+  for (let n = 71; n <= 100; n++) expanded[n] = `l${n}`;
+  const rows = buildDocumentRows({
+    files: [file],
+    collapsedFiles: new Set(),
+    view: "unified",
+    expandedByPath: { "src/long.ts": expanded },
+    eofByPath: { "src/long.ts": true },
+    placedThreadsByPath: {},
+    outdatedThreadsByPath: {},
+    openThreadCountsByPath: {},
+    selection: null,
+  });
+
+  assert.equal(rows[1].kind, "expand");
+  assert.equal(rows[2].kind, "line");
+  assert.equal(rows[31].kind, "line");
+  const hunk = rows[32] as Extract<DocumentRow, { kind: "hunk" }>;
+  assert.equal(hunk.kind, "hunk");
+  assert.equal(hunk.expandUp, undefined);
 });

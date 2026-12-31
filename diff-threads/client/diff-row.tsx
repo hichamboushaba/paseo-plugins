@@ -1,298 +1,286 @@
-import { useRef } from "react";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { memo, useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { DiffLine, LineSide } from "../shared/contracts.js";
-import { type Span, highlightLine } from "./models/highlight.js";
-import type { ViewerRow } from "./models/rows.js";
-import type { Selection } from "./models/selection.js";
-import { type Palette, palette, type PluginTheme } from "./theme.js";
-import { isShiftEvent, useWebGutterDrag, webNoSelectStyle } from "./web.js";
+import { highlightLine } from "./models/highlight.js";
+import { type DocumentRow, sameCodeRow } from "./models/rows.js";
+import type { Palette } from "./theme.js";
+import { codeTextStyle, gutterProps, hoverProps, noSelectStyle } from "./web.js";
 
-export type ExpandRow = Extract<ViewerRow, { kind: "expand" }>;
-export type LineHow = "click" | "extend" | "tap";
-export type LinePress = (side: LineSide, line: number, how: LineHow) => void;
+export type CodeRow = Extract<DocumentRow, { kind: "hunk" | "expand" | "line" | "split" }>;
 
-type LineRow = Extract<ViewerRow, { kind: "line" }>;
-type SplitRow = Extract<ViewerRow, { kind: "split" }>;
+export interface LineTarget {
+  path: string;
+  line: DiffLine;
+  side: LineSide;
+}
+
+/** Must keep the same functions between renders, or every visible row renders again. */
+export interface RowHandlers {
+  onMousePress(target: LineTarget, shift: boolean): void;
+  onMouseEnter(target: LineTarget): void;
+  onTap(target: LineTarget): void;
+  onExpand(path: string, startLine: number, endLine: number): void;
+}
+
+export interface DiffRowProps {
+  row: CodeRow;
+  p: Palette;
+  narrow: boolean;
+  touch: boolean;
+  selectedLeft: boolean;
+  selectedRight: boolean;
+  handlers: RowHandlers;
+}
 
 const IS_WEB = Platform.OS === "web";
+const MARKER: Record<DiffLine["type"], string> = { add: "+", remove: "−", context: " " };
+const MARKER_WIDTH = 14;
+const CODE_PADDING_RIGHT = 8;
+const NUMBER_WIDTH = 36;
 
-const MARKER: Record<DiffLine["type"], string> = { add: "+", remove: "-", context: " " };
+/** Width taken by everything except code, so row heights can be estimated before rendering. */
+export function codeInset(numbers: 1 | 2): number {
+  return numbers * NUMBER_WIDTH + 8 + MARKER_WIDTH + CODE_PADDING_RIGHT + 2;
+}
 
-export function DiffRow({
-  row,
-  path,
-  theme,
-  selection,
-  compactGutter = false,
-  onSelectLine,
-  onExpand,
-  onDragStateChange,
-}: {
-  row: ViewerRow;
-  path: string;
-  theme: PluginTheme;
-  selection: Selection | null;
-  compactGutter?: boolean;
-  onSelectLine: LinePress;
-  onExpand(row: ExpandRow): void;
-  onDragStateChange?: (dragging: boolean) => void;
-}) {
-  const p = palette(theme);
+export const DiffRow = memo(DiffRowView, (previous, next) => {
+  return (
+    previous.p === next.p &&
+    previous.narrow === next.narrow &&
+    previous.touch === next.touch &&
+    previous.selectedLeft === next.selectedLeft &&
+    previous.selectedRight === next.selectedRight &&
+    previous.handlers === next.handlers &&
+    sameCodeRow(previous.row, next.row)
+  );
+});
+
+function DiffRowView({ row, p, narrow, touch, selectedLeft, selectedRight, handlers }: DiffRowProps) {
   switch (row.kind) {
     case "hunk":
-      return (
-        <View style={{ backgroundColor: p.hunkBg, paddingHorizontal: 12, paddingVertical: 4 }}>
-          <Text style={{ fontFamily: p.mono, fontSize: p.fontSize.code, color: p.infoText }}>{row.label}</Text>
-        </View>
-      );
+      return <HunkBar row={row} p={p} touch={touch} handlers={handlers} />;
     case "expand":
-      return <ExpandPill row={row} p={p} onExpand={onExpand} />;
+      return (
+        <ExpandButton
+          direction={row.direction}
+          startLine={row.startLine}
+          endLine={row.endLine}
+          path={row.path}
+          p={p}
+          touch={touch}
+          handlers={handlers}
+        />
+      );
     case "line":
       return (
-        <UnifiedLine
-          row={row}
-          path={path}
+        <CodeCell
+          path={row.path}
+          line={row.line}
+          side={row.line.newLine === null ? "old" : "new"}
+          numbers={narrow ? [row.line.newLine ?? row.line.oldLine] : [row.line.oldLine, row.line.newLine]}
+          changed={row.changed}
+          selected={selectedLeft || selectedRight}
           p={p}
-          selection={selection}
-          compactGutter={compactGutter}
-          onSelectLine={onSelectLine}
-          onDragStateChange={onDragStateChange}
+          handlers={handlers}
         />
       );
     case "split":
       return (
-        <SplitLine
-          row={row}
-          path={path}
-          p={p}
-          selection={selection}
-          onSelectLine={onSelectLine}
-          onDragStateChange={onDragStateChange}
-        />
+        <View style={{ flexDirection: "row", minWidth: 0 }}>
+          <SplitHalf row={row} side="old" selected={selectedLeft} p={p} handlers={handlers} />
+          <View style={{ width: 1, backgroundColor: p.border }} />
+          <SplitHalf row={row} side="new" selected={selectedRight} p={p} handlers={handlers} />
+        </View>
       );
-    default:
-      return null;
   }
 }
 
-function ExpandPill({ row, p, onExpand }: { row: ExpandRow; p: Palette; onExpand(row: ExpandRow): void }) {
-  const count = row.endLine - row.startLine + 1;
-  const arrow = row.direction === "up" ? "↑" : "↓";
-  const press = () => onExpand(row);
+function HunkBar({
+  row,
+  p,
+  touch,
+  handlers,
+}: {
+  row: Extract<CodeRow, { kind: "hunk" }>;
+  p: Palette;
+  touch: boolean;
+  handlers: RowHandlers;
+}) {
+  const { expandUp } = row;
+  const label = (
+    <Text
+      numberOfLines={1}
+      style={{ flex: 1, minWidth: 0, fontFamily: p.mono, fontSize: p.fontSize.code, color: p.foregroundMuted }}
+    >
+      {row.label}
+    </Text>
+  );
+  const style = {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: 8,
+    minHeight: touch ? 44 : 28,
+    paddingHorizontal: 12,
+    backgroundColor: p.hunkBg,
+  };
+  if (expandUp === undefined) return <View style={style}>{label}</View>;
+  const count = expandUp.endLine - expandUp.startLine + 1;
   return (
     <Pressable
       accessibilityRole="button"
-      onPress={press}
-      style={{ alignItems: "center", paddingVertical: 6, backgroundColor: p.surface1 }}
+      accessibilityLabel={`Show ${count} more lines above`}
+      onPress={() => handlers.onExpand(row.path, expandUp.startLine, expandUp.endLine)}
+      style={({ pressed }) => [style, { opacity: pressed ? 0.7 : 1 }]}
     >
-      <Text style={{ color: p.accent, fontSize: p.fontSize.xs }}>{`${arrow} Show ${count} more lines`}</Text>
+      <Icon name="ArrowUp" size={14} color={p.infoText} />
+      <Text style={{ color: p.infoText, fontSize: p.fontSize.sm }}>{`Show ${count} lines`}</Text>
+      {label}
     </Pressable>
   );
 }
 
-function UnifiedLine({
-  row,
+function ExpandButton({
+  direction,
+  startLine,
+  endLine,
   path,
   p,
-  selection,
-  compactGutter,
-  onSelectLine,
-  onDragStateChange,
+  touch,
+  handlers,
 }: {
-  row: LineRow;
+  direction: "up" | "down";
+  startLine: number;
+  endLine: number;
   path: string;
   p: Palette;
-  selection: Selection | null;
-  compactGutter: boolean;
-  onSelectLine: LinePress;
-  onDragStateChange?: (dragging: boolean) => void;
+  touch: boolean;
+  handlers: RowHandlers;
 }) {
-  const defaultSide: LineSide = row.line.newLine === null ? "old" : "new";
-  const hasBoth = row.line.oldLine !== null && row.line.newLine !== null;
-  const preferOld =
-    selection !== null && selection.path === path && selection.side === "old" && row.line.oldLine !== null;
-  const activeSide: LineSide = preferOld ? "old" : defaultSide;
-  const altSide: LineSide | undefined = hasBoth ? (defaultSide === "old" ? "new" : "old") : undefined;
+  // Below the last hunk the file may end before the range does, so no count there.
+  const label = direction === "up" ? `Show ${endLine - startLine + 1} lines` : "Show more lines";
   return (
-    <View style={{ flexDirection: "row", minWidth: 0 }}>
-      <CodeCell
-        line={row.line}
-        side={defaultSide}
-        extendSide={activeSide}
-        altSide={altSide}
-        numbers={compactGutter ? "compact" : "both"}
-        changed={row.changed}
-        path={path}
-        p={p}
-        selected={isSelected(selection, path, activeSide, numberOf(row.line, activeSide))}
-        onSelectLine={onSelectLine}
-        onDragStateChange={onDragStateChange}
-      />
-    </View>
-  );
-}
-
-function SplitLine({
-  row,
-  path,
-  p,
-  selection,
-  onSelectLine,
-  onDragStateChange,
-}: {
-  row: SplitRow;
-  path: string;
-  p: Palette;
-  selection: Selection | null;
-  onSelectLine: LinePress;
-  onDragStateChange?: (dragging: boolean) => void;
-}) {
-  return (
-    <View style={{ flexDirection: "row", minWidth: 0 }}>
-      <SplitHalf
-        line={row.left}
-        side="old"
-        changed={row.leftChanged}
-        path={path}
-        p={p}
-        selection={selection}
-        onSelectLine={onSelectLine}
-        onDragStateChange={onDragStateChange}
-      />
-      <View style={{ width: 1, backgroundColor: p.border }} />
-      <SplitHalf
-        line={row.right}
-        side="new"
-        changed={row.rightChanged}
-        path={path}
-        p={p}
-        selection={selection}
-        onSelectLine={onSelectLine}
-        onDragStateChange={onDragStateChange}
-      />
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => handlers.onExpand(path, startLine, endLine)}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: touch ? 44 : 28,
+        paddingHorizontal: 12,
+        backgroundColor: p.hunkBg,
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <Icon name={direction === "up" ? "ArrowUp" : "ArrowDown"} size={14} color={p.infoText} />
+      <Text style={{ color: p.infoText, fontSize: p.fontSize.sm }}>{label}</Text>
+    </Pressable>
   );
 }
 
 function SplitHalf({
-  line,
+  row,
   side,
-  changed,
-  path,
+  selected,
   p,
-  selection,
-  onSelectLine,
-  onDragStateChange,
+  handlers,
 }: {
-  line: DiffLine | null;
+  row: Extract<CodeRow, { kind: "split" }>;
   side: LineSide;
-  changed: [number, number][];
-  path: string;
+  selected: boolean;
   p: Palette;
-  selection: Selection | null;
-  onSelectLine: LinePress;
-  onDragStateChange?: (dragging: boolean) => void;
+  handlers: RowHandlers;
 }) {
-  if (line === null) return <View style={{ flex: 1, minWidth: 0, backgroundColor: p.codeBg }} />;
+  const line = side === "old" ? row.left : row.right;
+  if (line === null) return <View style={{ flex: 1, minWidth: 0, backgroundColor: p.surface1 }} />;
   return (
     <CodeCell
+      path={row.path}
       line={line}
       side={side}
-      extendSide={side}
-      numbers="single"
-      changed={changed}
-      path={path}
+      numbers={[side === "old" ? line.oldLine : line.newLine]}
+      changed={side === "old" ? row.leftChanged : row.rightChanged}
+      selected={selected}
       p={p}
-      selected={isSelected(selection, path, side, numberOf(line, side))}
-      onSelectLine={onSelectLine}
-      onDragStateChange={onDragStateChange}
+      handlers={handlers}
     />
   );
 }
 
 function CodeCell({
+  path,
   line,
   side,
-  extendSide,
-  altSide,
   numbers,
   changed,
-  path,
-  p,
   selected,
-  onSelectLine,
-  onDragStateChange,
+  p,
+  handlers,
 }: {
+  path: string;
   line: DiffLine;
   side: LineSide;
-  extendSide: LineSide;
-  altSide?: LineSide;
-  numbers: "both" | "compact" | "single";
+  numbers: (number | null)[];
   changed: [number, number][];
-  path: string;
-  p: Palette;
   selected: boolean;
-  onSelectLine: LinePress;
-  onDragStateChange?: (dragging: boolean) => void;
+  p: Palette;
+  handlers: RowHandlers;
 }) {
-  const gutterRef = useRef<View | null>(null);
-  const rowRef = useRef<View | null>(null);
-  const press = (how: LineHow, overrideSide?: LineSide) => {
-    const targetSide = overrideSide ?? (how === "extend" ? extendSide : side);
-    const targetLine = numberOf(line, targetSide);
-    if (targetLine !== null) onSelectLine(targetSide, targetLine, how);
-  };
+  const [hovered, setHovered] = useState(false);
+  const spans = useMemo(() => highlightLine(line.text, path, changed), [line.text, path, changed]);
+  const target: LineTarget = { path, line, side };
+  const codeFont = { fontFamily: p.mono, fontSize: p.fontSize.code, lineHeight: p.codeLineHeight };
 
-  useWebGutterDrag(gutterRef, {
-    path,
-    side,
-    altSide,
-    rowRef,
-    onDragStart: (event) => {
-      onDragStateChange?.(true);
-      press(isShiftEvent(event) ? "extend" : "click");
-    },
-    onDragMove: (dragSide) => press("extend", dragSide),
-    onDragEnd: () => onDragStateChange?.(false),
-  });
-
-  const shown =
-    numbers === "both"
-      ? [line.oldLine, line.newLine]
-      : numbers === "compact"
-        ? [line.newLine ?? line.oldLine]
-        : [numberOf(line, side)];
-  const colMinWidth = numbers === "compact" ? 28 : numbers === "single" ? 30 : 34;
-  const spans = highlightLine(line.text, path, changed);
-  const gutterStyle = {
-    flexDirection: "row" as const,
-    flexShrink: 0,
-    gap: numbers === "both" ? 6 : 0,
-    paddingHorizontal: numbers === "compact" ? 4 : 6,
-    paddingVertical: 2,
-    backgroundColor: "transparent",
-    ...webNoSelectStyle(),
-  };
-  const gutterNumbers = shown.map((value, index) => (
-    <Text
-      key={index}
-      style={{
-        minWidth: colMinWidth,
-        textAlign: "right",
-        color: selected ? p.foreground : p.foregroundMuted,
-        fontFamily: p.mono,
-        fontSize: p.fontSize.code,
-        lineHeight: 18,
-        fontVariant: ["tabular-nums"],
-      }}
-    >
-      {value === null ? "" : String(value)}
-    </Text>
-  ));
+  const gutter = (
+    <>
+      {numbers.map((value, index) => (
+        <Text
+          key={index}
+          style={{
+            ...codeFont,
+            width: NUMBER_WIDTH,
+            textAlign: "right",
+            color: selected ? p.foreground : p.foregroundMuted,
+            fontVariant: ["tabular-nums"],
+          }}
+        >
+          {value ?? ""}
+        </Text>
+      ))}
+      <Text style={{ ...codeFont, width: MARKER_WIDTH, marginLeft: 8, color: markerColor(line.type, p) }}>
+        {MARKER[line.type]}
+      </Text>
+      {hovered ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 1,
+            left: 2,
+            width: 18,
+            height: 18,
+            borderRadius: 4,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: p.accent,
+          }}
+        >
+          <Icon name="Plus" size={13} color={p.accentForeground} />
+        </View>
+      ) : null}
+    </>
+  );
+  const gutterStyle = { flexDirection: "row" as const, flexShrink: 0, paddingVertical: 1, ...noSelectStyle() };
 
   return (
     <View
-      ref={rowRef}
+      {...hoverProps(
+        () => {
+          setHovered(true);
+          handlers.onMouseEnter(target);
+        },
+        () => setHovered(false),
+      )}
       style={{
         flex: 1,
         minWidth: 0,
@@ -303,113 +291,63 @@ function CodeCell({
       }}
     >
       {IS_WEB ? (
-        <View ref={gutterRef} style={gutterStyle}>
-          {gutterNumbers}
+        <View
+          {...gutterProps(
+            (shift) => handlers.onMousePress(target, shift),
+            () => handlers.onTap(target),
+          )}
+          style={gutterStyle}
+        >
+          {gutter}
         </View>
       ) : (
-        <Pressable onPress={() => press("tap")} style={gutterStyle}>
-          {gutterNumbers}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Select line ${side === "old" ? line.oldLine : line.newLine}`}
+          onPress={() => handlers.onTap(target)}
+          style={gutterStyle}
+        >
+          {gutter}
         </Pressable>
       )}
-      <Pressable
-        onPress={(event) => press(IS_WEB ? (isShiftEvent(event) ? "extend" : "click") : "tap")}
+      <Text
         style={{
+          ...codeFont,
           flex: 1,
           minWidth: 0,
-          flexDirection: "row",
-          paddingRight: numbers === "compact" ? 6 : 12,
-          paddingVertical: 2,
+          paddingRight: CODE_PADDING_RIGHT,
+          paddingVertical: 1,
+          color: p.foreground,
+          ...codeTextStyle(),
         }}
       >
-        <Text
-          style={{
-            width: 14,
-            flexShrink: 0,
-            color: markerColor(line.type, p),
-            fontFamily: p.mono,
-            fontSize: p.fontSize.code,
-            lineHeight: 18,
-          }}
-        >
-          {MARKER[line.type]}
-        </Text>
-        <Text
-          style={{
-            flex: 1,
-            flexShrink: 1,
-            minWidth: 0,
-            fontFamily: p.mono,
-            fontSize: p.fontSize.code,
-            lineHeight: 18,
-            color: p.foreground,
-          }}
-        >
-          {spans.map((span, index) => (
-            <SpanText key={index} span={span} type={line.type} p={p} />
-          ))}
-        </Text>
-      </Pressable>
+        {spans.map((span, index) => (
+          <Text
+            key={index}
+            style={{
+              color: p.syn[span.kind],
+              backgroundColor: span.changed ? wordBackground(line.type, p) : undefined,
+            }}
+          >
+            {span.text}
+          </Text>
+        ))}
+      </Text>
     </View>
   );
 }
 
-function SpanText({ span, type, p }: { span: Span; type: DiffLine["type"]; p: Palette }) {
-  return (
-    <Text
-      style={{
-        color: p.syn[span.kind],
-        backgroundColor: span.changed ? wordBackground(type, p) : undefined,
-      }}
-    >
-      {span.text}
-    </Text>
-  );
-}
-
-function numberOf(line: DiffLine, side: LineSide): number | null {
-  return side === "old" ? line.oldLine : line.newLine;
-}
-
-function isSelected(selection: Selection | null, path: string, side: LineSide, lineNo: number | null): boolean {
-  return (
-    selection !== null &&
-    lineNo !== null &&
-    selection.path === path &&
-    selection.side === side &&
-    lineNo >= selection.from &&
-    lineNo <= selection.to
-  );
-}
-
-function rowBackground(type: DiffLine["type"], p: Palette): string {
-  switch (type) {
-    case "add":
-      return p.addBg;
-    case "remove":
-      return p.delBg;
-    case "context":
-      return "transparent";
-  }
+export function rowBackground(type: DiffLine["type"], p: Palette): string {
+  if (type === "add") return p.addBg;
+  return type === "remove" ? p.delBg : "transparent";
 }
 
 function wordBackground(type: DiffLine["type"], p: Palette): string | undefined {
-  switch (type) {
-    case "add":
-      return p.addWord;
-    case "remove":
-      return p.delWord;
-    case "context":
-      return undefined;
-  }
+  if (type === "add") return p.addWord;
+  return type === "remove" ? p.delWord : undefined;
 }
 
-function markerColor(type: DiffLine["type"], p: Palette): string {
-  switch (type) {
-    case "add":
-      return p.statusSuccess;
-    case "remove":
-      return p.statusDanger;
-    case "context":
-      return p.foregroundMuted;
-  }
+export function markerColor(type: DiffLine["type"], p: Palette): string {
+  if (type === "add") return p.statusSuccess;
+  return type === "remove" ? p.statusDanger : p.foregroundMuted;
 }

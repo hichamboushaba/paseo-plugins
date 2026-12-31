@@ -217,7 +217,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
   });
 
   server.handle(createThreadRpc, async (input, context) => {
-    await requireWorkspace(context.paseo, input.workspaceId);
+    const { directory } = await requireWorkspace(context.paseo, input.workspaceId);
     const snapshot = await context.paseo.providers.snapshot();
 
     let provider: string;
@@ -269,6 +269,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       throw new Error(`No model available for provider: ${provider}`);
     }
 
+    const mode: ThreadMode = input.mode ?? "ask";
     const launch = pickLaunch(providerEntry ?? { provider });
     const ctx = input.mainAgentId
       ? await readContext(context.paseo, input.mainAgentId)
@@ -276,12 +277,31 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
     const attachments: TextAttachment[] = [
       ...(ctx.attachment ? [ctx.attachment] : []),
       buildAnchorAttachment(input.anchor),
-      modeAttachment("ask"),
+      modeAttachment(mode),
     ];
 
     const threadId = randomUUID();
     const agentId = randomUUID();
     const title = deriveTitle(input.prompt);
+
+    if (mode === "edit") {
+      const repo = await findRepo(directory);
+      if (!repo) {
+        throw new Error("This workspace is not a Git repository.");
+      }
+      const blocked = await getEditBlockReason(context.paseo, repo.root, threadId);
+      if (blocked) {
+        throw new Error(blocked);
+      }
+      const baseline = await captureBaseline(repo);
+      activeEdits.set(agentId, {
+        threadId,
+        root: repo.root,
+        baseline,
+        mixed: false,
+      });
+    }
+
     const stored: StoredThread = {
       id: threadId,
       workspaceId: input.workspaceId,
@@ -290,7 +310,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       model,
       title,
       status: "open",
-      mode: "ask",
+      mode,
       anchor: input.anchor,
       mainAgentId: input.mainAgentId,
       createdAt: new Date().toISOString(),
@@ -300,7 +320,12 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
     };
 
     // Persist before agents.create so hooks firing during session open can look up the thread.
-    await store.put(stored);
+    try {
+      await store.put(stored);
+    } catch (error) {
+      activeEdits.delete(agentId);
+      throw error;
+    }
     try {
       await context.paseo.workspaces.ref(input.workspaceId).agents.create({
         agentId,
@@ -316,6 +341,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
         },
       });
     } catch (error) {
+      activeEdits.delete(agentId);
       await store.remove(threadId);
       throw error;
     }

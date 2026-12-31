@@ -31,7 +31,8 @@ export interface Palette {
   successTint: string;
   dangerTint: string;
   syn: Record<TokenKind, string>;
-  fontSize: { xs: number; sm: number; base: number; code: number };
+  fontSize: { sm: number; base: number; code: number };
+  codeLineHeight: number;
   mono: string;
 }
 
@@ -92,11 +93,23 @@ const MONO = Platform.select({
   default: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
 });
 
+const cache = new WeakMap<PluginTheme, Palette>();
+
+/** Cached per theme object, so memoized rows can compare palettes by reference. */
 export function palette(theme: PluginTheme): Palette {
+  let value = cache.get(theme);
+  if (value === undefined) {
+    value = buildPalette(theme);
+    cache.set(theme, value);
+  }
+  return value;
+}
+
+function buildPalette(theme: PluginTheme): Palette {
   const isLight = theme.appearance === "light";
   const tints = isLight ? LIGHT : DARK;
   const colors = theme.colors;
-  const sm = theme.fontSize?.sm ?? 13;
+  const code = theme.fontSize?.code ?? 12;
   return {
     isLight,
     surface0: colors.surface0,
@@ -125,11 +138,11 @@ export function palette(theme: PluginTheme): Palette {
     dangerTint: tints.dangerTint,
     syn: { plain: colors.foreground, ...tints.syn },
     fontSize: {
-      xs: Math.max(11, sm - 1),
-      sm,
+      sm: theme.fontSize?.sm ?? 12,
       base: theme.fontSize?.base ?? 14,
-      code: theme.fontSize?.code ?? 12,
+      code,
     },
+    codeLineHeight: Math.round(code * 1.5),
     mono: MONO ?? "monospace",
   };
 }

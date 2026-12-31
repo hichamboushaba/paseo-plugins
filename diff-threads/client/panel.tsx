@@ -1,59 +1,65 @@
-import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import {
-  type PluginComposer,
   type PluginWorkspacePanelProps,
   useAgent,
   useAgents,
   useComposers,
   usePaseo,
   useRpc,
-  useSubscription,
   useTabState,
   useWorkspace,
 } from "@getpaseo/plugin/client";
-import { AgentChat, Loading, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { View } from "react-native";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import { formatLines, placeThread, scopeLabel, sideLines } from "../shared/anchor.js";
 import {
+  type DiffFile,
   type DiffScope,
-  expandContextRpc,
-  getDiffRpc,
-  listThreadsRpc,
+  type EditSummary,
   type LineSide,
+  listThreadsRpc,
   scopeSchema,
+  type ThreadMode,
   type ThreadView,
-  watchSubscription,
 } from "../shared/contracts.js";
 import { Composer } from "./composer.js";
-import type { ExpandRow, LineHow } from "./diff-row.js";
-import { DiffViewer, type DiffViewerHandle, SPLIT_MIN_WIDTH } from "./diff-viewer.js";
+import type { RowHandlers } from "./diff-row.js";
+import { DiffViewer, type JumpTarget } from "./diff-viewer.js";
 import { FileTree } from "./file-tree.js";
-import type { ChatMessage } from "./models/chat.js";
-import { adjustSelection, selectLine, type Selection } from "./models/selection.js";
-import { InlineNotice, PillButton } from "./parts.js";
+import { defaultCollapsedFiles, filterFilesByFolder } from "./models/format.js";
+import { buildDocumentRows } from "./models/rows.js";
+import { type Selection, selectDiffLine } from "./models/selection.js";
+import { threadsAttention } from "./models/thread-status.js";
+import { IconButton, InlineNotice, PillButton } from "./parts.js";
 import { SendModal, type SendTarget } from "./send-modal.js";
-import { palette } from "./theme.js";
-import { ThreadCard } from "./thread-card.js";
-import { ThreadJumper } from "./thread-jumper.js";
-import { CommitStrip, TopBar } from "./top-bar.js";
+import { palette, type PluginTheme } from "./theme.js";
+import { FullChatSheet, InlineThread, type ThreadLines, ThreadPill, ThreadSheet } from "./thread-card.js";
+import type { ThreadHost } from "./thread-conversation.js";
+import { JUMPER_WIDTH, type JumperThread, ThreadJumper } from "./thread-jumper.js";
+import { TopBar } from "./top-bar.js";
+import { errorText, scopeKeyOf, useDiff } from "./use-diff.js";
+import { trackDragEnd } from "./web.js";
 
-const TREE_WIDTH = 220;
-const SIDE_BY_SIDE_MIN_WIDTH = 840;
-const JUMPER_MODAL_MAX_WIDTH = 980;
-const NO_EXPANSION: Record<number, string> = {};
+const SIDEBAR_WIDTH = 240;
+const OVERLAY_WIDTH = 300;
+const SPLIT_MIN_WIDTH = 800;
+/** Narrowest code area worth docking the sidebar next to; below it the sidebar floats over the code. */
+const UNIFIED_CODE_WIDTH = 640;
+const NO_THREADS: ThreadView[] = [];
 
 const panelStateSchema = z.object({
   scope: scopeSchema,
   view: z.enum(["unified", "split"]),
   flatTree: z.boolean(),
-  treeCollapsed: z.boolean().default(false),
   collapsedFolders: z.array(z.string()),
-  selectedPath: z.string().nullable(),
   mainAgentId: z.string().nullable(),
   diffOnly: z.boolean(),
+  sidebarOpen: z.boolean().default(true),
+  folderFilter: z.string().nullable().default(null),
+  /** Files the user collapsed or expanded by hand, over the automatic default. */
+  fileOverrides: z.record(z.string(), z.boolean()).default({}),
 });
 type PanelState = z.infer<typeof panelStateSchema>;
 
@@ -61,624 +67,786 @@ const DEFAULT_STATE: PanelState = {
   scope: { kind: "uncommitted" },
   view: "unified",
   flatTree: false,
-  treeCollapsed: false,
   collapsedFolders: [],
-  selectedPath: null,
   mainAgentId: null,
   diffOnly: false,
+  sidebarOpen: true,
+  folderFilter: null,
+  fileOverrides: {},
 };
 
-interface PlacedThreadEntry {
+interface Commenting {
+  /** The highlighted lines. */
+  current: Selection | null;
+  /** Where the inline composer sits. It stays put during a drag so rows do not move under the mouse. */
+  composer: Selection | null;
+  sheetOpen: boolean;
+}
+const NOT_COMMENTING: Commenting = { current: null, composer: null, sheetOpen: false };
+
+interface PlacedThread {
   thread: ThreadView;
-  startLine: number;
-  endLine: number;
-  movedFrom: string | null;
+  file: DiffFile | null;
+  group: JumperThread["group"];
+  lines: ThreadLines;
 }
 
-interface MainAgentInfo {
-  agent: PluginAgentSnapshot | null;
-  composer: PluginComposer | null;
+function selectedText(selection: Selection, file: DiffFile, expanded: Record<number, string> | undefined): string {
+  return sideLines(file, selection.side, expanded)
+    .filter((entry) => entry.line >= selection.from && entry.line <= selection.to)
+    .map((entry) => entry.text)
+    .join("\n");
 }
 
-export function DiffThreadsPanel(props: PluginWorkspacePanelProps<{ threadId?: string }>) {
-  const { workspaceId, tab } = props;
-  const [persisted, setPersisted] = useTabState(tab, panelStateSchema, DEFAULT_STATE);
-  const agents = useAgents({
-    where: (agent) => agent.workspaceId === workspaceId && !agent.background && agent.status !== "closed",
-    orderBy: ["lastActivityAt", "desc"],
-  });
-  const agentIds = agents.map((ref) => ref.id);
-  const autoAgentId = agentIds[0] ?? null;
-  const mainAgentId = persisted.diffOnly
-    ? null
-    : persisted.mainAgentId !== null && agentIds.includes(persisted.mainAgentId)
-      ? persisted.mainAgentId
-      : autoAgentId;
-
-  if (mainAgentId === null) {
-    return (
-      <DiffThreadsBody
-        {...props}
-        persisted={persisted}
-        setPersisted={setPersisted}
-        agentIds={agentIds}
-        mainAgentId={null}
-        mainAgent={null}
-        mainComposer={null}
-      />
-    );
-  }
-
-  return (
-    <MainAgentReader agentId={mainAgentId}>
-      {({ agent, composer }) => (
-        <DiffThreadsBody
-          {...props}
-          persisted={persisted}
-          setPersisted={setPersisted}
-          agentIds={agentIds}
-          mainAgentId={mainAgentId}
-          mainAgent={agent}
-          mainComposer={composer}
-        />
-      )}
-    </MainAgentReader>
-  );
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function MainAgentReader({
-  agentId,
-  children,
-}: {
-  agentId: string;
-  children(info: MainAgentInfo): ReactNode;
-}) {
-  const agent = useAgent(agentId);
-  const composers = useComposers({ agentId });
-  return <>{children({ agent, composer: composers[0] ?? null })}</>;
-}
-
-function DiffThreadsBody({
+export function DiffThreadsPanel({
   workspaceId,
   tab,
   params,
   revision,
   layout,
   theme,
-  navigation,
-  persisted,
-  setPersisted,
-  agentIds,
-  mainAgentId,
-  mainAgent,
-  mainComposer,
-}: PluginWorkspacePanelProps<{ threadId?: string }> & {
-  persisted: PanelState;
-  setPersisted(next: PanelState): void;
-  agentIds: string[];
-  mainAgentId: string | null;
-  mainAgent: PluginAgentSnapshot | null;
-  mainComposer: PluginComposer | null;
-}) {
+}: PluginWorkspacePanelProps<{ threadId?: string }>) {
   const { setTitle } = tab;
+  const { compact } = layout;
+  const p = palette(theme);
   const paseo = usePaseo();
+  const toast = useToast();
   const client = useQueryClient();
-  const getDiff = useRpc(getDiffRpc);
   const listThreads = useRpc(listThreadsRpc);
-  const expandContext = useRpc(expandContextRpc);
   const workspace = useWorkspace(workspaceId);
-  const viewerRef = useRef<DiffViewerHandle>(null);
 
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const [composerDraft, setComposerDraft] = useState("");
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [expanded, setExpanded] = useState<Record<string, Record<number, string>>>({});
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [jumperOpen, setJumperOpen] = useState(false);
-  const [sendTarget, setSendTarget] = useState<SendTarget | null>(null);
-  const [fullChatThread, setFullChatThread] = useState<ThreadView | null>(null);
-  const [pendingScrollThreadId, setPendingScrollThreadId] = useState<string | null>(null);
-  const [statusNotice, setStatusNotice] = useState<{ tone: "info" | "danger" | "success"; text: string } | null>(null);
-  const [width, setWidth] = useState(0);
-  const [diffPaneWidth, setDiffPaneWidth] = useState(0);
-  const handledParamRef = useRef<string | null>(null);
-
-  const scope = persisted.scope;
+  const [state, setState] = useTabState(tab, panelStateSchema, DEFAULT_STATE);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const patch = useCallback(
+    (change: Partial<PanelState>) => {
+      stateRef.current = { ...stateRef.current, ...change };
+      setState(stateRef.current);
+    },
+    [setState],
+  );
+  const { scope, folderFilter, fileOverrides } = state;
   const scopeKey = scopeKeyOf(scope);
-  const patch = (change: Partial<PanelState>) => setPersisted({ ...persisted, ...change });
 
-  const diffQuery = useQuery({
-    queryKey: ["diff", workspaceId, scopeKey],
-    queryFn: () => getDiff({ workspaceId, scope }),
-    placeholderData: (previous) => previous,
-  });
+  const [width, setWidth] = useState(0);
+  const [commenting, setCommenting] = useState<Commenting>(NOT_COMMENTING);
+  const [composerDraft, setComposerDraft] = useState("");
+  const [composerMode, setComposerMode] = useState<ThreadMode>("ask");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [filesOverlayOpen, setFilesOverlayOpen] = useState(false);
+  const [jumperOpen, setJumperOpen] = useState(false);
+  const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
+  const [threadSheetId, setThreadSheetId] = useState<string | null>(null);
+  const [fullChatId, setFullChatId] = useState<string | null>(null);
+  const [sendTarget, setSendTarget] = useState<SendTarget | null>(null);
+  const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
+  const [jump, setJump] = useState<{ target: JumpTarget; scopeKey: string } | null>(null);
+  const focusRequest = useRef(false);
+
+  // Which chat gives new threads their background.
+  const agentIds = useAgents({
+    where: (agent) => agent.workspaceId === workspaceId && !agent.background && agent.status !== "closed",
+    orderBy: ["lastActivityAt", "desc"],
+  }).map((ref) => ref.id);
+  const autoAgentRef = useRef<string | null>(null);
+  if (autoAgentRef.current === null || !agentIds.includes(autoAgentRef.current)) {
+    autoAgentRef.current = agentIds[0] ?? null;
+  }
+  const mainAgentId = state.diffOnly
+    ? null
+    : state.mainAgentId !== null && agentIds.includes(state.mainAgentId)
+      ? state.mainAgentId
+      : autoAgentRef.current;
+  const mainAgent = useAgent(mainAgentId ?? "");
+  const mainComposer = useComposers({ agentId: mainAgentId ?? "" })[0];
+  const mainAgentTitle = mainAgent?.title ?? mainAgent?.provider ?? "Agent";
+  const contextLabel = mainAgentId === null ? "Diff only" : mainAgentTitle;
+  const changeContext = (agentId: string | null) => patch({ diffOnly: agentId === null, mainAgentId: agentId });
+
   const threadsQuery = useQuery({
     queryKey: ["threads", workspaceId],
     queryFn: () => listThreads({ workspaceId }),
-    placeholderData: (previous) => previous,
   });
+  const threads = threadsQuery.data?.threads ?? NO_THREADS;
+  const editBlocked = threadsQuery.data?.editBlocked ?? null;
+  const refreshThreads = () => void client.invalidateQueries({ queryKey: ["threads", workspaceId] });
 
-  useSubscription(watchSubscription, { workspaceId }, (event) => {
-    void client.invalidateQueries({ queryKey: [event.changed, workspaceId] });
+  const diff = useDiff({
+    workspaceId,
+    scope,
+    threads,
+    holding: commenting.current !== null || Object.values(replyDrafts).some((text) => text.trim() !== ""),
+    onExpandError: (message) => toast.error(`Could not load more lines: ${message}`),
   });
+  const { files, expandedByPath, eofByPath } = diff;
 
   useEffect(() => {
     setTitle(`Diff · ${scopeLabel(scope)}`);
   }, [setTitle, scopeKey]);
 
-  const diff = diffQuery.data;
-  const files = diff?.files ?? [];
-  const commits = diff?.commits ?? [];
-  const allThreads = threadsQuery.data?.threads ?? [];
-  const editBlocked = threadsQuery.data?.editBlocked ?? null;
-  const activeFile = files.find((file) => file.path === persisted.selectedPath) ?? files[0] ?? null;
-
-  const threadCounts = useMemo(() => countOpenThreads(allThreads), [allThreads]);
-  const openThreadCount = useMemo(
-    () => allThreads.filter((thread) => thread.status === "open").length,
-    [allThreads],
-  );
-
-  const placedByThreadId = useMemo(() => {
-    const map = new Map<string, PlacedThreadEntry>();
-    if (activeFile === null) return map;
-    for (const thread of allThreads) {
-      if (thread.anchor.path !== activeFile.path) continue;
-      const placement = placeThread(thread.anchor, scope, files);
-      if (placement.kind === "here") {
-        map.set(thread.id, {
-          thread,
-          startLine: placement.startLine,
-          endLine: placement.endLine,
-          movedFrom: placement.movedFrom,
-        });
-      }
-    }
-    return map;
-  }, [allThreads, scope, files, activeFile]);
-
-  const viewerThreads = useMemo(() => {
-    const placed: { id: string; side: LineSide; endLine: number }[] = [];
-    for (const entry of placedByThreadId.values()) {
-      placed.push({ id: entry.thread.id, side: entry.thread.anchor.side, endLine: entry.endLine });
-    }
-    return placed;
-  }, [placedByThreadId]);
-
+  // Files
+  const visibleFiles = useMemo(() => filterFilesByFolder(files, folderFilter), [files, folderFilter]);
   useEffect(() => {
-    const paramThreadId = params.threadId;
-    if (!paramThreadId) return;
-    const token = `${revision}:${paramThreadId}`;
-    if (handledParamRef.current === token) return;
-    const target = allThreads.find((thread) => thread.id === paramThreadId);
-    if (target === undefined) return;
-    handledParamRef.current = token;
-    setCollapsed((current) => ({ ...current, [target.id]: false }));
-    setPendingScrollThreadId(target.id);
-    setPersisted({ ...persisted, scope: target.anchor.scope, selectedPath: target.anchor.path });
-  }, [params.threadId, revision, allThreads]);
+    if (folderFilter !== null && files.length > 0 && visibleFiles.length === 0) patch({ folderFilter: null });
+  }, [folderFilter, files, visibleFiles, patch]);
 
-  useEffect(() => {
-    if (pendingScrollThreadId === null) return;
-    if (!placedByThreadId.has(pendingScrollThreadId)) return;
-    const targetId = pendingScrollThreadId;
-    const handle = setTimeout(() => {
-      viewerRef.current?.scrollToThread(targetId);
-      setPendingScrollThreadId(null);
-    }, 50);
-    return () => clearTimeout(handle);
-  }, [pendingScrollThreadId, placedByThreadId]);
-
-  const p = palette(theme);
-  const mainAgentTitle = mainAgent?.title ?? mainAgent?.provider ?? "Agent";
-  const mainAgentRunning = mainAgent?.status === "running" || mainAgent?.status === "initializing";
-  const contextLabel = mainAgentId === null ? "Diff only" : mainAgentTitle;
-
-  const isNarrow = layout.compact || (width > 0 && width < SIDE_BY_SIDE_MIN_WIDTH);
-  const sideBySide = !isNarrow;
-  const showSidebar = sideBySide && !persisted.treeCollapsed;
-  const jumperAsModal = layout.compact || width < JUMPER_MODAL_MAX_WIDTH;
-  const splitAvailable = diffPaneWidth >= SPLIT_MIN_WIDTH;
-  const effectiveView = splitAvailable ? persisted.view : "unified";
-  const compactPane = diffPaneWidth > 0 ? diffPaneWidth < 520 : isNarrow;
-
-  const selectionAvailableLines = useMemo(() => {
-    if (activeFile === null || selection === null || selection.path !== activeFile.path) return [];
-    return Array.from(new Set(sideLines(activeFile, selection.side).map((entry) => entry.line))).sort(
-      (a, b) => a - b,
-    );
-  }, [activeFile, selection]);
-
-  const expansionKey = JSON.stringify([scopeKey, activeFile?.path ?? ""]);
-  const expandedLines = expanded[expansionKey] ?? NO_EXPANSION;
-
-  const invalidateThreads = (refreshDiff = false) => {
-    void client.invalidateQueries({ queryKey: ["threads", workspaceId] });
-    if (refreshDiff) {
-      void client.invalidateQueries({ queryKey: ["diff", workspaceId] });
+  // Defaults are kept from the first time a file shows up, so a file being read never folds by itself.
+  const defaultsRef = useRef<Record<string, Record<string, boolean>>>({});
+  const collapsedFiles = useMemo(() => {
+    const defaults = (defaultsRef.current[scopeKey] ??= {});
+    const automatic = defaultCollapsedFiles(files);
+    const result = new Set<string>();
+    for (const { path } of files) {
+      defaults[path] ??= automatic.has(path);
+      if (fileOverrides[path] ?? defaults[path]) result.add(path);
     }
-  };
+    return result;
+  }, [files, fileOverrides, scopeKey]);
+  const setFilesCollapsed = (paths: string[], collapsed: boolean) =>
+    patch({
+      fileOverrides: { ...stateRef.current.fileOverrides, ...Object.fromEntries(paths.map((path) => [path, collapsed])) },
+    });
+  const allCollapsed = visibleFiles.length > 0 && visibleFiles.every((file) => collapsedFiles.has(file.path));
 
-  const changeScope = (next: DiffScope) => patch({ scope: next });
-  const refresh = () => {
-    void diffQuery.refetch();
-    void threadsQuery.refetch();
+  const revealFile = (path: string) => {
+    const filter = stateRef.current.folderFilter;
+    if (filter !== null && !path.startsWith(`${filter}/`)) patch({ folderFilter: null });
+    setFilesCollapsed([path], false);
   };
-  const cycleContext = () => {
-    const order: (string | null)[] = [null, ...agentIds];
-    const next = order[(order.indexOf(mainAgentId) + 1) % order.length] ?? null;
-    setPersisted({ ...persisted, diffOnly: next === null, mainAgentId: next });
+  const requestJump = (target: JumpTarget) => setJump({ target, scopeKey: scopeKeyOf(stateRef.current.scope) });
+  const selectFile = (path: string) => {
+    revealFile(path);
+    requestJump({ path });
+    setFilesOverlayOpen(false);
   };
   const toggleFolder = (path: string) => {
-    const folded = persisted.collapsedFolders;
-    patch({
-      collapsedFolders: folded.includes(path) ? folded.filter((item) => item !== path) : [...folded, path],
-    });
-  };
-  const selectFile = (path: string) => {
-    patch({ selectedPath: path });
-    setDrawerOpen(false);
-  };
-  const selectLineHandler = (side: LineSide, line: number, how: LineHow) => {
-    if (activeFile === null) return;
-    const path = activeFile.path;
-    setSelection((current) => selectLine(current, { path, side, line }, how));
-  };
-  const adjustSelectionHandler = (edge: "start" | "end", delta: -1 | 1) => {
-    if (selectionAvailableLines.length === 0) return;
-    setSelection((current) => {
-      if (current === null) return null;
-      return adjustSelection(current, selectionAvailableLines, edge, delta);
-    });
-  };
-  const expandLines = async (row: ExpandRow) => {
-    if (activeFile === null) return;
-    const path = activeFile.path;
-    const key = JSON.stringify([scopeKey, path]);
-    const result = await expandContext({ workspaceId, scope, path, startLine: row.startLine, endLine: row.endLine });
-    setExpanded((current) => {
-      const merged: Record<number, string> = { ...current[key] };
-      for (let index = 0; index < result.lines.length; index++) {
-        merged[row.startLine + index] = result.lines[index];
-      }
-      return { ...current, [key]: merged };
-    });
+    const folded = state.collapsedFolders;
+    patch({ collapsedFolders: folded.includes(path) ? folded.filter((item) => item !== path) : [...folded, path] });
   };
 
-  const toggleCollapseThread = (threadId: string) => {
-    const thread = allThreads.find((item) => item.id === threadId);
-    const defaultCollapsed = thread?.status === "resolved";
-    setCollapsed((current) => {
-      const wasCollapsed = current[threadId] ?? defaultCollapsed;
-      return { ...current, [threadId]: !wasCollapsed };
-    });
-  };
-
-  const changeThreadDraft = (threadId: string, text: string) => {
-    setDrafts((current) => ({ ...current, [threadId]: text }));
-  };
-
-  const jumpToThread = (thread: ThreadView, switchScope: boolean) => {
-    setCollapsed((current) => ({ ...current, [thread.id]: false }));
-    setPendingScrollThreadId(thread.id);
-    if (switchScope) {
-      setPersisted({ ...persisted, scope: thread.anchor.scope, selectedPath: thread.anchor.path });
-    } else {
-      patch({ selectedPath: thread.anchor.path });
+  // Threads
+  const placedThreads = useMemo(() => {
+    const placed = new Map<string, PlacedThread>();
+    for (const thread of threads) {
+      const { path } = thread.anchor;
+      const placement = placeThread(thread.anchor, scope, files, expandedByPath);
+      placed.set(thread.id, {
+        thread,
+        file: files.find((file) => file.path === path || file.oldPath === path) ?? null,
+        group: placement.kind,
+        lines: placement.kind === "here" ? placement : null,
+      });
     }
-    if (jumperAsModal) setJumperOpen(false);
-  };
+    return placed;
+  }, [threads, scopeKey, files, expandedByPath]);
 
-  const viewInUncommitted = (path: string) => {
-    setPersisted({ ...persisted, scope: { kind: "uncommitted" }, selectedPath: path });
-  };
+  const threadsByFile = useMemo(() => {
+    const placed: Record<string, { id: string; side: LineSide; endLine: number }[]> = {};
+    const outdated: Record<string, string[]> = {};
+    const openCounts: Record<string, number> = {};
+    for (const { thread, file, group, lines } of placedThreads.values()) {
+      if (file === null || group === "other") continue;
+      const open = thread.status === "open";
+      if (lines !== null) {
+        (placed[file.path] ??= []).push({ id: thread.id, side: thread.anchor.side, endLine: lines.endLine });
+      } else if (open) {
+        (outdated[file.path] ??= []).push(thread.id);
+      }
+      if (open) openCounts[file.path] = (openCounts[file.path] ?? 0) + 1;
+    }
+    return { placed, outdated, openCounts };
+  }, [placedThreads]);
 
-  const noteEditToMainChat = (thread: ThreadView, filesLabel: string) => {
-    if (mainAgentId === null) return;
-    const note = `Edited ${filesLabel} via Diff Threads (${thread.anchor.path}:${formatLines(thread.anchor.startLine, thread.anchor.endLine)})`;
-    setStatusNotice(null);
-    if (mainComposer !== null) {
-      mainComposer.insertText(note);
-      void mainComposer
-        .focus()
-        .then(() => {
-          setStatusNotice({ tone: "success", text: "Added edit note to main chat draft." });
-        })
-        .catch((err) => {
-          setStatusNotice({ tone: "danger", text: String(err) });
-        });
+  const jumperThreads = useMemo(
+    () =>
+      [...placedThreads.values()].map(({ thread, group, lines }) => ({
+        thread,
+        group,
+        startLine: lines?.startLine ?? thread.anchor.startLine,
+        endLine: lines?.endLine ?? thread.anchor.endLine,
+      })),
+    [placedThreads],
+  );
+  const openThreadCount = threads.filter((thread) => thread.status === "open").length;
+
+  const handledParamRef = useRef<string | null>(null);
+  useEffect(() => {
+    const token = `${revision}:${params.threadId}`;
+    if (params.threadId === undefined || handledParamRef.current === token) return;
+    handledParamRef.current = token;
+    setPendingThreadId(params.threadId);
+  }, [params.threadId, revision]);
+
+  // Going to a thread can first need its scope loaded, so this runs again until the thread has a place.
+  useEffect(() => {
+    if (pendingThreadId === null || threadsQuery.data === undefined || diff.loading) return;
+    const target = placedThreads.get(pendingThreadId);
+    if (target === undefined) {
+      setPendingThreadId(null);
+      toast.error("That thread no longer exists.");
       return;
     }
-    void paseo.agents
-      .ref(mainAgentId)
-      .send(note, { activeTurnBehavior: "queue" })
-      .then(() => {
-        setStatusNotice({ tone: "success", text: "Queued edit note to main chat." });
-      })
-      .catch((err) => {
-        setStatusNotice({ tone: "danger", text: String(err) });
-      });
-  };
+    if (target.group === "other") {
+      patch({ scope: target.thread.anchor.scope });
+      return;
+    }
+    setPendingThreadId(null);
+    // Resolved outdated threads have no row in the diff.
+    if (target.file === null || (target.lines === null && target.thread.status === "resolved")) {
+      setThreadSheetId(target.thread.id);
+      return;
+    }
+    revealFile(target.file.path);
+    if (!compact) setExpandedThreadId(target.thread.id);
+    requestJump({ threadId: target.thread.id });
+  }, [pendingThreadId, placedThreads, threadsQuery.data, diff.loading]);
 
-  const renderThread = (threadId: string) => {
-    const entry = placedByThreadId.get(threadId);
-    if (entry === undefined) return null;
-    const defaultCollapsed = entry.thread.status === "resolved";
-    return (
-      <ThreadCard
-        thread={entry.thread}
-        startLine={entry.startLine}
-        endLine={entry.endLine}
-        movedFrom={entry.movedFrom}
-        editBlocked={editBlocked}
-        mainAgentId={mainAgentId}
-        workspaceId={workspaceId}
-        scopeKind={scope.kind}
-        isCollapsed={collapsed[threadId] ?? defaultCollapsed}
-        isNarrow={compactPane}
-        draft={drafts[threadId] ?? ""}
-        theme={theme}
-        onToggleCollapse={toggleCollapseThread}
-        onChangeDraft={changeThreadDraft}
-        onOpenFullChat={(thread) => setFullChatThread(thread)}
-        onSendToMainChat={(thread, messages: ChatMessage[]) =>
-          setSendTarget({ kind: "thread", thread, messages })
-        }
-        onNoteEditToMainChat={noteEditToMainChat}
-        onViewInUncommitted={viewInUncommitted}
-        onMutated={(refreshDiff) => invalidateThreads(refreshDiff)}
-      />
-    );
-  };
+  // Commenting
+  const { current: selection } = commenting;
+  const inlineComposer = Platform.OS === "web" && !compact;
+  const draggingRef = useRef(false);
+  const latest = useRef({ inlineComposer, expand: diff.expand });
+  latest.current = { inlineComposer, expand: diff.expand };
+  const rowHandlers = useMemo<RowHandlers>(
+    () => ({
+      onMousePress(target, shift) {
+        draggingRef.current = true;
+        setCommenting((now) => ({ ...now, current: selectDiffLine(now.current, target, shift ? "extend" : "click") }));
+        trackDragEnd(() => {
+          draggingRef.current = false;
+          focusRequest.current = latest.current.inlineComposer;
+          setCommenting((now) => ({ ...now, composer: latest.current.inlineComposer ? now.current : null }));
+        });
+      },
+      onMouseEnter(target) {
+        if (!draggingRef.current) return;
+        setCommenting((now) => ({ ...now, current: selectDiffLine(now.current, target, "drag") }));
+      },
+      onTap(target) {
+        setCommenting((now) => ({
+          current: selectDiffLine(now.current, target, "tap"),
+          composer: null,
+          sheetOpen: false,
+        }));
+      },
+      onExpand(path, startLine, endLine) {
+        latest.current.expand(path, startLine, endLine);
+      },
+    }),
+    [],
+  );
+  const stopCommenting = () => setCommenting(NOT_COMMENTING);
 
-  const renderComposer = (currentSelection: Selection) => {
-    if (activeFile === null) return null;
-    const canExtendUp =
-      selectionAvailableLines.length > 0 && currentSelection.from > selectionAvailableLines[0];
-    const canExtendDown =
-      selectionAvailableLines.length > 0 &&
-      currentSelection.to < selectionAvailableLines[selectionAvailableLines.length - 1];
+  useEffect(stopCommenting, [scopeKey]);
+
+  // A reload can change the code under a selection, and a comment must not land on other lines.
+  const selectionFile = selection === null ? undefined : files.find((file) => file.path === selection.path);
+  const selectionFileRef = useRef(selectionFile);
+  useEffect(() => {
+    const before = selectionFileRef.current;
+    selectionFileRef.current = selectionFile;
+    if (selection === null || before === undefined || before === selectionFile || diff.loading) return;
+    if (before.path !== selection.path) return;
+    const expanded = expandedByPath[selection.path];
+    if (
+      selectionFile !== undefined &&
+      selectedText(selection, selectionFile, expanded) === selectedText(selection, before, expanded)
+    ) {
+      return;
+    }
+    stopCommenting();
+    if (composerDraft.trim() !== "") {
+      toast.show("The selected lines changed. Select lines again to continue your comment.", { variant: "warning" });
+    }
+  }, [selectionFile]);
+
+  const rows = useMemo(
+    () =>
+      buildDocumentRows({
+        files: visibleFiles,
+        collapsedFiles,
+        view: splitShown(state.view, compact, width),
+        expandedByPath,
+        eofByPath,
+        placedThreadsByPath: threadsByFile.placed,
+        outdatedThreadsByPath: threadsByFile.outdated,
+        openThreadCountsByPath: threadsByFile.openCounts,
+        selection: commenting.composer,
+      }),
+    [visibleFiles, collapsedFiles, state.view, compact, width, expandedByPath, eofByPath, threadsByFile, commenting.composer],
+  );
+
+  const renderComposer = (inSheet: boolean): ReactNode => {
+    if (selection === null || selectionFile === undefined) return null;
+    const expanded = expandedByPath[selectionFile.path];
     return (
       <Composer
+        inSheet={inSheet}
         workspaceId={workspaceId}
-        file={activeFile}
+        file={selectionFile}
         scope={scope}
-        selection={currentSelection}
+        selection={selection}
+        availableLines={sideLines(selectionFile, selection.side, expanded).map((entry) => entry.line)}
+        expanded={expanded}
+        agentIds={agentIds}
         mainAgentId={mainAgentId}
         contextLabel={contextLabel}
+        editBlocked={editBlocked}
         draft={composerDraft}
+        mode={composerMode}
+        focusRequest={focusRequest}
         theme={theme}
-        isNarrow={compactPane}
-        canExtendUp={canExtendUp}
-        canExtendDown={canExtendDown}
-        onAdjustSelection={adjustSelectionHandler}
+        onChangeSelection={(next) => setCommenting((now) => ({ ...now, current: next }))}
+        onChangeContext={changeContext}
         onChangeDraft={setComposerDraft}
-        onCancel={() => setSelection(null)}
-        onSendToMainChat={(prefillText) =>
-          setSendTarget({
-            kind: "direct",
-            path: activeFile.path,
-            lineRange: formatLines(currentSelection.from, currentSelection.to),
-            prefillText,
-          })
-        }
+        onChangeMode={setComposerMode}
+        onCancel={stopCommenting}
+        onSendToMainChat={(lineRange, prefillText) => {
+          // Stacked sheets fight over gestures on phones; the draft stays for when this one closes.
+          setCommenting((now) => ({ ...now, sheetOpen: false }));
+          setSendTarget({ kind: "direct", path: selection.path, lineRange, prefillText });
+        }}
         onCreated={(threadId) => {
-          setSelection(null);
-          setCollapsed((current) => ({ ...current, [threadId]: false }));
-          setPendingScrollThreadId(threadId);
-          invalidateThreads(false);
+          stopCommenting();
+          setComposerDraft("");
+          setComposerMode("ask");
+          if (compact) toast.show("Thread started", { variant: "success" });
+          else setExpandedThreadId(threadId);
+          refreshThreads();
         }}
       />
     );
   };
 
+  const noteEdit = (thread: ThreadView, edit: EditSummary) => {
+    if (mainAgentId === null) return;
+    const names = edit.files.map((file) => file.path).join(", ");
+    const lines = formatLines(thread.anchor.startLine, thread.anchor.endLine);
+    const note = `Edited ${names} in Diff Threads (${thread.anchor.path} ${lines})`;
+    if (mainComposer !== undefined) {
+      mainComposer.insertText(note);
+      toast.show(`Added to the draft in ${mainAgentTitle}`, { variant: "success" });
+      return;
+    }
+    paseo.agents
+      .ref(mainAgentId)
+      .send(note, { activeTurnBehavior: "queue" })
+      .then(() => toast.show(`Sent to ${mainAgentTitle}`, { variant: "success" }))
+      .catch((error) => toast.error(errorText(error)));
+  };
+
+  const threadHost: ThreadHost = {
+    workspaceId,
+    mainAgentId,
+    editBlocked,
+    scopeKind: scope.kind,
+    theme,
+    drafts: replyDrafts,
+    onChangeDraft: (threadId, text) => setReplyDrafts((drafts) => ({ ...drafts, [threadId]: text })),
+    onOpenFullChat: (threadId) => {
+      setThreadSheetId(null);
+      setFullChatId(threadId);
+    },
+    onSendToMainChat: (thread, messages) => {
+      setThreadSheetId(null);
+      setSendTarget({ kind: "thread", thread, messages });
+    },
+    onNoteEdit: noteEdit,
+    onViewUncommitted: (path) => {
+      setThreadSheetId(null);
+      patch({ scope: { kind: "uncommitted" } });
+      revealFile(path);
+      requestJump({ path });
+    },
+    onDeleted: (threadId) => {
+      setThreadSheetId((id) => (id === threadId ? null : id));
+      setReplyDrafts(({ [threadId]: _, ...rest }) => rest);
+    },
+    onThreadsChanged: refreshThreads,
+    onFilesChanged: () => void diff.reload(),
+  };
+
+  const renderThread = (threadId: string): ReactNode => {
+    const placed = placedThreads.get(threadId);
+    if (placed === undefined) return null;
+    if (!compact && expandedThreadId === threadId) {
+      return (
+        <InlineThread
+          thread={placed.thread}
+          lines={placed.lines}
+          host={threadHost}
+          onCollapse={() => setExpandedThreadId(null)}
+        />
+      );
+    }
+    return (
+      <ThreadPill
+        thread={placed.thread}
+        lines={placed.lines}
+        host={threadHost}
+        onOpen={() => (compact ? setThreadSheetId(threadId) : setExpandedThreadId(threadId))}
+      />
+    );
+  };
+
+  // Layout
+  const splitAvailable = !compact && width >= SPLIT_MIN_WIDTH;
+  const view = splitShown(state.view, compact, width);
+  const minCodeWidth = view === "split" ? SPLIT_MIN_WIDTH : UNIFIED_CODE_WIDTH;
+  const docked = !compact && width - SIDEBAR_WIDTH >= minCodeWidth;
+  const sidebarShown = docked && state.sidebarOpen;
+  const besideSidebar = width - (sidebarShown ? SIDEBAR_WIDTH : 0);
+  const jumperPlacement = compact ? "modal" : besideSidebar - JUMPER_WIDTH >= minCodeWidth ? "docked" : "overlay";
+  const viewerWidth = besideSidebar - (jumperOpen && jumperPlacement === "docked" ? JUMPER_WIDTH : 0);
+  const selectionBarShown = selection !== null && commenting.composer === null && !draggingRef.current;
+  const hiddenFileCount = files.length - visibleFiles.length;
+
   const tree = (
     <FileTree
       files={files}
-      threadCounts={threadCounts}
-      selectedPath={activeFile?.path ?? null}
-      collapsedFolders={persisted.collapsedFolders}
-      flat={persisted.flatTree}
-      onFlatChange={(flat) => patch({ flatTree: flat })}
+      threadCounts={threadsByFile.openCounts}
+      folderFilter={folderFilter}
+      collapsedFolders={state.collapsedFolders}
+      flat={state.flatTree}
+      onFlatChange={(flatTree) => patch({ flatTree })}
       onToggleFolder={toggleFolder}
+      onFilterFolder={(path) => patch({ folderFilter: path })}
       onSelectFile={selectFile}
       theme={theme}
     />
   );
 
   let body: ReactNode;
-  if (diff === undefined && diffQuery.isPending) {
+  if (diff.loading || width === 0) {
     body = <Loading />;
-  } else if (diff === undefined && diffQuery.isError) {
-    body = <InlineNotice tone="danger" text={`Could not load the diff: ${String(diffQuery.error)}`} theme={theme} />;
-  } else if (activeFile === null) {
-    body = <InlineNotice tone="info" text={diff?.notice ?? "No changes in this scope."} theme={theme} />;
+  } else if (files.length === 0) {
+    body = (
+      <EmptyDiff
+        text={
+          diff.error !== null
+            ? `Could not load the diff: ${diff.error}`
+            : diff.notice ?? (scope.kind === "uncommitted" ? "No uncommitted changes." : "No changes here.")
+        }
+        action={
+          diff.error !== null ? (
+            <PillButton tone="secondary" label="Try again" onPress={() => void diff.reload()} theme={theme} />
+          ) : scope.kind === "base" ? null : (
+            <PillButton
+              tone="secondary"
+              label="Show all changes"
+              onPress={() => patch({ scope: { kind: "base" } })}
+              theme={theme}
+            />
+          )
+        }
+        theme={theme}
+      />
+    );
   } else {
     body = (
       <DiffViewer
-        ref={viewerRef}
-        file={activeFile}
-        view={effectiveView}
-        viewerWidth={diffPaneWidth}
-        expanded={expandedLines}
-        threads={viewerThreads}
+        key={scopeKey}
+        rows={rows}
+        width={viewerWidth}
         selection={selection}
-        showComposer={!isDragging}
+        jump={jump?.scopeKey === scopeKey ? jump.target : null}
+        handlers={rowHandlers}
         theme={theme}
-        onSelectLine={selectLineHandler}
-        onExpand={(row) => void expandLines(row)}
-        onDragStateChange={setIsDragging}
+        bottomInset={selectionBarShown ? 80 : 24}
+        footer={
+          hiddenFileCount === 0 ? null : (
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, padding: 16 }}>
+              <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+                {`${plural(hiddenFileCount, "file")} hidden`}
+              </Text>
+              <PillButton tone="secondary" label="Show all" onPress={() => patch({ folderFilter: null })} theme={theme} />
+            </View>
+          )
+        }
+        onJumped={() => setJump(null)}
+        onToggleFile={(path, collapsed) => setFilesCollapsed([path], collapsed)}
+        renderComposer={() => renderComposer(false)}
         renderThread={renderThread}
-        renderComposer={renderComposer}
       />
     );
   }
 
   return (
     <View
-      style={{ flex: 1, minHeight: 0, minWidth: 0, gap: 8, padding: 10, backgroundColor: p.surface0 }}
+      style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: p.surface0 }}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
       <TopBar
         theme={theme}
-        branch={diff?.branch ?? workspace?.branch ?? null}
+        compact={compact}
+        fileCount={visibleFiles.length}
+        filesOpen={docked ? sidebarShown : filesOverlayOpen}
+        filtered={folderFilter !== null}
+        onToggleFiles={() =>
+          docked ? patch({ sidebarOpen: !state.sidebarOpen }) : setFilesOverlayOpen((open) => !open)
+        }
         scope={scope}
-        commits={commits}
-        onScopeChange={changeScope}
-        contextLabel={contextLabel}
-        onCycleContext={cycleContext}
-        view={effectiveView}
+        branch={diff.branch ?? workspace?.branch ?? null}
+        baseLabel={diff.baseLabel}
+        commits={diff.commits}
+        onScopeChange={(next) => patch({ scope: next })}
+        additions={visibleFiles.reduce((sum, file) => sum + file.additions, 0)}
+        deletions={visibleFiles.reduce((sum, file) => sum + file.deletions, 0)}
+        threadCount={openThreadCount}
+        attention={threadsAttention(threads)}
+        threadsOpen={jumperOpen}
+        onToggleThreads={() => setJumperOpen((open) => !open)}
+        allCollapsed={allCollapsed}
+        onToggleCollapseAll={() => setFilesCollapsed(visibleFiles.map((file) => file.path), !allCollapsed)}
+        view={view}
         splitAvailable={splitAvailable}
         onViewChange={(next) => patch({ view: next })}
-        refreshing={diffQuery.isFetching}
-        onRefresh={refresh}
-        threadCount={openThreadCount}
-        jumperOpen={jumperOpen}
-        onToggleJumper={() => setJumperOpen((open) => !open)}
-        compact={isNarrow}
-        fileCount={files.length}
-        filesOpen={sideBySide ? showSidebar : drawerOpen}
-        onToggleFiles={
-          sideBySide
-            ? () => patch({ treeCollapsed: !persisted.treeCollapsed })
-            : () => setDrawerOpen(true)
-        }
+        agentIds={agentIds}
+        mainAgentId={mainAgentId}
+        onContextChange={changeContext}
+        onRefresh={() => {
+          void diff.reload();
+          refreshThreads();
+        }}
       />
-      {scope.kind === "commit" ? (
-        <CommitStrip
-          commits={commits}
-          selectedSha={scope.sha}
-          onSelect={(sha) => changeScope({ kind: "commit", sha })}
-          theme={theme}
-        />
-      ) : null}
-      {activeFile !== null && diff?.notice ? <InlineNotice tone="info" text={diff.notice} theme={theme} /> : null}
-      {statusNotice === null ? null : (
-        <InlineNotice
-          tone={statusNotice.tone}
-          text={statusNotice.text}
-          action={
-            <PillButton tone="ghost" size="sm" label="Dismiss" onPress={() => setStatusNotice(null)} theme={theme} />
-          }
-          theme={theme}
-        />
-      )}
-      <View style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: sideBySide ? "row" : "column", gap: 8 }}>
-        {showSidebar ? (
+
+      <View style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "row" }}>
+        {sidebarShown ? (
           <View
             style={{
-              width: TREE_WIDTH,
+              width: SIDEBAR_WIDTH,
               minHeight: 0,
+              borderRightWidth: 1,
+              borderRightColor: p.border,
               backgroundColor: p.surface1,
-              borderWidth: 1,
-              borderColor: p.border,
-              borderRadius: 8,
-              padding: 8,
             }}
           >
             {tree}
           </View>
         ) : null}
-        <View
-          style={{ flex: 1, minHeight: 0, minWidth: 0, gap: 8 }}
-          onLayout={(event) => setDiffPaneWidth(event.nativeEvent.layout.width)}
-        >
+
+        <View style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
+          {folderFilter === null || files.length === 0 ? null : (
+            <Strip theme={theme}>
+              <Icon name="ListFilter" size={14} color={p.infoText} />
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="head"
+                style={{ flexShrink: 1, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "600" }}
+              >
+                {`${folderFilter}/`}
+              </Text>
+              <Text style={{ flex: 1, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+                {`${visibleFiles.length} of ${plural(files.length, "file")}`}
+              </Text>
+              <IconButton
+                icon="X"
+                label="Show all files"
+                onPress={() => patch({ folderFilter: null })}
+                theme={theme}
+              />
+            </Strip>
+          )}
+          {diff.stale ? (
+            <Strip theme={theme}>
+              <Icon name="RefreshCw" size={14} color={p.infoText} />
+              <Text style={{ flex: 1, color: p.foreground, fontSize: p.fontSize.sm }}>Diff updated</Text>
+              <PillButton tone="secondary" label="Reload" onPress={() => void diff.reload()} theme={theme} />
+            </Strip>
+          ) : null}
+          {files.length > 0 && (diff.error !== null || diff.notice !== null) ? (
+            <View style={{ padding: 8 }}>
+              <InlineNotice
+                tone={diff.error === null ? "info" : "danger"}
+                text={diff.error === null ? (diff.notice ?? "") : `Could not refresh the diff: ${diff.error}`}
+                theme={theme}
+              />
+            </View>
+          ) : null}
+          {threadsQuery.isError ? (
+            <View style={{ padding: 8 }}>
+              <InlineNotice
+                tone="danger"
+                text={`Could not load threads: ${errorText(threadsQuery.error)}`}
+                theme={theme}
+              />
+            </View>
+          ) : null}
           {body}
+          {selectionBarShown ? (
+            <SelectionBar
+              selection={selection}
+              theme={theme}
+              onComment={() => {
+                focusRequest.current = true;
+                setCommenting((now) => ({ ...now, sheetOpen: true }));
+              }}
+              onClear={stopCommenting}
+            />
+          ) : null}
         </View>
-        {jumperAsModal ? null : (
-          <ThreadJumper
-            open={jumperOpen}
-            asModal={false}
-            threads={allThreads}
-            scope={scope}
-            files={files}
-            theme={theme}
-            onClose={() => setJumperOpen(false)}
-            onJumpHere={(thread) => jumpToThread(thread, false)}
-            onJumpOther={(thread) => jumpToThread(thread, true)}
-            onMutated={() => invalidateThreads(false)}
-          />
-        )}
+
+        {!docked && !compact && filesOverlayOpen ? (
+          <>
+            <Pressable
+              accessibilityLabel="Close files"
+              onPress={() => setFilesOverlayOpen(false)}
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 30 }}
+            />
+            <View
+              style={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: 0,
+                width: OVERLAY_WIDTH,
+                zIndex: 31,
+                borderRightWidth: 1,
+                borderRightColor: p.border,
+                backgroundColor: p.surface1,
+              }}
+            >
+              {tree}
+            </View>
+          </>
+        ) : null}
+
+        <ThreadJumper
+          open={jumperOpen}
+          placement={jumperPlacement}
+          threads={jumperThreads}
+          theme={theme}
+          onClose={() => setJumperOpen(false)}
+          onSelect={(threadId) => {
+            if (jumperPlacement !== "docked") setJumperOpen(false);
+            setPendingThreadId(threadId);
+          }}
+        />
       </View>
 
-      {sideBySide ? null : (
-        <Modal title="Files" open={drawerOpen} onOpenChange={setDrawerOpen}>
-          <Modal.Content scrollable={false} style={{ flex: 1 }}>
+      {compact ? (
+        <Modal title="Files" open={filesOverlayOpen} onOpenChange={setFilesOverlayOpen}>
+          <Modal.Content scrollable={false} style={{ flex: 1 }} contentContainerStyle={{ flex: 1, padding: 4, gap: 0 }}>
             {tree}
           </Modal.Content>
         </Modal>
-      )}
-
-      {jumperAsModal ? (
-        <ThreadJumper
-          open={jumperOpen}
-          asModal
-          threads={allThreads}
-          scope={scope}
-          files={files}
-          theme={theme}
-          onClose={() => setJumperOpen(false)}
-          onJumpHere={(thread) => jumpToThread(thread, false)}
-          onJumpOther={(thread) => jumpToThread(thread, true)}
-          onMutated={() => invalidateThreads(false)}
-        />
       ) : null}
-
+      <Modal
+        title="New thread"
+        open={commenting.sheetOpen && selection !== null}
+        onOpenChange={(open) => (open ? undefined : setCommenting((now) => ({ ...now, sheetOpen: false })))}
+      >
+        <Modal.Content contentContainerStyle={{ padding: 16, gap: 12 }}>
+          {commenting.sheetOpen ? renderComposer(true) : null}
+        </Modal.Content>
+      </Modal>
+      <ThreadSheet
+        thread={threadSheetId === null ? null : (placedThreads.get(threadSheetId)?.thread ?? null)}
+        lines={threadSheetId === null ? null : (placedThreads.get(threadSheetId)?.lines ?? null)}
+        host={threadHost}
+        onClose={() => setThreadSheetId(null)}
+      />
+      <FullChatSheet
+        thread={fullChatId === null ? null : (placedThreads.get(fullChatId)?.thread ?? null)}
+        host={threadHost}
+        onClose={() => setFullChatId(null)}
+      />
       <SendModal
-        open={sendTarget !== null}
         target={sendTarget}
         mainAgentId={mainAgentId}
         mainAgentTitle={mainAgentTitle}
-        mainAgentRunning={mainAgentRunning}
+        mainAgentRunning={mainAgent?.status === "running" || mainAgent?.status === "initializing"}
         theme={theme}
         onClose={() => setSendTarget(null)}
-        onResolved={() => invalidateThreads(false)}
-      />
-
-      <Modal
-        title={fullChatThread?.title ?? "Thread chat"}
-        open={fullChatThread !== null}
-        onOpenChange={(next) => {
-          if (!next) setFullChatThread(null);
+        onSent={(target) => {
+          if (target.kind === "thread") {
+            refreshThreads();
+            return;
+          }
+          stopCommenting();
+          setComposerDraft("");
         }}
-      >
-        <Modal.Content scrollable={false} style={{ flex: 1 }}>
-          {fullChatThread === null ? null : typeof AgentChat === "function" ? (
-            <AgentChat agentId={fullChatThread.agentId} composer={false} />
-          ) : (
-            <InlineNotice
-              tone="info"
-              text="Full inline chat is not available in this app version."
-              action={
-                navigation === undefined ? undefined : (
-                  <PillButton
-                    tone="primary"
-                    size="sm"
-                    label="Open agent"
-                    onPress={() => navigation.openAgent({ agentId: fullChatThread.agentId })}
-                    theme={theme}
-                  />
-                )
-              }
-              theme={theme}
-            />
-          )}
-        </Modal.Content>
-      </Modal>
+      />
     </View>
   );
 }
 
-function scopeKeyOf(scope: DiffScope): string {
-  return scope.kind === "commit" ? `commit:${scope.sha}` : scope.kind;
+function splitShown(view: PanelState["view"], compact: boolean, width: number): PanelState["view"] {
+  return !compact && width >= SPLIT_MIN_WIDTH ? view : "unified";
 }
 
-function countOpenThreads(threads: ThreadView[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const thread of threads) {
-    if (thread.status === "open") counts[thread.anchor.path] = (counts[thread.anchor.path] ?? 0) + 1;
-  }
-  return counts;
+function Strip({ theme, children }: { theme: PluginTheme; children: ReactNode }) {
+  const p = palette(theme);
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 36,
+        paddingLeft: 12,
+        paddingRight: 8,
+        borderBottomWidth: 1,
+        borderBottomColor: p.border,
+        backgroundColor: p.infoTint,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
+function EmptyDiff({ text, action, theme }: { text: string; action: ReactNode; theme: PluginTheme }) {
+  const p = palette(theme);
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}>
+      <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.base, textAlign: "center" }}>{text}</Text>
+      {action}
+    </View>
+  );
+}
+
+function SelectionBar({
+  selection,
+  theme,
+  onComment,
+  onClear,
+}: {
+  selection: Selection;
+  theme: PluginTheme;
+  onComment(): void;
+  onClear(): void;
+}) {
+  const p = palette(theme);
+  return (
+    <View
+      style={{
+        position: "absolute",
+        left: 12,
+        right: 12,
+        bottom: 12,
+        zIndex: 20,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        padding: 6,
+        paddingLeft: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: p.border,
+        backgroundColor: p.surface1,
+      }}
+    >
+      <Text style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.base }}>
+        <Text style={{ fontWeight: "600" }}>{formatLines(selection.from, selection.to)}</Text>
+        <Text style={{ color: p.foregroundMuted }}>{` · ${plural(selection.to - selection.from + 1, "line")}`}</Text>
+      </Text>
+      <PillButton tone="primary" icon="MessageSquarePlus" label="Comment" onPress={onComment} theme={theme} />
+      <IconButton icon="X" label="Clear selection" onPress={onClear} theme={theme} />
+    </View>
+  );
 }

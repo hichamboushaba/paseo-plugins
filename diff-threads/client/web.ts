@@ -1,6 +1,4 @@
-import { type RefObject, useEffect, useRef } from "react";
 import { Platform } from "react-native";
-import type { LineSide } from "../shared/contracts.js";
 
 interface WebEventLike {
   key?: string;
@@ -9,13 +7,10 @@ interface WebEventLike {
   shiftKey?: boolean;
   metaKey?: boolean;
   ctrlKey?: boolean;
-  nativeEvent?: {
-    key?: string;
-    shiftKey?: boolean;
-    metaKey?: boolean;
-    ctrlKey?: boolean;
-  };
+  pointerType?: string;
+  nativeEvent?: WebEventLike;
   preventDefault?(): void;
+  stopPropagation?(): void;
 }
 
 interface WebEventTarget {
@@ -23,144 +18,127 @@ interface WebEventTarget {
   removeEventListener(type: string, listener: (event: WebEventLike) => void): void;
 }
 
-let listenersAttached = false;
-let shiftHeld = false;
-let draggingPath: string | null = null;
-let draggingSide: LineSide | null = null;
-let activeDragEnd: (() => void) | null = null;
+interface PopoverElement {
+  setAttribute(name: string, value: string): void;
+  showPopover?(): void;
+  hidePopover?(): void;
+}
+
+const IS_WEB = Platform.OS === "web";
 
 function webWindow(): WebEventTarget | null {
-  if (Platform.OS !== "web") return null;
-  const candidate = (globalThis as { window?: unknown }).window;
-  if (typeof candidate !== "object" || candidate === null) return null;
-  const target = candidate as Partial<WebEventTarget>;
-  if (typeof target.addEventListener !== "function" || typeof target.removeEventListener !== "function") {
-    return null;
-  }
-  return target as WebEventTarget;
-}
-
-function clearDrag(): void {
-  draggingPath = null;
-  draggingSide = null;
-  const cb = activeDragEnd;
-  activeDragEnd = null;
-  cb?.();
-}
-
-function ensureGlobalListeners(): void {
-  if (listenersAttached) return;
-  const win = webWindow();
-  if (win === null) return;
-  listenersAttached = true;
-
-  win.addEventListener("keydown", (event) => {
-    if (event.key === "Shift" || event.shiftKey === true) shiftHeld = true;
-  });
-  win.addEventListener("keyup", (event) => {
-    if (event.key === "Shift") shiftHeld = false;
-    else if (typeof event.shiftKey === "boolean") shiftHeld = event.shiftKey;
-  });
-  win.addEventListener("mouseup", () => {
-    clearDrag();
-  });
-  win.addEventListener("pointerup", () => {
-    clearDrag();
-  });
-  win.addEventListener("blur", () => {
-    shiftHeld = false;
-    clearDrag();
-  });
-}
-
-function asEventTarget(node: unknown): WebEventTarget | null {
-  if (typeof node !== "object" || node === null) return null;
-  const target = node as Partial<WebEventTarget>;
-  if (typeof target.addEventListener === "function" && typeof target.removeEventListener === "function") {
-    return target as WebEventTarget;
-  }
-  return null;
-}
-
-export function isShiftEvent(event: unknown): boolean {
-  if (Platform.OS !== "web") return false;
-  ensureGlobalListeners();
-  if (shiftHeld) return true;
-  if (typeof event !== "object" || event === null) return false;
-  const web = event as WebEventLike;
-  return web.shiftKey === true || web.nativeEvent?.shiftKey === true;
+  if (!IS_WEB) return null;
+  return (globalThis as { window?: WebEventTarget }).window ?? null;
 }
 
 export function isSubmitKey(event: unknown): boolean {
-  if (Platform.OS !== "web") return false;
-  if (typeof event !== "object" || event === null) return false;
+  if (!IS_WEB) return false;
   const web = event as WebEventLike;
-  const key = web.key ?? web.nativeEvent?.key;
-  if (key !== "Enter") return false;
-  return (
-    web.metaKey === true ||
-    web.ctrlKey === true ||
-    web.nativeEvent?.metaKey === true ||
-    web.nativeEvent?.ctrlKey === true
-  );
+  const native = web.nativeEvent ?? web;
+  return native.key === "Enter" && (native.metaKey === true || native.ctrlKey === true);
 }
 
-export interface WebGutterDragOptions {
-  path: string;
-  side: LineSide;
-  altSide?: LineSide;
-  rowRef?: RefObject<unknown>;
-  onDragStart(event: unknown): void;
-  onDragMove(dragSide: LineSide): void;
-  onDragEnd?: () => void;
+export function isEscapeKey(event: unknown): boolean {
+  if (!IS_WEB) return false;
+  const web = event as WebEventLike;
+  return (web.nativeEvent ?? web).key === "Escape";
 }
 
-export function useWebGutterDrag(ref: RefObject<unknown>, options: WebGutterDragOptions): void {
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
-  const rowRef = options.rowRef;
+export function attachEscapeListener(onEscape: () => void): () => void {
+  const win = webWindow();
+  if (win === null) return () => {};
+  const onKeyDown = (event: WebEventLike) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    onEscape();
+  };
+  win.addEventListener("keydown", onKeyDown);
+  return () => win.removeEventListener("keydown", onKeyDown);
+}
 
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    ensureGlobalListeners();
-    const gutterNode = asEventTarget(ref.current);
-    if (gutterNode === null) return;
-    const moveNode = asEventTarget(rowRef?.current) ?? gutterNode;
+/** Puts a popover card in the browser's top layer, above app chrome that already lives there. */
+export function attachPopoverLayer(node: unknown): () => void {
+  if (!IS_WEB || node === null) return () => {};
+  const element = node as PopoverElement;
+  element.setAttribute("popover", "manual");
+  element.showPopover?.();
+  return () => {
+    try {
+      element.hidePopover?.();
+    } catch {
+      // The element is already detached.
+    }
+  };
+}
 
-    const handleMouseDown = (event: WebEventLike) => {
-      ensureGlobalListeners();
-      if (typeof event.button === "number" && event.button !== 0) return;
+let endActiveDrag: (() => void) | null = null;
+
+/** Calls `onEnd` once, when the mouse button that started a line drag is released anywhere. */
+export function trackDragEnd(onEnd: () => void): void {
+  const win = webWindow();
+  if (win === null) return;
+  endActiveDrag?.();
+  const finish = () => {
+    if (endActiveDrag !== finish) return;
+    endActiveDrag = null;
+    win.removeEventListener("mouseup", finish);
+    win.removeEventListener("blur", finish);
+    onEnd();
+  };
+  endActiveDrag = finish;
+  win.addEventListener("mouseup", finish);
+  win.addEventListener("blur", finish);
+}
+
+/** Mouse press starts a selection; a touch waits for the click so scrolling never selects lines. */
+export function gutterProps(onMouse: (shift: boolean) => void, onTap: () => void): Record<string, unknown> {
+  let touch = false;
+  return {
+    onPointerDown: (event: WebEventLike) => {
+      touch = (event.nativeEvent ?? event).pointerType === "touch";
+    },
+    onMouseDown: (event: WebEventLike) => {
+      if (touch || event.button !== 0) return;
       event.preventDefault?.();
-      if (event.shiftKey === true) shiftHeld = true;
-      const current = optionsRef.current;
-      draggingPath = current.path;
-      draggingSide = current.side;
-      activeDragEnd = current.onDragEnd ?? null;
-      current.onDragStart(event);
-    };
-
-    const handleMouseEnter = (event: WebEventLike) => {
-      if (draggingPath === null || draggingSide === null) return;
-      if (typeof event.buttons === "number" && event.buttons !== 1) {
-        clearDrag();
-        return;
-      }
-      const current = optionsRef.current;
-      if (draggingPath !== current.path) return;
-      if (draggingSide === current.side || draggingSide === current.altSide) {
-        current.onDragMove(draggingSide);
-      }
-    };
-
-    gutterNode.addEventListener("mousedown", handleMouseDown);
-    moveNode.addEventListener("mouseenter", handleMouseEnter);
-    return () => {
-      gutterNode.removeEventListener("mousedown", handleMouseDown);
-      moveNode.removeEventListener("mouseenter", handleMouseEnter);
-    };
-  }, [ref, rowRef]);
+      onMouse(event.shiftKey === true);
+    },
+    onClick: () => {
+      if (touch) onTap();
+    },
+  };
 }
 
-export function webNoSelectStyle(): Record<string, unknown> {
-  return Platform.OS === "web" ? { userSelect: "none", cursor: "pointer" } : {};
+export function hoverProps(onEnter: () => void, onLeave: () => void): Record<string, unknown> {
+  if (!IS_WEB) return {};
+  return {
+    onPointerEnter: (event: WebEventLike) => {
+      const native = event.nativeEvent ?? event;
+      if (native.pointerType !== "mouse") return;
+      if (native.buttons === 0) endActiveDrag?.();
+      onEnter();
+    },
+    onPointerLeave: onLeave,
+  };
+}
+
+export function noSelectStyle(): Record<string, unknown> {
+  return IS_WEB ? { userSelect: "none", cursor: "pointer" } : {};
+}
+
+export function codeTextStyle(): Record<string, unknown> {
+  return IS_WEB ? { userSelect: "text", cursor: "text", overflowWrap: "anywhere" } : {};
+}
+
+/** Keeps the wheel inside a scroll area that sits in the diff list. */
+export function containScrollStyle(): Record<string, unknown> {
+  return IS_WEB ? { overscrollBehavior: "contain" } : {};
+}
+
+/** A browser text area is two rows tall and never grows by itself, unlike the native input. */
+export function growingInputProps(): Record<string, unknown> {
+  return IS_WEB ? { rows: 1 } : {};
+}
+export function growingInputStyle(): Record<string, unknown> {
+  return IS_WEB ? { fieldSizing: "content" } : {};
 }

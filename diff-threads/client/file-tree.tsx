@@ -1,213 +1,277 @@
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { FlatList, Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { DiffFile } from "../shared/contracts.js";
-import { buildTree, type FileNode, type FolderNode, type TreeNode } from "./models/tree.js";
-import { SegmentedPill, StatusBadge } from "./parts.js";
+import { buildTree, type FileNode, flattenTree, type FolderNode, type TreeRow } from "./models/tree.js";
+import { FILE_STATUS, IconButton, LineStats, toneColors, useTouchTargets } from "./parts.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
 
-const STATUS_LETTER: Record<DiffFile["status"], string> = {
-  added: "A",
-  modified: "M",
-  deleted: "D",
-  renamed: "R",
-  untracked: "?",
-};
-
-const FLAT_OPTIONS = [
-  { value: "folder", label: "Folder" },
-  { value: "flat", label: "Flat" },
-];
-
-interface TreeContext {
-  theme: PluginTheme;
-  flat: boolean;
-  collapsed: ReadonlySet<string>;
-  selectedPath: string | null;
-  onToggleFolder(path: string): void;
-  onSelectFile(path: string): void;
-}
+const NONE_COLLAPSED: ReadonlySet<string> = new Set();
+const INDENT = 12;
 
 export function FileTree({
   files,
   threadCounts,
-  selectedPath,
+  folderFilter,
   collapsedFolders,
   flat,
   onFlatChange,
   onToggleFolder,
+  onFilterFolder,
   onSelectFile,
   theme,
 }: {
   files: DiffFile[];
   threadCounts: Record<string, number>;
-  selectedPath: string | null;
+  folderFilter: string | null;
   collapsedFolders: readonly string[];
   flat: boolean;
   onFlatChange(flat: boolean): void;
   onToggleFolder(path: string): void;
+  onFilterFolder(path: string | null): void;
   onSelectFile(path: string): void;
   theme: PluginTheme;
 }) {
   const p = palette(theme);
-  const [filter, setFilter] = useState("");
-  const nodes = useMemo(
-    () => buildTree(files, threadCounts, filter, flat),
-    [files, threadCounts, filter, flat],
+  const touch = useTouchTargets();
+  const [query, setQuery] = useState("");
+  const searching = query.trim() !== "";
+  const rows = useMemo(
+    () =>
+      flattenTree(
+        buildTree(files, threadCounts, query, flat),
+        searching ? NONE_COLLAPSED : new Set(collapsedFolders),
+      ),
+    [files, threadCounts, query, flat, searching, collapsedFolders],
   );
-  const collapsed = useMemo(() => new Set(collapsedFolders), [collapsedFolders]);
-  const ctx: TreeContext = { theme, flat, collapsed, selectedPath, onToggleFolder, onSelectFile };
+
+  const renderRow = ({ item }: { item: TreeRow }) => {
+    const hidden =
+      folderFilter !== null && item.node.path !== folderFilter && !item.node.path.startsWith(`${folderFilter}/`);
+    if (item.kind === "folder") {
+      const active = item.node.path === folderFilter;
+      return (
+        <FolderRow
+          node={item.node}
+          depth={item.depth}
+          open={item.open}
+          active={active}
+          // A folder above the filtered one still leads to it, so it stays readable.
+          dimmed={hidden && !folderFilter.startsWith(`${item.node.path}/`)}
+          touch={touch}
+          p={p}
+          onToggle={() => onToggleFolder(item.node.path)}
+          onFilter={() => onFilterFolder(active ? null : item.node.path)}
+        />
+      );
+    }
+    return (
+      <FileRow
+        node={item.node}
+        depth={item.depth}
+        flat={flat}
+        dimmed={hidden}
+        touch={touch}
+        theme={theme}
+        onPress={() => onSelectFile(item.node.path)}
+      />
+    );
+  };
 
   return (
-    <View style={{ flex: 1, minHeight: 0, minWidth: 0, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 8 }}>
         <TextInput
-          value={filter}
-          onChangeText={setFilter}
-          placeholder="Filter files"
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Find file…"
           placeholderTextColor={p.foregroundMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel="Find file"
           style={{
             flex: 1,
             minWidth: 0,
-            backgroundColor: p.surface2,
-            color: p.foreground,
+            height: touch ? 44 : 28,
             borderRadius: 8,
+            borderWidth: 1,
+            borderColor: p.border,
+            backgroundColor: p.surface0,
+            color: p.foreground,
             paddingHorizontal: 10,
-            paddingVertical: 6,
-            fontSize: p.fontSize.sm,
+            paddingVertical: 0,
+            fontSize: touch ? 16 : p.fontSize.sm,
           }}
         />
-        <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.xs, flexShrink: 0 }}>{`${files.length} files`}</Text>
+        <IconButton
+          icon={flat ? "FolderTree" : "List"}
+          label={flat ? "Group files by folder" : "List files without folders"}
+          onPress={() => onFlatChange(!flat)}
+          theme={theme}
+        />
       </View>
-      <SegmentedPill
-        options={FLAT_OPTIONS}
-        value={flat ? "flat" : "folder"}
-        onChange={(value) => onFlatChange(value === "flat")}
-        theme={theme}
+      <FlatList
+        style={{ flex: 1, minHeight: 0 }}
+        contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 8 }}
+        data={rows}
+        extraData={folderFilter}
+        keyExtractor={(row: TreeRow) => row.key}
+        renderItem={renderRow}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm, padding: 12 }}>
+            {searching ? "No files match." : "No changed files."}
+          </Text>
+        }
       />
-      <ScrollView style={{ flex: 1, minHeight: 0 }}>
-        <TreeNodes nodes={nodes} depth={0} ctx={ctx} />
-      </ScrollView>
     </View>
   );
 }
 
-function TreeNodes({ nodes, depth, ctx }: { nodes: TreeNode[]; depth: number; ctx: TreeContext }) {
+function FolderRow({
+  node,
+  depth,
+  open,
+  active,
+  dimmed,
+  touch,
+  p,
+  onToggle,
+  onFilter,
+}: {
+  node: FolderNode;
+  depth: number;
+  open: boolean;
+  active: boolean;
+  dimmed: boolean;
+  touch: boolean;
+  p: Palette;
+  onToggle(): void;
+  onFilter(): void;
+}) {
+  const height = touch ? 44 : 26;
   return (
-    <View>
-      {nodes.map((node) =>
-        node.kind === "folder" ? (
-          <FolderRow key={`folder:${node.path}`} node={node} depth={depth} ctx={ctx} />
-        ) : (
-          <FileRow key={`file:${node.path}`} node={node} depth={depth} ctx={ctx} />
-        ),
-      )}
-    </View>
-  );
-}
-
-function FolderRow({ node, depth, ctx }: { node: FolderNode; depth: number; ctx: TreeContext }) {
-  const p = palette(ctx.theme);
-  const open = !ctx.collapsed.has(node.path);
-  const toggle = () => ctx.onToggleFolder(node.path);
-  return (
-    <View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={node.name}
-        onPress={toggle}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          paddingLeft: 8 + depth * 14,
-          paddingRight: 8,
-          paddingVertical: 4,
-        }}
-      >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={13} color={p.foregroundMuted} />
-        <Icon name="Folder" size={13} color={p.foregroundMuted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: p.foreground, fontSize: p.fontSize.sm }}>
-          {node.name}
-        </Text>
-        <Counts additions={node.additions} deletions={node.deletions} p={p} />
-        {node.threads > 0 ? (
-          <StatusBadge tone="accent" icon="MessageSquare" label={String(node.threads)} theme={ctx.theme} />
-        ) : null}
-      </Pressable>
-      {open ? <TreeNodes nodes={node.children} depth={depth + 1} ctx={ctx} /> : null}
-    </View>
-  );
-}
-
-function FileRow({ node, depth, ctx }: { node: FileNode; depth: number; ctx: TreeContext }) {
-  const p = palette(ctx.theme);
-  const selected = ctx.selectedPath === node.path;
-  const select = () => ctx.onSelectFile(node.path);
-  const label = ctx.flat ? node.path : node.path.slice(node.path.lastIndexOf("/") + 1);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={node.path}
-      accessibilityState={{ selected }}
-      onPress={select}
+    <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        paddingLeft: 8 + depth * 14 + 14,
-        paddingRight: 8,
-        paddingVertical: 5,
+        height,
+        paddingLeft: depth * INDENT,
         borderRadius: 6,
-        backgroundColor: selected ? p.surface2 : "transparent",
+        backgroundColor: active ? p.selectBg : "transparent",
+        opacity: dimmed ? 0.5 : 1,
       }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${open ? "Collapse" : "Expand"} ${node.name}`}
+        accessibilityState={{ expanded: open }}
+        onPress={onToggle}
+        style={{ width: touch ? 40 : 22, height, alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.foregroundMuted} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={active ? `Stop filtering by ${node.name}` : `Show only files in ${node.name}`}
+        accessibilityState={{ selected: active }}
+        onPress={onFilter}
+        style={{ flex: 1, minWidth: 0, height, flexDirection: "row", alignItems: "center", gap: 6, paddingRight: 8 }}
+      >
+        <Icon name={open ? "FolderOpen" : "Folder"} size={14} color={active ? p.infoText : p.foregroundMuted} />
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="middle"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: p.foreground,
+            fontSize: touch ? p.fontSize.base : p.fontSize.sm,
+            fontWeight: active ? "600" : "400",
+          }}
+        >
+          {node.name}
+        </Text>
+        <ThreadCount count={node.threads} p={p} />
+        {active ? <Icon name="X" size={14} color={p.foreground} /> : null}
+      </Pressable>
+    </View>
+  );
+}
+
+function FileRow({
+  node,
+  depth,
+  flat,
+  dimmed,
+  touch,
+  theme,
+  onPress,
+}: {
+  node: FileNode;
+  depth: number;
+  flat: boolean;
+  dimmed: boolean;
+  touch: boolean;
+  theme: PluginTheme;
+  onPress(): void;
+}) {
+  const p = palette(theme);
+  const { file } = node;
+  const status = FILE_STATUS[file.status];
+  const baseName = node.path.slice(node.path.lastIndexOf("/") + 1);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={
+        file.oldPath === null
+          ? `${node.path}, ${status.label}`
+          : `${node.path}, renamed from ${file.oldPath}`
+      }
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        height: touch ? 44 : 26,
+        paddingLeft: depth * INDENT + (flat ? 6 : touch ? 40 : 22),
+        paddingRight: 8,
+        borderRadius: 6,
+        backgroundColor: pressed ? p.surface2 : "transparent",
+        opacity: dimmed ? 0.5 : 1,
+      })}
     >
       <Text
         style={{
           width: 12,
           textAlign: "center",
-          color: statusColor(p, node.file.status),
+          color: toneColors(p, status.tone).foreground,
           fontFamily: p.mono,
-          fontSize: p.fontSize.xs,
+          fontSize: p.fontSize.sm,
           fontWeight: "600",
         }}
       >
-        {STATUS_LETTER[node.file.status]}
+        {status.letter}
       </Text>
-      <Text numberOfLines={1} style={{ flex: 1, color: p.foreground, fontSize: p.fontSize.sm }}>
-        {label}
+      <Text
+        numberOfLines={1}
+        ellipsizeMode={flat ? "head" : "middle"}
+        style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: touch ? p.fontSize.base : p.fontSize.sm }}
+      >
+        {flat ? node.path : baseName}
       </Text>
-      <Counts additions={node.file.additions} deletions={node.file.deletions} p={p} />
-      {node.threads > 0 ? (
-        <StatusBadge tone="accent" icon="MessageSquare" label={String(node.threads)} theme={ctx.theme} />
-      ) : null}
+      <LineStats additions={file.additions} deletions={file.deletions} theme={theme} />
+      <ThreadCount count={node.threads} p={p} />
     </Pressable>
   );
 }
 
-function Counts({ additions, deletions, p }: { additions: number; deletions: number; p: Palette }) {
+function ThreadCount({ count, p }: { count: number; p: Palette }) {
+  if (count === 0) return null;
   return (
-    <View style={{ flexDirection: "row", gap: 4 }}>
-      <Text style={{ color: p.statusSuccess, fontSize: p.fontSize.xs, fontVariant: ["tabular-nums"] }}>
-        {`+${additions}`}
-      </Text>
-      <Text style={{ color: p.statusDanger, fontSize: p.fontSize.xs, fontVariant: ["tabular-nums"] }}>
-        {`-${deletions}`}
-      </Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+      <Icon name="MessageSquare" size={12} color={p.infoText} />
+      <Text style={{ color: p.infoText, fontSize: p.fontSize.sm }}>{count}</Text>
     </View>
   );
-}
-
-function statusColor(p: Palette, status: DiffFile["status"]): string {
-  switch (status) {
-    case "added":
-    case "untracked":
-      return p.statusSuccess;
-    case "modified":
-      return p.statusWarning;
-    case "deleted":
-      return p.statusDanger;
-    case "renamed":
-      return p.infoText;
-  }
 }

@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { promisify } from "node:util";
-import { expandContext, findRepo, fingerprint, getDiff, safePath } from "./git.js";
+import { expandContext, findRepo, fingerprint, getDiff, limitFiles, safePath } from "./git.js";
+import type { DiffFile } from "../shared/contracts.js";
 
 const run = promisify(execFile);
 const tempDirs: string[] = [];
@@ -308,5 +309,62 @@ describe("fingerprint", () => {
     const after = await fingerprint(dir);
     assert.notEqual(before, after);
     assert.equal(await fingerprint(dir), after);
+  });
+});
+
+describe("limitFiles", () => {
+  function syntheticFile(path: string, lineCount: number): DiffFile {
+    return {
+      path,
+      oldPath: null,
+      status: "modified",
+      additions: lineCount,
+      deletions: 0,
+      content: "text",
+      hunks: [
+        {
+          oldStart: 1,
+          oldCount: 0,
+          newStart: 1,
+          newCount: lineCount,
+          lines: Array.from({ length: lineCount }, (_, index) => ({
+            type: "add" as const,
+            oldLine: null,
+            newLine: index + 1,
+            text: `line ${index + 1}`,
+          })),
+        },
+      ],
+    };
+  }
+
+  test("marks oversized files too_large and overflow files truncated", () => {
+    const files = [
+      syntheticFile("huge.txt", 5001),
+      syntheticFile("chunk-1.txt", 5000),
+      syntheticFile("chunk-2.txt", 5000),
+      syntheticFile("chunk-3.txt", 5000),
+      syntheticFile("chunk-4.txt", 5000),
+      syntheticFile("chunk-5.txt", 5000),
+      syntheticFile("overflow.txt", 10),
+    ];
+
+    const truncated = limitFiles(files);
+    assert.equal(truncated, true);
+    assert.equal(files[0].content, "too_large");
+    assert.equal(files[0].hunks.length, 0);
+    for (let i = 1; i <= 5; i++) {
+      assert.equal(files[i].content, "text");
+      assert.equal(files[i].hunks.length, 1);
+    }
+    assert.equal(files[6].content, "truncated");
+    assert.equal(files[6].hunks.length, 0);
+  });
+
+  test("returns false when no file is truncated even if one is too_large", () => {
+    const files = [syntheticFile("huge.txt", 5001), syntheticFile("ok.txt", 10)];
+    assert.equal(limitFiles(files), false);
+    assert.equal(files[0].content, "too_large");
+    assert.equal(files[1].content, "text");
   });
 });

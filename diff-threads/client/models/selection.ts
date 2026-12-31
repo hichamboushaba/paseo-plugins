@@ -1,4 +1,4 @@
-import type { LineSide } from "../../shared/contracts.js";
+import type { DiffLine, LineSide } from "../../shared/contracts.js";
 
 export interface Selection { path: string; side: LineSide; from: number; to: number; anchor?: number }
 
@@ -10,7 +10,7 @@ export function selectLine(
   current: Selection | null,
   line: Omit<Selection, "from" | "to" | "anchor"> & { line: number },
   how: "click" | "extend" | "tap",
-): Selection {
+): Selection | null {
   if (how === "click") return fresh(line.path, line.side, line.line);
   if (how === "extend") {
     if (current !== null && current.path === line.path && current.side === line.side) {
@@ -28,16 +28,35 @@ export function selectLine(
   if (current === null || current.path !== line.path || current.side !== line.side) {
     return fresh(line.path, line.side, line.line);
   }
-  if (current.from === current.to) {
-    return {
-      path: line.path,
-      side: line.side,
-      from: Math.min(current.from, line.line),
-      to: Math.max(current.from, line.line),
-      anchor: current.from,
-    };
+  if (current.from === current.to && current.from === line.line) {
+    return null;
   }
-  return fresh(line.path, line.side, line.line);
+  const base = current.anchor ?? current.from;
+  return {
+    path: line.path,
+    side: line.side,
+    from: Math.min(base, line.line),
+    to: Math.max(base, line.line),
+    anchor: base,
+  };
+}
+
+/**
+ * Applies a press or drag on a diff row. Extending keeps to the side the selection started on, so a
+ * drag over a line that side does not have leaves the selection alone.
+ */
+export function selectDiffLine(
+  current: Selection | null,
+  row: { path: string; line: DiffLine; side: LineSide },
+  how: "click" | "extend" | "tap" | "drag",
+): Selection | null {
+  const numberOn = (side: LineSide) => (side === "old" ? row.line.oldLine : row.line.newLine);
+  const keepSide = how !== "click" && current !== null && current.path === row.path && numberOn(current.side) !== null;
+  if (how === "drag" && !keepSide) return current;
+  const side = keepSide ? current.side : row.side;
+  const line = numberOn(side);
+  if (line === null) return current;
+  return selectLine(current, { path: row.path, side, line }, how === "drag" ? "extend" : how);
 }
 
 function stepLine(sorted: number[], target: number, delta: -1 | 1): number | undefined {

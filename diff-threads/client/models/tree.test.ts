@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DiffFile } from "../../shared/contracts.js";
-import { buildTree } from "./tree.js";
+import { buildTree, flattenTree, sortFilesLikeTree } from "./tree.js";
 import type { FolderNode, TreeNode } from "./tree.js";
 
 function makeFile(path: string, additions = 1, deletions = 2): DiffFile {
@@ -79,4 +79,18 @@ test("sorts folders before files alphabetically", () => {
 test("root-level files stay files in nested view", () => {
   const result = buildTree([makeFile("top.ts")], {}, "", false);
   assert.equal(result[0].kind, "file");
+});
+
+test("flattenTree skips the children of collapsed folders", () => {
+  const nodes = buildTree([makeFile("a/x.ts"), makeFile("a/b/y.ts"), makeFile("z.ts")], {}, "", false);
+  assert.deepEqual(
+    flattenTree(nodes, new Set()).map((row) => `${row.depth}:${row.key}`),
+    ["0:folder:a", "1:folder:a/b", "2:file:a/b/y.ts", "1:file:a/x.ts", "0:file:z.ts"],
+  );
+  assert.deepEqual(flattenTree(nodes, new Set(["a"])).map((row) => row.key), ["folder:a", "file:z.ts"]);
+});
+
+test("sortFilesLikeTree lists folders before files", () => {
+  const sorted = sortFilesLikeTree([makeFile("a.ts"), makeFile("b/c.ts"), makeFile("b/d/e.ts")]);
+  assert.deepEqual(sorted.map((file) => file.path), ["b/d/e.ts", "b/c.ts", "a.ts"]);
 });
