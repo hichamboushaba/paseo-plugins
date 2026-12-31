@@ -2,33 +2,21 @@
 
 Versions match the npm package and the `issue-desk/v<version>` tags.
 
-## [Unreleased]
-
-### Changed
-
-- Refreshed the design to match Paseo's own controls: pill buttons, chips, and segmented controls,
-  tinted badges, and radio rows for checkout options.
-- On wide screens, pickers open as a popover attached to their button, only as tall as their options.
-- Pickers show the selected value at the top. Press it there to clear a filter or unassign an issue.
-- Team, cycle, and label filters, and search fields, have a × that clears them.
-- The Label filter lists your own teams' labels, with your team first, and shows each label's group. A label that several teams share appears once, and filtering by it matches it in every team.
-
-### Fixed
-
-- Labels from your teams were missing from the Label filter when Team was Any. A team's label list could also be cut short, and it included workspace labels it should not have.
-
-## [0.1.0]
+## 0.1.0 - 2026-12-31
 
 ### Added
 
-- A **Linear** screen (`issue-desk` plugin) with Linear issues as a list or a board, search, assignee, team, cycle, and
-  label filters, sorting, and paging. Applied filters are remembered.
-- An issue page with the description, pull requests, parent, sub-issues, relations, and comments, and a
-  box to post a comment.
-- Status and assignee changes from the issue page, with **Assign to me**.
-- **Implement** and **Review**: start an agent from an issue in a new worktree, an open workspace, or
-  the project folder, with a Paseo agent profile or a provider and model of your choice.
-- Automatic repository selection from linked pull requests, label, project, and team rules, and the
-  last project used for a team.
+- A **Linear** screen (`issue-desk` plugin) showing Linear issues as a list or a board, with search,
+  assignee, team, cycle, and label filters, sorting, and paging.
+- Remembered view mode and filters (except search text), one-tap × clears on active filters and
+  search fields, and cross-team label deduplication by name with group details.
+- Anchored, auto-sizing desktop popovers for pickers (and native bottom sheets on compact screens),
+  with the selected option pinned at the top for one-tap clearing or unassigning.
+- An issue view with the description, pull requests, parent, sub-issues, relations, and comments,
+  plus posting comments and changing status or assignee (with **Assign to me**).
+- **Implement** and **Review**: start an agent from an issue in a new worktree, an open workspace,
+  or the project folder, with a Paseo agent profile or a provider and model of your choice.
+- Automatic repository selection from linked pull requests, label, project, and team rules, and
+  the last project used for a team.
 - Settings for the Linear connection, launch defaults, prompt templates, and per-repository
   instructions and defaults.
