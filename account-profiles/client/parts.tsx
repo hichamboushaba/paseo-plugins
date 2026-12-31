@@ -1,16 +1,17 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewStyle } from "react-native";
 import type { ProfileColor } from "../shared/providers.js";
 import { type AuthTone, profileColorHex } from "./helpers.js";
+import { extraColors, softTint } from "./theme.js";
 
 export type PluginTheme = PluginHostProps["theme"];
 
 export function sizes(theme: PluginTheme) {
   return {
-    xs: Math.max(11, (theme.fontSize?.sm ?? 13) - 1),
-    sm: theme.fontSize?.sm ?? 13,
+    xs: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+    sm: theme.fontSize?.sm ?? 12,
     base: theme.fontSize?.base ?? 14,
     lg: theme.fontSize?.lg ?? 16,
   };
@@ -41,24 +42,17 @@ export function Button({
   const primary = variant === "primary";
   const danger = variant === "danger";
   const subtle = variant === "subtle";
-  const color = primary
-    ? theme.colors.accentForeground
-    : danger
-      ? theme.colors.statusDanger
-      : subtle
-        ? theme.colors.foregroundMuted
-        : theme.colors.foreground;
-  const borderColor = primary
-    ? "transparent"
-    : danger
-      ? theme.colors.statusDanger
-      : theme.colors.border;
+  const color =
+    primary || danger ? theme.colors.accentForeground : subtle ? theme.colors.foregroundMuted : theme.colors.foreground;
   const backgroundColor = primary
     ? theme.colors.accent
-    : variant === "secondary"
-      ? theme.colors.surface2
-      : "transparent";
+    : danger
+      ? extraColors(theme).destructive
+      : variant === "secondary"
+        ? extraColors(theme).surface3
+        : "transparent";
   const compact = size === "sm";
+  const paddingHorizontal = compact ? 12 : 16;
 
   return (
     <Pressable
@@ -73,18 +67,18 @@ export function Button({
         alignSelf: "flex-start",
         flexDirection: "row",
         alignItems: "center",
+        justifyContent: "center",
         gap: 6,
-        paddingHorizontal: compact ? 10 : 12,
-        paddingVertical: compact ? 5 : 7,
-        borderRadius: compact ? 6 : 7,
-        borderWidth: 1,
-        borderColor,
+        paddingHorizontal,
+        ...(icon === undefined ? null : { paddingLeft: paddingHorizontal - 2 }),
+        minHeight: compact ? 28 : 32,
+        borderRadius: 999,
         backgroundColor,
-        opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
+        opacity: disabled ? 0.5 : pressed ? 0.75 : 1,
       })}
     >
-      {icon === undefined ? null : <Icon name={icon} size={compact ? 13 : 14} color={color} />}
-      <Text style={{ color, fontSize: compact ? sz.xs : sz.sm, fontWeight: "500" }}>{label}</Text>
+      {icon === undefined ? null : <Icon name={icon} size={14} color={color} />}
+      <Text style={{ color, fontSize: compact ? sz.sm : sz.base, fontWeight: "500" }}>{label}</Text>
     </Pressable>
   );
 }
@@ -94,7 +88,7 @@ export function Button({
  * without a height of its own, which hides the labels.
  */
 export function HeaderActions({ children }: { children: ReactNode }) {
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8, height: 30 }}>{children}</View>;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8, height: 28 }}>{children}</View>;
 }
 
 function toneColor(theme: PluginTheme, tone: AuthTone): string {
@@ -124,15 +118,16 @@ export function Badge({
     <View
       style={{
         alignSelf: "flex-start",
-        borderWidth: 1,
-        borderColor: tone === "muted" ? theme.colors.border : color,
-        backgroundColor: theme.colors.surface2,
+        height: 20,
+        justifyContent: "center",
+        paddingHorizontal: 8,
         borderRadius: 999,
-        paddingHorizontal: 7,
-        paddingVertical: 2,
+        borderWidth: 1,
+        borderColor: tone === "muted" ? theme.colors.border : "transparent",
+        backgroundColor: tone === "muted" ? theme.colors.surface2 : softTint(theme, color),
       }}
     >
-      <Text style={{ color, fontSize: sizes(theme).xs, fontWeight: "500" }}>{label}</Text>
+      <Text style={{ color, fontSize: sizes(theme).sm, fontWeight: "400" }}>{label}</Text>
     </View>
   );
 }
@@ -154,33 +149,63 @@ export function CardRow({
   );
 }
 
-export function WarningBanner({ lines, theme }: { lines: readonly string[]; theme: PluginTheme }) {
-  if (lines.length === 0) return null;
+export function WarningBanner({
+  lines,
+  theme,
+  title,
+  action,
+  style,
+}: {
+  lines: readonly string[];
+  theme: PluginTheme;
+  title?: string;
+  action?: ReactNode;
+  style?: ViewStyle;
+}) {
+  if (lines.length === 0 && !title) return null;
+  const sz = sizes(theme);
   return (
     <View
       accessibilityRole="alert"
       style={{
         flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 10,
+        alignItems: "center",
+        gap: 12,
         borderWidth: 1,
-        borderColor: theme.colors.statusWarning,
-        backgroundColor: theme.colors.surface1,
-        borderRadius: 10,
-        paddingHorizontal: 14,
+        borderColor: `${theme.colors.statusWarning}80`,
+        borderRadius: 12,
+        paddingHorizontal: 16,
         paddingVertical: 12,
+        flexWrap: "wrap",
+        ...style,
       }}
     >
-      <View style={{ paddingTop: 2 }}>
-        <Icon name="AlertTriangle" size={16} color={theme.colors.statusWarning} />
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, flexGrow: 1, flexShrink: 1, flexBasis: 240 }}>
+        <View style={{ paddingTop: 3 }}>
+          <Icon name="AlertTriangle" size={14} color={theme.colors.statusWarning} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          {title ? (
+            <Text style={{ color: theme.colors.statusWarning, fontSize: sz.sm, lineHeight: 20, fontWeight: "500" }}>
+              {title}
+            </Text>
+          ) : null}
+          {lines.map((line, index) => (
+            <Text
+              key={index}
+              selectable
+              style={{
+                color: title ? theme.colors.foregroundMuted : theme.colors.foreground,
+                fontSize: sz.sm,
+                lineHeight: 20,
+              }}
+            >
+              {line}
+            </Text>
+          ))}
+        </View>
       </View>
-      <View style={{ flex: 1, gap: 6 }}>
-        {lines.map((line, index) => (
-          <Text key={index} style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: 19 }}>
-            {line}
-          </Text>
-        ))}
-      </View>
+      {action}
     </View>
   );
 }
@@ -222,11 +247,12 @@ export function Muted({ children, theme }: { children: string; theme: PluginThem
 export function fieldStyle(theme: PluginTheme) {
   return {
     borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-    borderRadius: 7,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderColor: extraColors(theme).borderStrong,
+    backgroundColor: theme.colors.surface2,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    minHeight: 32,
     color: theme.colors.foreground,
     fontSize: sizes(theme).base,
   };
