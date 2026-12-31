@@ -3,6 +3,12 @@
   "name": "Linear",
   "description": "Browse Linear issues in a list or board, inspect details and comments, and launch Paseo agents with per-repo instructions.",
   "icon": "assets/icon.png",
+  "media": [
+    "images/browse-issues.png",
+    "images/launch-agent.png",
+    "images/board-and-filters.png",
+    "images/settings-repos.png"
+  ],
   "requirements": {
     "paseo": ">=0.23.0"
   }

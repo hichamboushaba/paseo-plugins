@@ -6,6 +6,8 @@ See the [changelog](https://github.com/hichamboushaba/paseo-plugins/blob/main/is
 
 Requires Paseo `>=0.23.0` and a Linear personal API key.
 
+![The Linear screen in Paseo, with a filtered issue list beside the selected issue](images/browse-issues.png)
+
 ## Install
 
 Install the published package from npm:
@@ -47,11 +49,15 @@ Open **Linear** in the sidebar and paste a personal API key, which you can creat
 - The issue page shows the description, pull requests, parent, sub-issues, relations, and comments. You can post a comment from it.
 - Select the status or the assignee on the issue page to change it in Linear. **Assign to me** takes the issue in one step. This needs an API key with write access.
 
+![The board on desktop, and the label filter on a phone](images/board-and-filters.png)
+
 The Command Center also has **Open Linear**.
 
 ## Start an agent
 
 **Implement** and **Review** open the same launch form.
+
+![The launch form, with the repository matched from the linked pull request](images/launch-agent.png)
 
 **Repository.** The first match wins:
 
@@ -62,6 +68,10 @@ The Command Center also has **Open Linear**.
 5. A Linear project with the same name as the Paseo project.
 6. The last project used for the issue's team.
 7. The first project.
+
+Matching rules, instructions, the base branch, and the agent profile are set per repository in **Settings → Plugins → Linear → Repositories**:
+
+![The settings of one repository, with its instructions and matching rules](images/settings-repos.png)
 
 **Workspace and branch.** For a new worktree, **Implement** checks out the issue's branch when it already exists and otherwise creates it. **Review** checks out the linked pull request when there is one. You can also use an open workspace or the project folder.
 
