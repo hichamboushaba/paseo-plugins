@@ -11,26 +11,6 @@ const DENY_MODE_CHANGE = "Mode changes are controlled by the Changes+ Ask/Edit s
 const DENY_ASK_MODE =
   "Thread is in Ask (read-only) mode. File reads, repo search, and simple read-only commands (git diff/show/log/status, rg, find, ls, cat, head, tail) without pipes or redirects are allowed; switch to Edit mode for edits or other commands.";
 
-const READ_ONLY_GIT_SUBCOMMANDS = new Set([
-  "status",
-  "diff",
-  "show",
-  "log",
-  "blame",
-  "ls-files",
-  "grep",
-  "rev-parse",
-  "merge-base",
-  "cat-file",
-  "ls-tree",
-  "rev-list",
-  "shortlog",
-  "describe",
-  "diff-tree",
-  "diff-index",
-  "diff-files",
-]);
-
 const SAFE_GIT_GLOBAL_FLAGS = new Set([
   "--no-pager",
   "-P",
@@ -51,29 +31,453 @@ const SAFE_GIT_BRANCH_FLAGS = new Set([
   "--show-current",
 ]);
 
-const UNSAFE_GIT_FLAGS = new Set([
-  "--output",
-  "--ext-diff",
-  "--textconv",
-  "--exec",
-  "--upload-pack",
-  "--no-index",
-  "--config",
-  "--git-dir",
-  "--work-tree",
-  "--paginate",
-]);
-
-const GIT_SUBCOMMANDS_ALLOWING_SHORT_O = new Set(["ls-files", "grep"]);
-
 interface FlagAllowlist {
   shortBool: string;
+  shortOptionalValue?: string;
   shortValue?: string;
   shortPath?: string;
+  allowNumericDash?: boolean;
   longBool: ReadonlySet<string>;
+  longOptionalValue?: ReadonlySet<string>;
   longValue?: ReadonlySet<string>;
   longPath?: ReadonlySet<string>;
 }
+
+const GIT_DIFF_TREE_FLAGS: FlagAllowlist = {
+  shortBool: "rtmcpsz",
+  shortOptionalValue: "UMC",
+  longBool: new Set([
+    "--root",
+    "--no-commit-id",
+    "--name-only",
+    "--name-status",
+    "--numstat",
+    "--shortstat",
+    "--summary",
+    "--raw",
+    "--patch",
+    "--no-patch",
+    "--cached",
+    "--quiet",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--full-index",
+    "--no-renames",
+  ]),
+  longOptionalValue: new Set([
+    "--stat",
+    "--unified",
+    "--find-renames",
+    "--find-copies",
+    "--color",
+    "--abbrev",
+    "--format",
+    "--pretty",
+  ]),
+  longValue: new Set(["--diff-filter"]),
+};
+
+const GIT_SUBCOMMAND_FLAGS: Record<string, FlagAllowlist> = {
+  status: {
+    shortBool: "sbvzu",
+    longBool: new Set([
+      "--short",
+      "--branch",
+      "--show-stash",
+      "--long",
+      "--verbose",
+      "--no-renames",
+      "--renames",
+      "--ahead-behind",
+      "--no-ahead-behind",
+      "--no-column",
+      "--null",
+    ]),
+    longOptionalValue: new Set(["--porcelain", "--untracked-files", "--ignored", "--column"]),
+  },
+  diff: {
+    shortBool: "psbwWRz",
+    shortOptionalValue: "UMC",
+    shortValue: "SG",
+    longBool: new Set([
+      "--numstat",
+      "--shortstat",
+      "--summary",
+      "--compact-summary",
+      "--name-only",
+      "--name-status",
+      "--patch",
+      "--no-patch",
+      "--raw",
+      "--cached",
+      "--staged",
+      "--ignore-space-change",
+      "--ignore-all-space",
+      "--ignore-space-at-eol",
+      "--ignore-cr-at-eol",
+      "--ignore-blank-lines",
+      "--function-context",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--no-prefix",
+      "--full-index",
+      "--check",
+      "--pickaxe-regex",
+      "--all-match",
+      "--minimal",
+      "--patience",
+      "--histogram",
+      "--exit-code",
+      "--quiet",
+      "--merge-base",
+    ]),
+    longOptionalValue: new Set([
+      "--stat",
+      "--dirstat",
+      "--unified",
+      "--find-renames",
+      "--find-copies",
+      "--word-diff",
+      "--color",
+      "--color-words",
+      "--abbrev",
+      "--relative",
+    ]),
+    longValue: new Set(["--diff-filter", "--diff-algorithm", "--word-diff-regex", "--inter-hunk-context"]),
+  },
+  show: {
+    shortBool: "psqbwWmcRz",
+    shortOptionalValue: "UMC",
+    longBool: new Set([
+      "--oneline",
+      "--numstat",
+      "--shortstat",
+      "--summary",
+      "--compact-summary",
+      "--name-only",
+      "--name-status",
+      "--patch",
+      "--no-patch",
+      "--raw",
+      "--quiet",
+      "--abbrev-commit",
+      "--no-abbrev-commit",
+      "--ignore-space-change",
+      "--ignore-all-space",
+      "--ignore-blank-lines",
+      "--function-context",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--no-prefix",
+      "--full-index",
+      "--first-parent",
+      "--no-notes",
+      "--show-signature",
+    ]),
+    longOptionalValue: new Set([
+      "--stat",
+      "--unified",
+      "--find-renames",
+      "--find-copies",
+      "--word-diff",
+      "--color",
+      "--color-words",
+      "--abbrev",
+      "--format",
+      "--pretty",
+      "--notes",
+    ]),
+    longValue: new Set(["--date", "--diff-filter", "--diff-algorithm"]),
+  },
+  log: {
+    allowNumericDash: true,
+    shortBool: "pusmcrzbwW",
+    shortOptionalValue: "UMC",
+    shortValue: "nSG",
+    longBool: new Set([
+      "--oneline",
+      "--numstat",
+      "--shortstat",
+      "--summary",
+      "--compact-summary",
+      "--name-only",
+      "--name-status",
+      "--patch",
+      "--no-patch",
+      "--raw",
+      "--graph",
+      "--no-decorate",
+      "--all",
+      "--first-parent",
+      "--merges",
+      "--no-merges",
+      "--reverse",
+      "--topo-order",
+      "--date-order",
+      "--author-date-order",
+      "--follow",
+      "--full-history",
+      "--simplify-by-decoration",
+      "--abbrev-commit",
+      "--no-abbrev-commit",
+      "--full-diff",
+      "--no-renames",
+      "--ignore-space-change",
+      "--ignore-all-space",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--all-match",
+      "--regexp-ignore-case",
+      "--fixed-strings",
+      "--extended-regexp",
+      "--basic-regexp",
+      "--cherry",
+      "--cherry-mark",
+      "--cherry-pick",
+      "--left-right",
+      "--left-only",
+      "--right-only",
+      "--boundary",
+      "--parents",
+      "--children",
+      "--source",
+      "--no-notes",
+      "--show-signature",
+      "--ancestry-path",
+    ]),
+    longOptionalValue: new Set([
+      "--stat",
+      "--decorate",
+      "--branches",
+      "--tags",
+      "--remotes",
+      "--unified",
+      "--find-renames",
+      "--find-copies",
+      "--word-diff",
+      "--color",
+      "--abbrev",
+      "--format",
+      "--pretty",
+      "--relative",
+      "--notes",
+    ]),
+    longValue: new Set([
+      "--max-count",
+      "--skip",
+      "--since",
+      "--after",
+      "--until",
+      "--before",
+      "--author",
+      "--committer",
+      "--grep",
+      "--date",
+      "--diff-filter",
+      "--glob",
+      "--exclude",
+    ]),
+  },
+  blame: {
+    shortBool: "nltsewpf",
+    shortOptionalValue: "MC",
+    shortValue: "L",
+    longBool: new Set([
+      "--porcelain",
+      "--line-porcelain",
+      "--incremental",
+      "--show-name",
+      "--show-number",
+      "--show-email",
+      "--show-stats",
+      "--reverse",
+      "--first-parent",
+      "--follow",
+      "--root",
+      "--color-lines",
+      "--color-by-age",
+      "--minimal",
+      "--no-progress",
+    ]),
+    longOptionalValue: new Set(["--abbrev"]),
+    longValue: new Set(["--date", "--since", "--ignore-rev"]),
+  },
+  "ls-files": {
+    shortBool: "cdmoisukzvtf",
+    shortValue: "x",
+    longBool: new Set([
+      "--cached",
+      "--deleted",
+      "--modified",
+      "--others",
+      "--ignored",
+      "--stage",
+      "--unmerged",
+      "--killed",
+      "--directory",
+      "--no-empty-directory",
+      "--eol",
+      "--full-name",
+      "--deduplicate",
+      "--exclude-standard",
+      "--error-unmatch",
+      "--debug",
+    ]),
+    longOptionalValue: new Set(["--abbrev"]),
+    longValue: new Set(["--exclude", "--format"]),
+  },
+  grep: {
+    shortBool: "inIvEFGPwclLohHqpWza",
+    shortValue: "eABCm",
+    shortPath: "f",
+    longBool: new Set([
+      "--ignore-case",
+      "--line-number",
+      "--column",
+      "--invert-match",
+      "--extended-regexp",
+      "--fixed-strings",
+      "--basic-regexp",
+      "--perl-regexp",
+      "--word-regexp",
+      "--count",
+      "--files-with-matches",
+      "--files-without-match",
+      "--only-matching",
+      "--name-only",
+      "--full-name",
+      "--heading",
+      "--break",
+      "--show-function",
+      "--function-context",
+      "--quiet",
+      "--cached",
+      "--untracked",
+      "--all-match",
+      "--and",
+      "--or",
+      "--not",
+      "--recurse-submodules",
+      "--text",
+      "--null",
+      "--no-color",
+    ]),
+    longOptionalValue: new Set(["--color"]),
+    longValue: new Set([
+      "--regexp",
+      "--after-context",
+      "--before-context",
+      "--context",
+      "--max-count",
+      "--max-depth",
+      "--threads",
+    ]),
+    longPath: new Set(["--file"]),
+  },
+  "rev-parse": {
+    shortBool: "q",
+    longBool: new Set([
+      "--verify",
+      "--quiet",
+      "--symbolic",
+      "--symbolic-full-name",
+      "--show-toplevel",
+      "--show-prefix",
+      "--show-cdup",
+      "--is-inside-work-tree",
+      "--is-bare-repository",
+      "--git-dir",
+      "--git-common-dir",
+      "--end-of-options",
+      "--revs-only",
+      "--no-revs",
+      "--all",
+    ]),
+    longOptionalValue: new Set(["--short", "--abbrev-ref", "--branches", "--tags", "--remotes"]),
+    longValue: new Set(["--path-format", "--glob", "--exclude"]),
+  },
+  "merge-base": {
+    shortBool: "a",
+    longBool: new Set(["--all", "--is-ancestor", "--fork-point", "--octopus", "--independent"]),
+  },
+  "cat-file": {
+    shortBool: "tspe",
+    longBool: new Set(["--allow-unknown-type", "--follow-symlinks"]),
+  },
+  "ls-tree": {
+    shortBool: "drtlz",
+    longBool: new Set(["--long", "--name-only", "--name-status", "--object-only", "--full-name", "--full-tree"]),
+    longOptionalValue: new Set(["--abbrev"]),
+    longValue: new Set(["--format"]),
+  },
+  "rev-list": {
+    allowNumericDash: true,
+    shortBool: "",
+    shortValue: "n",
+    longBool: new Set([
+      "--count",
+      "--all",
+      "--first-parent",
+      "--merges",
+      "--no-merges",
+      "--reverse",
+      "--topo-order",
+      "--date-order",
+      "--author-date-order",
+      "--left-right",
+      "--left-only",
+      "--right-only",
+      "--cherry",
+      "--cherry-mark",
+      "--cherry-pick",
+      "--boundary",
+      "--parents",
+      "--ancestry-path",
+      "--oneline",
+      "--abbrev-commit",
+      "--objects",
+      "--no-object-names",
+      "--quiet",
+    ]),
+    longOptionalValue: new Set(["--branches", "--tags", "--remotes", "--abbrev", "--format", "--pretty"]),
+    longValue: new Set([
+      "--max-count",
+      "--skip",
+      "--since",
+      "--after",
+      "--until",
+      "--before",
+      "--author",
+      "--committer",
+      "--grep",
+      "--glob",
+      "--exclude",
+    ]),
+  },
+  shortlog: {
+    allowNumericDash: true,
+    shortBool: "nsec",
+    shortOptionalValue: "w",
+    longBool: new Set(["--numbered", "--summary", "--email", "--committer", "--all", "--no-merges", "--merges"]),
+    longOptionalValue: new Set(["--format"]),
+    longValue: new Set(["--since", "--after", "--until", "--before", "--author", "--group"]),
+  },
+  describe: {
+    shortBool: "",
+    longBool: new Set(["--all", "--tags", "--contains", "--exact-match", "--long", "--always", "--first-parent"]),
+    longOptionalValue: new Set(["--abbrev", "--candidates", "--dirty", "--broken"]),
+    longValue: new Set(["--match", "--exclude"]),
+  },
+  "diff-tree": GIT_DIFF_TREE_FLAGS,
+  "diff-index": GIT_DIFF_TREE_FLAGS,
+  "diff-files": GIT_DIFF_TREE_FLAGS,
+};
 
 const SIMPLE_CMD_FLAGS: Record<"ls" | "cat" | "head" | "tail" | "wc", FlagAllowlist> = {
   ls: {
@@ -359,7 +763,7 @@ function walkCommandArgs(
   startIndex: number,
   handlers: {
     onFlag(flag: { name: string; value: string | null; raw: string }, nextValue: () => string | undefined): boolean;
-    onPositional(arg: string): boolean;
+    onPositional(arg: string, afterDoubleDash: boolean): boolean;
   },
 ): boolean {
   let afterDoubleDash = false;
@@ -376,7 +780,7 @@ function walkCommandArgs(
       }
       continue;
     }
-    if (!handlers.onPositional(arg)) {
+    if (!handlers.onPositional(arg, afterDoubleDash)) {
       return false;
     }
   }
@@ -399,6 +803,10 @@ function validateAllowedFlag(
       onFlagSeen?.(name);
       return true;
     }
+    if (allow.longOptionalValue?.has(name)) {
+      onFlagSeen?.(name);
+      return true;
+    }
     if (allow.longValue?.has(name)) {
       const val = value ?? nextValue();
       if (val === undefined) return false;
@@ -414,12 +822,22 @@ function validateAllowedFlag(
     return false;
   }
 
+  if (allow.allowNumericDash && /^-\d+$/.test(raw)) {
+    return true;
+  }
+
   if (raw.length < 2) return false;
   const body = raw.slice(1);
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
     if (allow.shortBool.includes(ch)) {
       onFlagSeen?.(`-${ch}`);
+      continue;
+    }
+    if (allow.shortOptionalValue?.includes(ch)) {
+      onFlagSeen?.(`-${ch}`);
+      const rest = body.slice(i + 1);
+      if (rest.length > 0 && /^\d+%?$/.test(rest)) return true;
       continue;
     }
     if (allow.shortValue?.includes(ch)) {
@@ -439,6 +857,15 @@ function validateAllowedFlag(
     return false;
   }
   return true;
+}
+
+function isSafeGitPositional(arg: string, afterDoubleDash: boolean, effectiveCwd: string, root: string): boolean {
+  if (afterDoubleDash) {
+    return isSafePathArg(arg, effectiveCwd, root);
+  }
+  const looksLikePathEscape =
+    arg.startsWith("/") || arg.startsWith("~") || /(?:^|[/\\])\.\.(?:[/\\]|$)/.test(arg);
+  return !looksLikePathEscape || isSafePathArg(arg, effectiveCwd, root);
 }
 
 function isReadOnlyGitCommand(tokens: string[], cmdCwd: string, root: string): boolean {
@@ -478,25 +905,14 @@ function isReadOnlyGitCommand(tokens: string[], cmdCwd: string, root: string): b
     return true;
   }
 
-  if (!READ_ONLY_GIT_SUBCOMMANDS.has(sub)) {
+  const allow = GIT_SUBCOMMAND_FLAGS[sub];
+  if (!allow) {
     return false;
   }
 
   return walkCommandArgs(tokens, i, {
-    onFlag: ({ name, value, raw }, nextValue) => {
-      if (UNSAFE_GIT_FLAGS.has(name)) return false;
-      if (!GIT_SUBCOMMANDS_ALLOWING_SHORT_O.has(sub) && (name === "-o" || raw.startsWith("-o"))) {
-        return false;
-      }
-      if (sub === "grep" && (name === "-f" || name === "--file")) {
-        const fileArg = value ?? nextValue();
-        return Boolean(fileArg && isSafePathArg(fileArg, effectiveCwd, root));
-      }
-      return true;
-    },
-    onPositional: (arg) =>
-      !(arg.startsWith("/") || arg.startsWith("..") || arg.startsWith("~")) ||
-      isSafePathArg(arg, effectiveCwd, root),
+    onFlag: (flag, nextValue) => validateAllowedFlag(flag, nextValue, allow, effectiveCwd, root),
+    onPositional: (arg, afterDoubleDash) => isSafeGitPositional(arg, afterDoubleDash, effectiveCwd, root),
   });
 }
 
