@@ -10,10 +10,17 @@ type OpenRequest = Pick<
 >;
 type RulesReader = Pick<PluginSettings<typeof rulesSettings.schema>, "read">;
 
-/** Throws, which makes Paseo refuse the launch, when the rules do not allow the provider in the agent's repository. */
-export async function assertLaunchAllowed(request: OpenRequest, rules: RulesReader): Promise<void> {
+/**
+ * Throws, which makes Paseo refuse the launch, when the rules do not allow the provider in the agent's repository.
+ * A detached agent has no parent label, so only `callerAgentId` tells that another agent started it.
+ */
+export async function assertLaunchAllowed(
+  request: OpenRequest,
+  rules: RulesReader,
+  callerAgentId?: string,
+): Promise<void> {
   if (request.reason !== "create") return;
-  const startedByAgent = Boolean(request.labels[PARENT_AGENT_LABEL]);
+  const startedByAgent = callerAgentId !== undefined || Boolean(request.labels[PARENT_AGENT_LABEL]);
 
   const current = await rules.read();
   if (current.status !== "ready") {

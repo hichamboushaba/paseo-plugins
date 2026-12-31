@@ -20,13 +20,14 @@ Requires Paseo 0.22.4 or later and `git` on the daemon host. Open **Settings →
 
 **Applies to** decides which launches are checked:
 
-- **Agents started by other agents** (default): chats you start yourself work everywhere.
-- **Every new agent, including mine**: your own chats are checked too, and so are the hidden helper agents Paseo starts, for example to name a chat.
+- **Agents started by other agents** (default): chats you start yourself work everywhere, and so do scheduled agents.
+- **Every new agent, including mine**: your own chats and scheduled agents are checked too, and so are the hidden helper agents Paseo starts, for example to name a chat.
 
 ## Limits
 
-- Paseo does not tell plugins who started a detached agent. With the default setting, detached agents are not checked.
-- With the default setting, `paseo run --host` from an agent on another host is checked only when the command passes the `paseo.parent-agent-id` label. Paseo's own agent tools pass it.
+- Before Paseo 0.23, plugins cannot tell who started a detached agent. With the default setting, detached agents are not checked there.
+- Paseo does not tell plugins who created a schedule. With the default setting, agents started by a schedule are not checked, even when another agent created it.
+- With the default setting, an agent started from another host is checked only when it has the `paseo.parent-agent-id` label. Paseo's agent tools add it, except for detached agents. With `paseo run --host`, you have to add it yourself.
 - Rules apply to a provider, not to a model. If two providers offer the same model, each needs its own rule.
 - Agents that already exist can be reopened anywhere. The exception is an agent whose provider never saved a session, because Paseo opens it as a new one.
 - If Git fails while reading a repository, a provider with a rule is refused. If the saved rules cannot be read, agents cannot start other agents on that host until you reset the rules in the settings.

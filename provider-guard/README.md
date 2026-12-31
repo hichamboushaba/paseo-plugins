@@ -50,7 +50,7 @@ The settings screen saves to `plugin-settings/provider-guard/rules.json` in the 
 
 ## Why it uses `agent.open.before`
 
-`agent.create.before` runs earlier, but in Paseo 0.22.4 it does not say who is starting the agent. `agent.open.before` receives the `paseo.parent-agent-id` label, which Paseo sets on agents started by another agent, including one on another host. It still runs before the provider starts and before the agent is saved, so a refused launch leaves nothing behind.
+`agent.create.before` runs earlier, but in Paseo 0.22.4 it does not say who is starting the agent. In `agent.open.before`, an agent started by another agent has the `paseo.parent-agent-id` label, even when that other agent is on another host. A detached agent has no such label, but Paseo 0.23 and later pass the calling agent's ID as `origin.agentId`. The hook still runs before the provider starts and before the agent is saved, so a refused launch leaves nothing behind.
 
 ## Development
 

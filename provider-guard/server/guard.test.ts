@@ -89,6 +89,7 @@ test("a Git failure refuses the launch in both modes", async () => {
 test("by default only agents started by another agent are limited; every-new-agent limits the rest too", async () => {
   const mine = launch(web, { labels: {} });
   await assertLaunchAllowed(mine, except);
+  await assert.rejects(assertLaunchAllowed(mine, except, "caller"), /not allowed/u, "a detached agent has no label");
   const everyone = reader({ ...(await except.read()).values, appliesTo: "every-new-agent" });
   await assert.rejects(assertLaunchAllowed(mine, everyone), /not allowed/u);
 });

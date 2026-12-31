@@ -15,12 +15,12 @@ const APPLIES_OPTIONS: { value: Rules["appliesTo"]; title: string; hint: string 
   {
     value: "agent-started",
     title: "Agents started by other agents",
-    hint: "Detached agents are not limited, because Paseo cannot tell who started them.",
+    hint: "Chats you start yourself and scheduled agents are not limited.",
   },
   {
     value: "every-new-agent",
     title: "Every new agent, including mine",
-    hint: "Detached agents too. Agents that already exist can still be reopened.",
+    hint: "Your own chats and scheduled agents too. Agents that already exist can still be reopened.",
   },
 ];
 
