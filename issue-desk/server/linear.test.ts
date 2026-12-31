@@ -151,6 +151,11 @@ describe("fetchIssues filter construction", () => {
     assert.deepEqual(filter.labels, { some: { id: { eq: "label-bug" } } });
   });
 
+  it("matches a label by name across teams when the filter names it", async () => {
+    const filter = await filterFor({ labelId: "name:Kiwi" });
+    assert.deepEqual(filter.labels, { some: { name: { eq: "Kiwi" } } });
+  });
+
   it("matches a plain text search against title or description", async () => {
     const filter = await filterFor({ search: "  coupon  " });
     assert.deepEqual(filter.or, [

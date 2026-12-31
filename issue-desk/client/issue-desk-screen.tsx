@@ -17,7 +17,15 @@ import {
   useSaveApiKey,
   useTeamFacets,
 } from "./data.js";
-import { ANY, cycleLabel, errorMessage, filtersForTeam, RELATIVE_CYCLES } from "./helpers.js";
+import {
+  ANY,
+  cycleLabel,
+  dedupeCatalogLabels,
+  errorMessage,
+  filtersForTeam,
+  labelFilterValue,
+  RELATIVE_CYCLES,
+} from "./helpers.js";
 import { IssueDetailView } from "./issue-detail.js";
 import { LaunchView } from "./launch-view.js";
 import { IssueListView } from "./list-view.js";
@@ -251,10 +259,7 @@ function FilterBar({
   const cycles = mergeById(catalog?.cycles ?? [], facets.data?.cycles ?? []);
   const allLabels = mergeById(catalog?.labels ?? [], facets.data?.labels ?? []);
   const teamCycles = teamId ? cycles.filter((cycle) => cycle.teamId === teamId) : [];
-  const labels = allLabels
-    .filter((label) => !teamId || !label.teamId || label.teamId === teamId)
-    // Team labels come first, then workspace labels. Each group is alphabetical.
-    .sort((a, b) => (a.teamId === null ? 1 : 0) - (b.teamId === null ? 1 : 0) || a.name.localeCompare(b.name));
+  const labels = dedupeCatalogLabels(allLabels, teamId);
   const facetsStatus = facets.isLoading ? <InlineLoading theme={theme} label="Loading team options…" /> : undefined;
   return (
     <ScrollView
@@ -277,11 +282,9 @@ function FilterBar({
             detail: team.isMember ? `Your team · ${team.key}` : team.key,
           })),
         ]}
-        onChange={(value) => {
-          const labelTeamId = allLabels.find((label) => label.id === ui.labelId)?.teamId;
-          const inCatalog = (catalog?.labels ?? []).some((label) => label.id === ui.labelId);
-          onUiChange(filtersForTeam(value === ANY ? null : value, ui, labelTeamId, inCatalog));
-        }}
+        onChange={(value) =>
+          onUiChange(filtersForTeam(value === ANY ? null : value, ui, catalog?.labels ?? [], facets.data?.labels ?? []))
+        }
       />
       <FilterPicker
         theme={theme}
@@ -303,9 +306,9 @@ function FilterBar({
         options={[
           { value: ANY, label: "Any" },
           ...labels.map((label) => ({
-            value: label.id,
+            value: labelFilterValue(label.name),
             label: label.name,
-            detail: [label.groupName, label.teamKey].filter(Boolean).join(" · ") || undefined,
+            detail: label.groupName ?? undefined,
             leading: <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: label.color }} />,
           })),
         ]}

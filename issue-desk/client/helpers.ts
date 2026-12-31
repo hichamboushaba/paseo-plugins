@@ -1,7 +1,9 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
 import { defaultAgentTitle } from "../shared/prompts.js";
 import {
+  LABEL_NAME_PREFIX,
   STATE_TYPE_ORDER,
+  type CatalogLabel,
   type IssuePerson,
   type IssueRelation,
   type IssueState,
@@ -115,23 +117,76 @@ export const RELATIVE_CYCLES: readonly { value: string; label: string }[] = [
   { value: "none", label: "No cycle" },
 ];
 
+/** Linear keeps a separate copy of each label per team, so a filter names the label and matches it in every team. */
+export function labelFilterValue(name: string): string {
+  return `${LABEL_NAME_PREFIX}${name}`;
+}
+
+export function isNameLabelFilter(value: string | null): boolean {
+  return value?.startsWith(LABEL_NAME_PREFIX) ?? false;
+}
+
 /**
- * Filters after the Team picker changes. A label stays selected when it still fits: a workspace label fits every
- * team, and a team's label fits only that team. Switching to Any keeps a team label only if it is in the catalog,
- * which means it belongs to one of the viewer's teams.
+ * One entry per label name, as Linear's own picker shows it. With a team chosen, that team's copy of a label is shown
+ * instead of a workspace label of the same name. Team labels come first, then workspace labels, each group alphabetical.
+ */
+export function dedupeCatalogLabels(labels: readonly CatalogLabel[], teamId: string | null): CatalogLabel[] {
+  const representatives = new Map<string, CatalogLabel>();
+  for (const label of labels) {
+    if (teamId && label.teamId && label.teamId !== teamId) continue;
+    const key = label.name.trim().toLowerCase();
+    const current = representatives.get(key);
+    if (!current || labelRank(label, teamId) > labelRank(current, teamId)) representatives.set(key, label);
+  }
+  return [...representatives.values()].sort(
+    (a, b) => (a.teamId === null ? 1 : 0) - (b.teamId === null ? 1 : 0) || a.name.localeCompare(b.name),
+  );
+}
+
+/** The chosen team's own copy ranks highest, then a copy that has a group name. */
+function labelRank(label: CatalogLabel, teamId: string | null): number {
+  return (teamId !== null && label.teamId === teamId ? 2 : 0) + (label.groupName ? 1 : 0);
+}
+
+/**
+ * Whether a selected label still exists for the chosen team. A name fits when a workspace label or that team's label
+ * has it. An ID fits when its team is the chosen team or it is a workspace label. Switching to Any keeps an ID only if
+ * it is in the catalog, which means it belongs to one of the viewer's teams.
+ */
+function labelFits(
+  labelId: string,
+  teamId: string | null,
+  catalogLabels: readonly CatalogLabel[],
+  loadedLabels: readonly CatalogLabel[],
+): boolean {
+  const known = [...catalogLabels, ...loadedLabels];
+  if (isNameLabelFilter(labelId)) {
+    const name = labelId.slice(LABEL_NAME_PREFIX.length);
+    return known.some(
+      (label) => label.name === name && (teamId === null || label.teamId === null || label.teamId === teamId),
+    );
+  }
+  const label = known.find((entry) => entry.id === labelId);
+  if (!label) return false;
+  if (teamId === null) return label.teamId === null || catalogLabels.some((entry) => entry.id === labelId);
+  return label.teamId === null || label.teamId === teamId;
+}
+
+/**
+ * Filters after the Team picker changes. A label stays selected when it still fits the chosen team. The catalog and the
+ * facets of the team that was selected before are the labels the picker knows about.
  */
 export function filtersForTeam(
   teamId: string | null,
   current: { cycle: string; labelId: string | null },
-  labelTeamId: string | null | undefined,
-  inCatalog?: boolean,
+  catalogLabels: readonly CatalogLabel[],
+  loadedLabels: readonly CatalogLabel[] = [],
 ): { teamId: string | null; cycle: string; labelId: string | null } {
-  const labelFits =
-    teamId === null ? labelTeamId === null || inCatalog === true : labelTeamId === null || labelTeamId === teamId;
+  const keepLabel = current.labelId !== null && labelFits(current.labelId, teamId, catalogLabels, loadedLabels);
   return {
     teamId,
     cycle: RELATIVE_CYCLES.some((cycle) => cycle.value === current.cycle) ? current.cycle : ANY,
-    labelId: labelFits ? current.labelId : null,
+    labelId: keepLabel ? current.labelId : null,
   };
 }
 

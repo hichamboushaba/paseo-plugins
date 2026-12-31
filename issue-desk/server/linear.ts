@@ -18,7 +18,7 @@ import type {
   SortField,
   TeamFacets,
 } from "../shared/types.js";
-import { normalizeStateType, STATE_TYPE_ORDER } from "../shared/types.js";
+import { LABEL_NAME_PREFIX, normalizeStateType, STATE_TYPE_ORDER } from "../shared/types.js";
 import { sortIssues } from "../shared/sort.js";
 
 const LINEAR_ENDPOINT = "https://api.linear.app/graphql";
@@ -432,7 +432,12 @@ function buildIssueFilter(filters: IssueListFilters): Record<string, unknown> {
   if (filters.assigneeScope === "unassigned") filter.assignee = { null: true };
   if (!filters.includeClosed) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
   if (filters.teamId) filter.team = { id: { eq: filters.teamId } };
-  if (filters.labelId) filter.labels = { some: { id: { eq: filters.labelId } } };
+  if (filters.labelId) {
+    const label = filters.labelId.startsWith(LABEL_NAME_PREFIX)
+      ? { name: { eq: filters.labelId.slice(LABEL_NAME_PREFIX.length) } }
+      : { id: { eq: filters.labelId } };
+    filter.labels = { some: label };
+  }
   const cycle = cycleClause(filters.cycleFilter);
   if (cycle) filter.cycle = cycle;
   if (search) {

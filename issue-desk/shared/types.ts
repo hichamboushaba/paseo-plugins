@@ -178,6 +178,9 @@ export const CatalogLabelSchema = z.object({
 });
 export type CatalogLabel = z.infer<typeof CatalogLabelSchema>;
 
+/** A label filter that names a label, such as `name:Kiwi`, matches it in every team. A filter without it holds a label ID. */
+export const LABEL_NAME_PREFIX = "name:";
+
 export const FilterCatalogSchema = z.object({
   viewer: IssuePersonSchema.nullable(),
   teams: z.array(IssueTeamSchema),
