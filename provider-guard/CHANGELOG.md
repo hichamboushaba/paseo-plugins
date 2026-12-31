@@ -2,7 +2,7 @@
 
 Versions match the npm package and the `provider-guard/v<version>` tags.
 
-## Unreleased
+## 0.1.0 - 2026-12-31
 
 ### Added
 

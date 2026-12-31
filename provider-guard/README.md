@@ -10,10 +10,10 @@ Requires Paseo `>=0.22.4`.
 
 ## Install
 
-From a checkout of this repository, install the plugin directory by path:
+Install the published package from npm:
 
 ```bash
-paseo plugin install /absolute/path/to/paseo-plugins/provider-guard
+paseo plugin install npm:paseo-provider-guard
 paseo plugin ls provider-guard
 ```
 
@@ -58,5 +58,7 @@ The settings screen saves to `plugin-settings/provider-guard/rules.json` in the 
 cd provider-guard
 npm install
 npm run typecheck && npm test
-paseo plugin reload provider-guard
+paseo plugin install "$PWD"
 ```
+
+After a change, run `paseo plugin reload provider-guard`.
