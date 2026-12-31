@@ -31,6 +31,9 @@ export function TopBar({
   onViewChange,
   refreshing,
   onRefresh,
+  threadCount,
+  jumperOpen = false,
+  onToggleJumper,
   threadsButton,
 }: {
   theme: PluginTheme;
@@ -45,6 +48,9 @@ export function TopBar({
   onViewChange(view: ViewMode): void;
   refreshing: boolean;
   onRefresh(): void;
+  threadCount?: number;
+  jumperOpen?: boolean;
+  onToggleJumper?(): void;
   threadsButton?: ReactNode;
 }) {
   const p = palette(theme);
@@ -82,6 +88,41 @@ export function TopBar({
       >
         <Icon name="RefreshCw" size={14} color={p.foregroundMuted} />
       </Pressable>
+      {onToggleJumper === undefined ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Threads (${threadCount ?? 0})`}
+          accessibilityState={{ expanded: jumperOpen }}
+          onPress={onToggleJumper}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            paddingHorizontal: 10,
+            paddingVertical: 4,
+            borderRadius: 999,
+            borderWidth: 1,
+            borderColor: jumperOpen ? p.selectBorder : p.border,
+            backgroundColor: jumperOpen ? p.selectBg : p.surface2,
+            opacity: pressed ? 0.75 : 1,
+          })}
+        >
+          <Icon
+            name="MessageSquare"
+            size={12}
+            color={jumperOpen ? p.accent : p.foregroundMuted}
+          />
+          <Text
+            style={{
+              color: jumperOpen ? p.foreground : p.foregroundMuted,
+              fontSize: p.fontSize.xs,
+              fontWeight: "500",
+            }}
+          >
+            {`Threads (${threadCount ?? 0})`}
+          </Text>
+        </Pressable>
+      )}
       {threadsButton}
     </View>
   );

@@ -6,6 +6,7 @@ plugin with its own `paseo-plugin.json`, dependencies, and tests.
 | Plugin | What it does |
 | --- | --- |
 | [account-profiles](account-profiles) | Routes Claude Code, Codex, and Antigravity agents to separate sign-in profiles, with per-project and per-folder rules. |
+| [diff-threads](diff-threads) | Reviews workspace Git diffs in a folder tree with multi-line selection, commit-safe anchors, and inline AI discussion threads. |
 | [keep-awake](keep-awake) | Keeps the daemon host awake while agents and their subagents are working. |
 | [threadline](threadline) | Project-grouped thread sidebar with nested subagents, pins, custom groups, sorting, drag and drop, pull request status, and bulk workspace archiving. |
 
