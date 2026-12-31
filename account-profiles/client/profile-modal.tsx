@@ -1,6 +1,6 @@
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, Switch, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { PROFILE_COLORS, type ProfileColor } from "../shared/providers.js";
 import { createProfileRpc, updateProfileRpc } from "../shared/rpc.js";
 import type { ProfileDto } from "../shared/types.js";
@@ -15,7 +15,7 @@ import {
   validateProfileName,
 } from "./helpers.js";
 import { Button, ColorDot, ErrorText, fieldStyle, Muted, type PluginTheme, sizes } from "./parts.js";
-import { extraColors } from "./theme.js";
+import { Toggle } from "./toggle.js";
 import { useAccountProfilesState, useProfileMutation } from "./state.js";
 
 export interface ProfileModalTarget {
@@ -307,12 +307,12 @@ function SwitchRow({
         <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}>{label}</Text>
         <Muted theme={theme}>{hint}</Muted>
       </View>
-      <Switch
-        accessibilityLabel={label}
+      <Toggle
+        label={label}
         value={value}
         disabled={disabled}
         onValueChange={onValueChange}
-        trackColor={{ false: extraColors(theme).surface3, true: theme.colors.accent }}
+        theme={theme}
       />
     </View>
   );

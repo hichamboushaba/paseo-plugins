@@ -1,13 +1,13 @@
 import { useAgent } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, Switch, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { isManagedProvider, PROVIDER_DISPLAY_NAMES } from "../shared/providers.js";
 import { cancelQueuedSwitchRpc, continueInNewChatRpc, switchProfileRpc } from "../shared/rpc.js";
 import type { ProfileDto, QueuedSwitch } from "../shared/types.js";
 import { errorMessage } from "./helpers.js";
 import { Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
-import { extraColors } from "./theme.js";
+import { Toggle } from "./toggle.js";
 import { useProfileMutation } from "./state.js";
 
 interface ContinuedChat {
@@ -222,12 +222,12 @@ export function ContinueInNewChat({
           <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, flex: 1 }}>
             Carry over conversation
           </Text>
-          <Switch
-            accessibilityLabel="Carry over conversation"
+          <Toggle
+            label="Carry over conversation"
             value={carryContext}
             onValueChange={setCarryContext}
             disabled={continueInNewChat.isPending}
-            trackColor={{ false: extraColors(theme).surface3, true: theme.colors.accent }}
+            theme={theme}
           />
         </View>
 

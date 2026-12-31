@@ -1,7 +1,7 @@
 import { type PluginHostProps, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
-import { Pressable, Switch, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import {
   KEEP_AWAKE_MODES,
   keepAwakeSettings,
@@ -10,6 +10,7 @@ import {
 import { statusSubscription, type KeepAwakeStatus } from "../shared/status.js";
 import { MODE_PRESENTATION } from "./modes.js";
 import { extraColors, softTint } from "./theme.js";
+import { Toggle } from "./toggle.js";
 import { sizes } from "./ui-helpers.js";
 
 // Paseo 0.22 hands header-button popovers a raw bounded canvas (280–420 wide
@@ -268,9 +269,9 @@ function ModePopover({ theme, host, layout, close, openSettings }: ModePopoverPr
               <Text style={styles.toggleLabel}>Keep the display on too</Text>
               {toggleHint === undefined ? null : <Text style={styles.toggleHint}>{toggleHint}</Text>}
             </Pressable>
-            <Switch
-              accessibilityLabel="Keep the display on too"
-              accessibilityHint={toggleHint}
+            <Toggle
+              label="Keep the display on too"
+              hint={toggleHint}
               value={displayValue}
               disabled={toggleDisabled}
               onValueChange={(next) => {
@@ -278,7 +279,7 @@ function ModePopover({ theme, host, layout, close, openSettings }: ModePopoverPr
                   void write({ keepDisplayAwake: next });
                 }
               }}
-              trackColor={{ false: extraColors(theme).surface3, true: theme.colors.accent }}
+              theme={theme}
             />
           </View>
 
