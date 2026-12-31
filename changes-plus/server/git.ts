@@ -55,12 +55,14 @@ export async function getDiff(directory: string, baseBranch: string | null, scop
   const { root, head, branch } = repo;
   const resolvedBase = head === null ? null : await resolveBase(root, baseBranch);
   const resolvedBaseLabel = resolvedBase?.label ?? null;
+  const mergeBase = head !== null && resolvedBase !== null ? await mergeBaseOf(root, resolvedBase.sha, head) : null;
+  const commits = await branchCommits(root, head, resolvedBase, mergeBase);
   const plan =
     scope.kind === "uncommitted"
-      ? await planUncommitted(root, head)
+      ? planUncommitted(head, commits)
       : scope.kind === "base"
-        ? await planBase(root, head, resolvedBase)
-        : await planCommit(root, head, scope.sha);
+        ? planBase(head, resolvedBase, mergeBase, commits)
+        : await planCommit(root, head, scope.sha, commits);
   if (plan.notice !== null) {
     return {
       notice: plan.notice,
@@ -215,53 +217,65 @@ async function commitLog(root: string, args: string[]): Promise<CommitSummary[]>
     });
 }
 
-async function recentCommits(root: string, head: string | null): Promise<CommitSummary[]> {
-  return head ? commitLog(root, ["-n", "20", head]) : [];
+async function branchCommits(
+  root: string,
+  head: string | null,
+  base: { label: string; sha: string } | null,
+  mergeBase: string | null,
+): Promise<CommitSummary[]> {
+  if (head === null) return [];
+  if (base !== null && mergeBase !== null) {
+    return commitLog(root, ["-n", "40", `${mergeBase}..${head}`]);
+  }
+  return commitLog(root, ["-n", "20", head]);
 }
 
-async function planUncommitted(root: string, head: string | null): Promise<Plan> {
+function planUncommitted(head: string | null, commits: CommitSummary[]): Plan {
   return {
     notice: null,
     baseLabel: "HEAD",
     from: head ?? EMPTY_TREE,
     to: null,
     untracked: true,
-    commits: await recentCommits(root, head),
+    commits,
   };
 }
 
-async function planBase(
-  root: string,
+function planBase(
   head: string | null,
   base: { label: string; sha: string } | null,
-): Promise<Plan> {
+  mergeBase: string | null,
+  commits: CommitSummary[],
+): Plan {
   if (head === null) return { notice: NO_COMMITS, baseLabel: null, commits: [] };
   if (base === null) {
-    return { notice: "Could not find the base branch.", baseLabel: null, commits: await recentCommits(root, head) };
+    return { notice: "Could not find the base branch.", baseLabel: null, commits };
   }
-  const mergeBase = await mergeBaseOf(root, base.sha, head);
   if (mergeBase === null) {
     return {
       notice: `This branch shares no history with ${base.label}.`,
       baseLabel: base.label,
-      commits: await recentCommits(root, head),
+      commits,
     };
   }
-  const range = await commitLog(root, ["-n", "40", `${mergeBase}..${head}`]);
   return {
     notice: null,
     baseLabel: base.label,
     from: mergeBase,
     to: null,
     untracked: true,
-    commits: range.length > 0 ? range : await recentCommits(root, head),
+    commits,
   };
 }
 
-async function planCommit(root: string, head: string | null, sha: string): Promise<Plan> {
+async function planCommit(
+  root: string,
+  head: string | null,
+  sha: string,
+  commits: CommitSummary[],
+): Promise<Plan> {
   if (head === null) return { notice: NO_COMMITS, baseLabel: null, commits: [] };
   const commit = await resolveCommit(root, sha);
-  const commits = await recentCommits(root, head);
   if (commit === null) return { notice: "This commit no longer exists.", baseLabel: null, commits };
   const parent = await resolveCommit(root, `${commit}^1`);
   return {

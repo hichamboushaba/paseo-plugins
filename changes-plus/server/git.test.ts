@@ -253,6 +253,32 @@ describe("getDiff files", () => {
     assert.equal(headResult.baseBranch, "main");
     assert.equal(headResult.baseLabel, "main");
   });
+
+  test("lists only branch commits ahead of the base branch across all scopes", async () => {
+    const dir = await tempRepo();
+    await write(dir, "a.txt", "base\n");
+    await commitAll(dir, "on master");
+    await sh(dir, "update-ref", "refs/remotes/origin/master", "HEAD");
+    await sh(dir, "checkout", "-b", "feature");
+
+    const cleanUncommitted = await getDiff(dir, "refs/remotes/origin/master", { kind: "uncommitted" });
+    assert.deepEqual(cleanUncommitted.commits, []);
+    const cleanBase = await getDiff(dir, "refs/remotes/origin/master", { kind: "base" });
+    assert.deepEqual(cleanBase.commits, []);
+
+    await write(dir, "a.txt", "branch change\n");
+    const branchSha = await commitAll(dir, "feature commit");
+    const withCommitUncommitted = await getDiff(dir, "refs/remotes/origin/master", { kind: "uncommitted" });
+    assert.deepEqual(
+      withCommitUncommitted.commits.map((c) => c.subject),
+      ["feature commit"],
+    );
+    const withCommitSingle = await getDiff(dir, "refs/remotes/origin/master", { kind: "commit", sha: branchSha });
+    assert.deepEqual(
+      withCommitSingle.commits.map((c) => c.subject),
+      ["feature commit"],
+    );
+  });
 });
 
 describe("safePath", () => {
