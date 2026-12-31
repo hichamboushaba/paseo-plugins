@@ -1,6 +1,6 @@
 # Changes+
 
-The Changes tab in Paseo, upgraded with a collapsible multi-file diff list, a folder sidebar, diff-only text search, full commit message previews, commit-safe anchors, and inline AI discussion threads. Published on npm as `paseo-changes-plus`.
+A workspace diff review panel for Paseo with a collapsible multi-file diff list, a folder sidebar, diff search, full commit message previews, and inline AI threads attached to specific lines. Published on npm as `paseo-changes-plus`.
 
 ## Install from this checkout
 
@@ -17,13 +17,13 @@ cd changes-plus
 npm run typecheck && npm test
 ```
 
-## Key features
+## What it does
 
-- **One list of files**: All changed files with sticky, collapsible headers. Deleted, binary, lock, generated, and very large files start collapsed.
-- **Folder sidebar**: Click a folder name to filter the diff to that folder, and its chevron to fold it in the tree. Click a file to expand and jump to it. Docks on wide windows, floats on split panes, and opens as a sheet on phones.
-- **Scopes and commit messages**: All changes on the branch, Uncommitted, or individual branch commits ahead of the base branch, with branch/base display, automatic fallback to All changes when clean, hover previews for full commit messages in the desktop picker, and a collapsible commit banner when viewing a single commit.
-- **Diff viewer and search**: Unified and Split layouts, wrapped long lines, syntax and word highlights, expandable context lines, and a pane-scoped `Cmd+F` / `Ctrl+F` diff-only text finder.
-- **Inline AI threads**: Drag or Shift-click line numbers on desktop (or tap on touch screens), choose **Ask** or **Edit** beside **Start thread**, and discuss or apply changes with hash-verified **Undo** and framed **Send to main chat** handoffs. Ask mode enforces a deny-by-default read-only allowlist on Claude and Codex.
+- Lists all changed files in one scrollable view with sticky, collapsible headers. Deleted, binary, lock, generated, and very large files start collapsed.
+- Adds a folder sidebar that docks on wide windows, floats on split panes, and opens as a sheet on phones. Click a folder name to filter the diff, click the chevron to fold it in the tree, and click a file to expand and jump to it.
+- Switches between All changes, Uncommitted, and individual commits ahead of the base branch, defaulting to All changes on a clean working tree. Shows the branch and shortened base branch in the top bar, previews full commit messages on hover in the desktop picker, and shows a collapsible banner above the diff when a selected commit has hidden text.
+- Supports Unified and Split layouts, wrapped long lines, syntax and word highlights, expandable context lines, and a pane-scoped `Cmd+F` / `Ctrl+F` diff-only finder.
+- Runs inline AI threads anchored to selected line ranges (drag or Shift-click on desktop, tap on touch screens) with Ask/Edit modes, deny-by-default read-only allowlists in Ask mode on Claude and Codex, hash-verified Undo, and Send to main chat handoffs.
 
 ## Limits
 

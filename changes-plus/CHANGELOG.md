@@ -6,10 +6,10 @@ Versions match the npm package and the `changes-plus/v<version>` tags.
 
 ### Added
 
-- **Changes+** workspace panel (`changes-plus` plugin, `paseo-changes-plus` on npm) for Paseo `>=0.23.0`, with a static **Changes+** tab title and `Mod+Shift+D` shortcut.
-- Collapsible multi-file diff list with sticky headers, folder sidebar filtering and file navigation (docked on wide desktop, overlay on split panes, bottom sheet on phones), and Unified/Split layouts with wrapped lines, syntax and word highlights, and context expansion.
-- All changes, Uncommitted, and branch-only commit scopes with branch/base display in the top bar, automatic fallback to All changes on a clean working tree, full commit message hover previews in the scope menu, and a collapsible commit banner when viewing a single commit.
-- Pane-scoped `Cmd+F` / `Ctrl+F` diff-only text finder (`Find in diff` in the overflow menu) with inline highlights and automatic file expansion on jump.
-- Inline AI discussion threads backed by background Paseo agents with adaptive main-chat context (`buildForkContext` and `search_main_chat`), plain-Markdown steering, `Enter` / `Shift+Enter` composers, scope-aware re-anchoring and Outdated pinning, a Threads list, and framed **Send to main chat** handoffs.
-- Per-thread **Ask** / **Edit** mode with deny-by-default read-only search and `git`/`rg` allowlists in Ask mode (Claude and Codex), repository edit locking, and hash-verified **Undo**.
-- Shared Paseo Plugin Kit control styling across dark, black, and light themes, plus a 512x512 icon and 1600x1000 listing screenshots.
+- A **Changes+** workspace panel (`changes-plus` plugin, `paseo-changes-plus` on npm) for Paseo 0.23.0 and later, with a static tab title and `Mod+Shift+D` shortcut.
+- One collapsible list of all changed files with sticky headers, plus a folder sidebar that docks on wide desktop windows, floats on split panes, and opens as a sheet on phones.
+- Unified and Split diff views with wrapped long lines, syntax and word highlights, expandable context lines, and a pane-scoped `Cmd+F` / `Ctrl+F` diff finder (`Find in diff` in the overflow menu).
+- All changes, Uncommitted, and branch-only commit scopes, with branch and base branch shown in the top bar, automatic fallback to All changes on a clean working tree, hover previews for full commit messages in the desktop picker, and a collapsible banner for clipped or multi-line commits.
+- Inline AI discussion threads backed by background Paseo agents with main-chat context (`buildForkContext` and `search_main_chat`), plain-Markdown replies, `Enter` / `Shift+Enter` composers, scope-aware re-anchoring and Outdated pinning, a Threads drawer, and **Send to main chat** handoffs.
+- Per-thread Ask and Edit modes with deny-by-default read-only search and `git`/`rg` allowlists in Ask mode on Claude and Codex, repository edit locking, and hash-verified Undo.
+- Shared Paseo Plugin Kit control styling across dark, black, and light themes, a 512x512 icon, and three 1600x1000 listing screenshots.
