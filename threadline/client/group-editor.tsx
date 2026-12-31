@@ -2,7 +2,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { GROUP_COLORS, type GroupColor } from "../shared/layout.js";
 import {
   groupColorValue,
@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    minHeight: 32,
+    minHeight: Platform.OS === "web" ? 32 : 44,
   },
   swatchRow: {
     flexDirection: "row",

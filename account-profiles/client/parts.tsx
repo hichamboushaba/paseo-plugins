@@ -1,7 +1,7 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
-import { Pressable, Text, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import type { ProfileColor } from "../shared/providers.js";
 import { type AuthTone, profileColorHex } from "./helpers.js";
 import { extraColors, softTint } from "./theme.js";
@@ -251,7 +251,7 @@ export function fieldStyle(theme: PluginTheme) {
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    minHeight: 32,
+    minHeight: Platform.OS === "web" ? 32 : 44,
     color: theme.colors.foreground,
     fontSize: sizes(theme).base,
   };
