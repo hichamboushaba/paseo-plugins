@@ -1,6 +1,6 @@
 # Changelog
 
-Versions match the npm package and the `repo-guard/v<version>` tags.
+Versions match the npm package and the `provider-guard/v<version>` tags.
 
 ## Unreleased
 

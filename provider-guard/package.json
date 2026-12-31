@@ -1,18 +1,18 @@
 {
-  "name": "paseo-repo-guard",
+  "name": "paseo-provider-guard",
   "version": "0.1.0",
-  "description": "Lets you choose which agent providers may start in which Git repositories.",
+  "description": "Lets you choose which Git repositories each provider may start agents in.",
   "keywords": [
     "paseo",
     "paseo-plugin",
-    "repo-guard"
+    "provider-guard"
   ],
   "author": "Hicham Boushaba",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/hichamboushaba/paseo-plugins.git",
-    "directory": "repo-guard"
+    "directory": "provider-guard"
   },
   "type": "module",
   "files": [

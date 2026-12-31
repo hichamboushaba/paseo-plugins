@@ -1,6 +1,6 @@
-# Repo Guard
+# Provider Guard
 
-Repo Guard lets you choose which agent providers may start in which Git repositories. For example, you can keep a small local model to two repositories, or keep one client's repository away from one vendor.
+Provider Guard lets you choose which Git repositories each provider may start agents in. For example, you can keep a small local model to two repositories, or keep one client's repository away from one vendor.
 
 ## How it works
 
@@ -12,11 +12,11 @@ Every provider is allowed everywhere until you change it. For each one you can c
 
 A repository is recognized by its `origin` remote, so its subfolders and worktrees count as the same repository.
 
-When a launch is not allowed, Repo Guard refuses it before the provider starts. The caller gets an error that names the provider and the repository and says to use a different provider instead of retrying.
+When a launch is not allowed, Provider Guard refuses it before the provider starts. The caller gets an error that names the provider and the repository and says to use a different provider instead of retrying.
 
 ## Setup
 
-Requires Paseo 0.22.4 or later and `git` on the daemon host. Open **Settings → Plugins → Repo Guard** and choose a provider. The list offers the repositories of your Paseo projects, and you can paste the address of any other one.
+Requires Paseo 0.22.4 or later and `git` on the daemon host. Open **Settings → Plugins → Provider Guard** and choose a provider. The list offers the repositories of your Paseo projects, and you can paste the address of any other one.
 
 **Applies to** decides which launches are checked:
 
@@ -33,4 +33,4 @@ Requires Paseo 0.22.4 or later and `git` on the daemon host. Open **Settings →
 - Rules are per host. Disabling the plugin keeps them, and removing it deletes them.
 - It guides cooperative agents and is not a security boundary: an agent with shell access can change the rules or a repository's remote.
 
-Repo Guard keeps its rules in Paseo's data folder and runs `git remote get-url origin`. It sends nothing over the network.
+Provider Guard keeps its rules in Paseo's data folder and runs `git remote get-url origin`. It sends nothing over the network.

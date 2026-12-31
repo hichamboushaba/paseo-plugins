@@ -19,8 +19,8 @@ export async function assertLaunchAllowed(request: OpenRequest, rules: RulesRead
   if (current.status !== "ready") {
     if (!startedByAgent) return;
     throw new Error(
-      `Repo Guard cannot read its rules, so agents cannot start other agents on this host. ` +
-        `Ask the user to open the Repo Guard settings. ${current.error}`,
+      `Provider Guard cannot read its rules, so agents cannot start other agents on this host. ` +
+        `Ask the user to open the Provider Guard settings. ${current.error}`,
     );
   }
   const { appliesTo, providers } = current.values;
@@ -30,7 +30,7 @@ export async function assertLaunchAllowed(request: OpenRequest, rules: RulesRead
 
   const refuse = (place: string) =>
     new Error(
-      `Repo Guard refused this launch: provider "${request.provider}" is not allowed in ${place}. ` +
+      `Provider Guard refused this launch: provider "${request.provider}" is not allowed in ${place}. ` +
         `Do not retry. Use a different provider for this repository.`,
     );
   const repo = await readRepo(request.cwd).catch((error: Error) => {

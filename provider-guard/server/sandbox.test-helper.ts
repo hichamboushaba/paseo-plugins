@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 /** Real Git repositories in a temporary folder. */
 export function createSandbox() {
-  const root = mkdtempSync(join(tmpdir(), "repo-guard-"));
+  const root = mkdtempSync(join(tmpdir(), "provider-guard-"));
   const git = (directory: string, ...args: string[]) =>
     execFileSync("git", ["-C", directory, "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
       stdio: "ignore",

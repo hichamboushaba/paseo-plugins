@@ -23,7 +23,7 @@ const APPLIES_OPTIONS: { value: Rules["appliesTo"]; title: string; hint: string 
   },
 ];
 
-export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
+export function ProviderGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(rulesSettings);
   const paseo = usePaseo();
   const listRepos = useRpc(listReposRpc);
@@ -33,13 +33,13 @@ export function RepoGuardSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const [appliesFailed, setAppliesFailed] = useState(false);
 
   const providers = useQuery({
-    queryKey: ["repo-guard", "providers"],
+    queryKey: ["provider-guard", "providers"],
     queryFn: () => paseo.providers.snapshot(),
     refetchInterval: (query) =>
       query.state.data?.entries.some((entry) => entry.status === "loading") ? 1000 : false,
   });
   const projectRepos = useQuery({
-    queryKey: ["repo-guard", "repos"],
+    queryKey: ["provider-guard", "repos"],
     queryFn: async () => (await listRepos({})).repos,
   });
 
