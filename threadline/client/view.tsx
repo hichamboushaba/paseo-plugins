@@ -263,6 +263,7 @@ function HeaderIconButton({
   iconName,
   label,
   color,
+  activeColor,
   hoverBg,
   active,
   disabled,
@@ -272,6 +273,7 @@ function HeaderIconButton({
   iconName: string;
   label: string;
   color: string;
+  activeColor: string;
   hoverBg: string;
   active?: boolean;
   disabled?: boolean;
@@ -300,7 +302,7 @@ function HeaderIconButton({
         !disabled && (active || hovered) ? { backgroundColor: hoverBg } : undefined,
       ]}
     >
-      <Icon name={iconName} size={compact ? 17 : 15} color={color} />
+      <Icon name={iconName} size={16} color={active && !disabled ? activeColor : color} />
     </Pressable>
   );
 }
@@ -2569,6 +2571,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               iconName={hasExpandedSection ? "ChevronsDownUp" : "ChevronsUpDown"}
               label={hasExpandedSection ? "Collapse all" : "Expand all"}
               color={theme.colors.foregroundMuted}
+              activeColor={theme.colors.foreground}
               hoverBg={theme.colors.surface2}
               disabled={isFiltering}
               compact={compact}
@@ -2579,6 +2582,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
             iconName="ListChecks"
             label="Bulk archive"
             color={theme.colors.foregroundMuted}
+            activeColor={theme.colors.foreground}
             hoverBg={theme.colors.surface2}
             active={bulkArchiveScope !== null}
             compact={compact}
@@ -2589,6 +2593,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               iconName="FolderPlus"
               label="New group"
               color={theme.colors.foregroundMuted}
+              activeColor={theme.colors.foreground}
               hoverBg={theme.colors.surface2}
               active={dialog?.kind === "new_group"}
               compact={compact}
@@ -2602,6 +2607,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
               color={
                 filterMatches !== null ? theme.colors.foreground : theme.colors.foregroundMuted
               }
+              activeColor={theme.colors.foreground}
               hoverBg={theme.colors.surface2}
               active={filterAnchor !== null || filterMatches !== null}
               compact={compact}
@@ -2612,6 +2618,7 @@ export function ThreadlineView(view: PluginSidebarViewProps) {
             iconName="SlidersHorizontal"
             label="Display options"
             color={theme.colors.foregroundMuted}
+            activeColor={theme.colors.foreground}
             hoverBg={theme.colors.surface2}
             active={displayOpen}
             compact={compact}
@@ -2964,9 +2971,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   headerButton: {
-    width: 24,
-    height: 24,
-    borderRadius: 5,
+    width: 26,
+    height: 26,
+    borderRadius: 6,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2975,7 +2982,7 @@ const styles = StyleSheet.create({
     height: 32,
   },
   headerButtonDisabled: {
-    opacity: 0.4,
+    opacity: 0.5,
   },
   errorBanner: {
     flexDirection: "row",
