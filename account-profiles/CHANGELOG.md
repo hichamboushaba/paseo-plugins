@@ -2,6 +2,13 @@
 
 Versions match the npm package and the `account-profiles/v<version>` tags.
 
+## Unreleased
+
+### Changed
+
+- Refreshed the design to match Paseo's own controls: pill buttons, tinted badges, lighter warning
+  notices, and clearer switches and fields.
+
 ## 0.1.0 - 2026-12-28
 
 ### Added
