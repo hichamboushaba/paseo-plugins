@@ -6,6 +6,7 @@ plugin with its own `paseo-plugin.json`, dependencies, and tests.
 | Plugin | What it does |
 | --- | --- |
 | [account-profiles](account-profiles) | Routes Claude Code, Codex, and Antigravity agents to separate sign-in profiles, with per-project and per-folder rules. |
+| [changes-plus](changes-plus) | The Changes tab, upgraded with a folder sidebar, multi-line selection, commit-safe anchors, and inline AI threads. |
 | [issue-desk](issue-desk) | Browse Linear issues in a list or board, inspect details and comments, and launch Paseo agents with per-repo instructions. |
 | [keep-awake](keep-awake) | Keeps the daemon host awake while agents and their subagents are working. |
 | [provider-guard](provider-guard) | Lets you choose which Git repositories each provider may start agents in. |

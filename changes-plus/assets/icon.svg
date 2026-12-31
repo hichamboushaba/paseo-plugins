@@ -1,0 +1,53 @@
+<svg viewBox="0 0 128 128" width="512" height="512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#272523"/>
+      <stop offset="100%" stop-color="#141312"/>
+    </linearGradient>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="80" cy="50" r="62">
+      <stop offset="0%" stop-color="#f2a649" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f2a649" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="removed" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#e08a7a"/>
+      <stop offset="100%" stop-color="#b3564b"/>
+    </linearGradient>
+    <linearGradient id="added" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#7ddba5"/>
+      <stop offset="100%" stop-color="#34a56b"/>
+    </linearGradient>
+    <linearGradient id="comment" x1="0.2" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#f6f3ed"/>
+      <stop offset="100%" stop-color="#cbc4ba"/>
+    </linearGradient>
+    <!-- Soft contact shadow from the comment onto the added line -->
+    <linearGradient id="shade-top" gradientUnits="userSpaceOnUse" x1="0" y1="67" x2="0" y2="58">
+      <stop offset="0%" stop-color="#12241a" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#12241a" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="shade-corner" gradientUnits="userSpaceOnUse" cx="69" cy="83" r="25">
+      <stop offset="64%" stop-color="#12241a" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#12241a" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="added-clip">
+      <path d="M 29 50 H 99 A 9 9 0 0 1 108 59 V 61 A 6 6 0 0 1 102 67 H 69 A 16 16 0 0 0 55.64 74.2 A 4 4 0 0 1 52.3 76 H 29 A 9 9 0 0 1 20 67 V 59 A 9 9 0 0 1 29 50 Z"/>
+    </clipPath>
+  </defs>
+  <rect width="128" height="128" fill="url(#bg)"/>
+  <rect width="128" height="128" fill="url(#glow)"/>
+
+  <!-- Removed line -->
+  <rect x="20" y="20" width="70" height="26" rx="9" fill="url(#removed)"/>
+  <path d="M 29.5 33 H 42.5" fill="none" stroke="#1c1a18" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Added line, notched around the comment with an even 4-unit gap -->
+  <path d="M 29 50 H 99 A 9 9 0 0 1 108 59 V 61 A 6 6 0 0 1 102 67 H 69 A 16 16 0 0 0 55.64 74.2 A 4 4 0 0 1 52.3 76 H 29 A 9 9 0 0 1 20 67 V 59 A 9 9 0 0 1 29 50 Z" fill="url(#added)"/>
+  <g clip-path="url(#added-clip)">
+    <rect x="40" y="50" width="29" height="33" fill="url(#shade-corner)"/>
+    <rect x="69" y="50" width="42" height="17" fill="url(#shade-top)"/>
+  </g>
+  <path d="M 29.5 63 H 42.5 M 36 56.5 V 69.5" fill="none" stroke="#1c1a18" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Review comment on the added line -->
+  <path d="M 69 71 H 96 A 12 12 0 0 1 108 83 V 88 A 12 12 0 0 1 96 100 H 82 L 72.6 108.2 Q 69 111.2 69 106.5 V 100 A 12 12 0 0 1 57 88 V 83 A 12 12 0 0 1 69 71 Z" fill="url(#comment)"/>
+</svg>
