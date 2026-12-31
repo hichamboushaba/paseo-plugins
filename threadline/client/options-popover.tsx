@@ -2,7 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Modal as PaseoModal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { Dimensions, Pressable, Modal as RNModal, StyleSheet, View } from "react-native";
-import { ROW_BORDER_RADIUS, type FontSizes } from "./metrics.js";
+import type { FontSizes } from "./metrics.js";
+import { extraColors } from "./theme.js";
 import { attachEscapeListener, attachPopoverLayer } from "./web.js";
 
 export interface PopoverAnchor {
@@ -80,7 +81,7 @@ export function OptionsPopover({
               width,
               maxHeight,
               backgroundColor: theme.colors.surface1,
-              borderColor: theme.colors.border,
+              borderColor: extraColors(theme).borderStrong,
             },
           ]}
         >
@@ -107,7 +108,7 @@ const styles = StyleSheet.create({
   },
   card: {
     position: "absolute",
-    borderRadius: ROW_BORDER_RADIUS + 2,
+    borderRadius: 12,
     borderWidth: 1,
     paddingVertical: 6,
   },

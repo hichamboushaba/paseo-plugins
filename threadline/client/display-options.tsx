@@ -9,8 +9,9 @@ import {
   type LayoutDensity,
   type LayoutSort,
 } from "../shared/layout.js";
-import { ROW_BORDER_RADIUS, type FontSizes } from "./metrics.js";
+import type { FontSizes } from "./metrics.js";
 import { isDefaultDisplayOptions, type DisplayBooleanKey } from "./model/layout.js";
+import { extraColors } from "./theme.js";
 
 export const GROUP_BY_LABELS: Record<GroupBy, string> = {
   project: "Project",
@@ -68,7 +69,7 @@ function DisplayOptionSwitch({
           minHeight: rowMinHeight,
           paddingLeft: indented ? horizontalPadding + 16 : horizontalPadding,
           paddingRight: horizontalPadding,
-          opacity: disabled ? 0.45 : 1,
+          opacity: disabled ? 0.5 : 1,
         },
       ]}
     >
@@ -76,36 +77,28 @@ function DisplayOptionSwitch({
         <Text
           style={[
             styles.menuOptionText,
-            { color: theme.colors.foreground, fontSize: fontSizes.md },
+            { color: theme.colors.foreground, fontSize: fontSizes.base },
           ]}
         >
           {label}
         </Text>
         {hint !== undefined ? (
-          <View
-            style={[
-              styles.hintChip,
-              { borderColor: theme.colors.border, backgroundColor: theme.colors.surface0 },
-            ]}
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foregroundMuted,
+              fontSize: fontSizes.sm,
+            }}
           >
-            <Text
-              numberOfLines={1}
-              style={{
-                color: theme.colors.foregroundMuted,
-                fontSize: Math.max(10, fontSizes.xs - 1),
-                lineHeight: fontSizes.xs + 1,
-              }}
-            >
-              {hint}
-            </Text>
-          </View>
+            {hint}
+          </Text>
         ) : null}
       </View>
       <View
         style={[
           styles.checkBox,
           {
-            borderColor: checked ? theme.colors.accent : theme.colors.border,
+            borderColor: checked ? theme.colors.accent : extraColors(theme).foregroundFaint,
             backgroundColor: checked ? theme.colors.accent : "transparent",
           },
         ]}
@@ -158,8 +151,7 @@ function SegmentedRow<T extends string>({
           styles.segmentedControl,
           {
             marginHorizontal: Math.max(0, horizontalPadding - 2),
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface0,
+            backgroundColor: theme.colors.surface2,
           },
         ]}
       >
@@ -176,16 +168,20 @@ function SegmentedRow<T extends string>({
               onPress={active ? undefined : () => onSelect(option.value)}
               style={[
                 styles.segmentButton,
-                { minHeight: compact ? 34 : 26, opacity: disabled ? 0.45 : 1 },
-                active ? { backgroundColor: theme.colors.surface2 } : undefined,
+                {
+                  minHeight: compact ? 32 : 28,
+                  opacity: disabled ? 0.5 : 1,
+                  backgroundColor: active ? extraColors(theme).surface3 : undefined,
+                  borderColor: active ? theme.colors.border : "transparent",
+                },
               ]}
             >
               <Text
                 numberOfLines={1}
                 style={{
                   color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
-                  fontSize: fontSizes.xs,
-                  fontWeight: active ? "600" : "400",
+                  fontSize: fontSizes.sm,
+                  fontWeight: "400",
                 }}
               >
                 {option.label}
@@ -293,7 +289,7 @@ export function DisplayOptionsBody({
   onResetDisplay,
 }: DisplayOptionsBodyProps) {
   const isPage = variant === "page";
-  const rowMinHeight = compact ? 42 : isPage ? 38 : 28;
+  const rowMinHeight = compact ? 44 : isPage ? 38 : 32;
   const horizontalPadding = isPage ? 14 : 10;
   const atDefaults = isDefaultDisplayOptions(layout);
   const prSubDisabled = !layout.showPullRequests;
@@ -594,17 +590,16 @@ export function DisplayOptionsBody({
           style={[
             styles.resetButton,
             {
-              minHeight: compact ? 38 : isPage ? 34 : 28,
-              borderColor: theme.colors.border,
-              backgroundColor: isPage ? theme.colors.surface1 : "transparent",
-              opacity: atDefaults ? 0.45 : 1,
+              minHeight: compact ? 44 : 28,
+              backgroundColor: extraColors(theme).surface3,
+              opacity: atDefaults ? 0.5 : 1,
             },
           ]}
         >
           <Text
             style={{
-              color: atDefaults ? theme.colors.foregroundMuted : theme.colors.foreground,
-              fontSize: fontSizes.xs,
+              color: theme.colors.foreground,
+              fontSize: fontSizes.sm,
               fontWeight: "500",
             }}
           >
@@ -651,13 +646,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   pageSectionTitle: {
-    fontWeight: "600",
+    fontWeight: "500",
     letterSpacing: 0.2,
     paddingHorizontal: 2,
   },
   pageCard: {
     borderWidth: 1,
-    borderRadius: ROW_BORDER_RADIUS + 2,
+    borderRadius: 8,
     overflow: "hidden",
   },
   pageSegmentedCard: {
@@ -668,7 +663,7 @@ const styles = StyleSheet.create({
     marginLeft: 14,
   },
   menuSectionLabel: {
-    fontWeight: "600",
+    fontWeight: "500",
     paddingTop: 2,
     paddingBottom: 2,
   },
@@ -676,7 +671,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    borderRadius: 4,
+    borderRadius: 8,
   },
   menuOptionLabel: {
     flex: 1,
@@ -688,13 +683,6 @@ const styles = StyleSheet.create({
   menuOptionText: {
     flexShrink: 1,
   },
-  hintChip: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-    borderWidth: 1,
-    flexShrink: 0,
-  },
   menuDivider: {
     height: 1,
     marginVertical: 6,
@@ -702,16 +690,15 @@ const styles = StyleSheet.create({
   },
   segmentedControl: {
     flexDirection: "row",
-    borderWidth: 1,
-    borderRadius: ROW_BORDER_RADIUS,
+    borderRadius: 999,
     padding: 2,
-    gap: 2,
   },
   segmentButton: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: ROW_BORDER_RADIUS - 2,
+    borderRadius: 999,
+    borderWidth: 1,
     paddingHorizontal: 4,
   },
   checkBox: {
@@ -738,8 +725,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   resetButton: {
-    borderWidth: 1,
-    borderRadius: ROW_BORDER_RADIUS,
+    borderRadius: 999,
     paddingHorizontal: 12,
     alignItems: "center",
     justifyContent: "center",
