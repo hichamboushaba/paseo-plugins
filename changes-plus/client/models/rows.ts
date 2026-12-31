@@ -30,7 +30,7 @@ function isFullWidthSplitFile(file: DiffFile, view: "unified" | "split"): boolea
   );
 }
 
-function lastNewLine(hunk: DiffHunk): number {
+export function lastNewLine(hunk: DiffHunk): number {
   let last = hunk.newStart + hunk.newCount - 1;
   for (const line of hunk.lines) {
     if (line.newLine !== null && line.newLine > last) last = line.newLine;
@@ -115,26 +115,25 @@ function pushSplitHunk(rows: ViewerRow[], hunk: DiffHunk, hunkIndex: number): vo
   }
 }
 
-interface ExpandedEntry { line: number; text: string }
+export interface ExpandedEntry { line: number; text: string }
 
-function expandedInRange(expanded: Record<number, string>, start: number, end: number): ExpandedEntry[] {
+export function sortedExpandedEntries(expanded: Record<number, string> | undefined): ExpandedEntry[] {
+  if (expanded === undefined) return [];
   const entries: ExpandedEntry[] = [];
   for (const [key, text] of Object.entries(expanded)) {
     const line = Number(key);
-    if (Number.isInteger(line) && line >= start && line <= end) entries.push({ line, text });
+    if (Number.isInteger(line)) entries.push({ line, text });
   }
   entries.sort((a, b) => a.line - b.line);
   return entries;
 }
 
+function expandedInRange(expanded: Record<number, string>, start: number, end: number): ExpandedEntry[] {
+  return sortedExpandedEntries(expanded).filter((entry) => entry.line >= start && entry.line <= end);
+}
+
 function expandedAfter(expanded: Record<number, string>, after: number): ExpandedEntry[] {
-  const entries: ExpandedEntry[] = [];
-  for (const [key, text] of Object.entries(expanded)) {
-    const line = Number(key);
-    if (Number.isInteger(line) && line > after) entries.push({ line, text });
-  }
-  entries.sort((a, b) => a.line - b.line);
-  return entries;
+  return expandedInRange(expanded, after + 1, Infinity);
 }
 
 function syntheticRow(key: string, entry: ExpandedEntry, offset: number, view: "unified" | "split"): ViewerRow {

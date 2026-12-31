@@ -29,13 +29,13 @@ export function toneColors(p: Palette, tone: StatusTone): { background: string; 
     case "neutral":
       return { background: p.surface2, foreground: p.foreground, border: p.border };
     case "info":
-      return { background: p.softTint(p.infoText), foreground: p.infoText, border: "transparent" };
+      return { background: p.infoTint, foreground: p.infoText, border: "transparent" };
     case "success":
-      return { background: p.softTint(p.statusSuccess), foreground: p.statusSuccess, border: "transparent" };
+      return { background: p.successTint, foreground: p.statusSuccess, border: "transparent" };
     case "warning":
-      return { background: p.softTint(p.statusWarning), foreground: p.statusWarning, border: "transparent" };
+      return { background: p.warnTint, foreground: p.statusWarning, border: "transparent" };
     case "danger":
-      return { background: p.softTint(p.statusDanger), foreground: p.statusDanger, border: "transparent" };
+      return { background: p.dangerTint, foreground: p.statusDanger, border: "transparent" };
   }
 }
 

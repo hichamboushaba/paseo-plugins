@@ -65,32 +65,47 @@ function isMacPlatform(): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
 
-export function isFindKey(event: unknown): boolean {
-  if (!IS_WEB) return false;
-  const web = event as WebEventLike;
-  const native = web.nativeEvent ?? web;
-  if (web.isComposing === true || native.isComposing === true || native.keyCode === 229) return false;
-  const key = (native.key ?? "").toLowerCase();
-  if (key !== "f") return false;
-  if (web.shiftKey === true || native.shiftKey === true || web.altKey === true || native.altKey === true) return false;
-  const meta = web.metaKey === true || native.metaKey === true;
-  const ctrl = web.ctrlKey === true || native.ctrlKey === true;
-  return isMacPlatform() ? meta && !ctrl : ctrl && !meta;
+export interface KeyInfo {
+  key: string;
+  shift: boolean;
+  alt: boolean;
+  meta: boolean;
+  ctrl: boolean;
+  composing: boolean;
 }
 
-export function isFindNextKey(event: unknown): "next" | "prev" | null {
+export function readKey(event: unknown): KeyInfo | null {
   if (!IS_WEB) return null;
   const web = event as WebEventLike;
   const native = web.nativeEvent ?? web;
-  if (web.isComposing === true || native.isComposing === true || native.keyCode === 229) return null;
-  const key = native.key ?? "";
-  const shift = web.shiftKey === true || native.shiftKey === true;
-  const alt = web.altKey === true || native.altKey === true;
-  const meta = web.metaKey === true || native.metaKey === true;
-  const ctrl = web.ctrlKey === true || native.ctrlKey === true;
-  if (key === "F3" && !meta && !ctrl && !alt) return shift ? "prev" : "next";
-  if (key.toLowerCase() === "g" && !alt && (isMacPlatform() ? meta && !ctrl : ctrl && !meta)) {
-    return shift ? "prev" : "next";
+  return {
+    key: native.key ?? "",
+    shift: web.shiftKey === true || native.shiftKey === true,
+    alt: web.altKey === true || native.altKey === true,
+    meta: web.metaKey === true || native.metaKey === true,
+    ctrl: web.ctrlKey === true || native.ctrlKey === true,
+    composing: web.isComposing === true || native.isComposing === true || native.keyCode === 229,
+  };
+}
+
+export function consumeKeyEvent(event: unknown): void {
+  const web = event as WebEventLike;
+  web.preventDefault?.();
+  web.stopPropagation?.();
+}
+
+export function isFindKey(event: unknown): boolean {
+  const k = readKey(event);
+  if (!k || k.composing || k.key.toLowerCase() !== "f" || k.shift || k.alt) return false;
+  return isMacPlatform() ? k.meta && !k.ctrl : k.ctrl && !k.meta;
+}
+
+export function isFindNextKey(event: unknown): "next" | "prev" | null {
+  const k = readKey(event);
+  if (!k || k.composing || k.alt) return null;
+  if (k.key === "F3" && !k.meta && !k.ctrl) return k.shift ? "prev" : "next";
+  if (k.key.toLowerCase() === "g" && (isMacPlatform() ? k.meta && !k.ctrl : k.ctrl && !k.meta)) {
+    return k.shift ? "prev" : "next";
   }
   return null;
 }
@@ -119,8 +134,9 @@ export function attachFindListener(options: {
   const doc = webDocument();
   if (doc === null) return () => {};
   const onCapture = (event: WebEventLike) => {
-    if (event.defaultPrevented === true || !options.shouldHandle()) return;
+    if (event.defaultPrevented === true) return;
     if (isFindKey(event)) {
+      if (!options.shouldHandle()) return;
       event.preventDefault?.();
       event.stopPropagation?.();
       options.onFind();
@@ -128,7 +144,7 @@ export function attachFindListener(options: {
     }
     if (options.isOpen()) {
       const nav = isFindNextKey(event);
-      if (nav !== null) {
+      if (nav !== null && options.shouldHandle()) {
         event.preventDefault?.();
         event.stopPropagation?.();
         options.onStep(nav);
@@ -136,11 +152,10 @@ export function attachFindListener(options: {
     }
   };
   const onBubble = (event: WebEventLike) => {
-    if (event.defaultPrevented === true || !options.isOpen() || !options.shouldHandle()) return;
-    if (event.key === "Escape") {
-      event.preventDefault?.();
-      options.onClose();
-    }
+    if (event.defaultPrevented === true || event.key !== "Escape") return;
+    if (!options.isOpen() || !options.shouldHandle()) return;
+    event.preventDefault?.();
+    options.onClose();
   };
   doc.addEventListener("keydown", onCapture, true);
   doc.addEventListener("keydown", onBubble, false);
@@ -158,22 +173,15 @@ export function focusAndSelect(inputNode: unknown): void {
 }
 
 export function isSubmitKey(event: unknown): boolean {
-  if (!IS_WEB) return false;
-  const web = event as WebEventLike;
-  const native = web.nativeEvent ?? web;
-  if (native.key !== "Enter") return false;
-  if (web.isComposing === true || native.isComposing === true || native.keyCode === 229) return false;
-  if (web.shiftKey === true || native.shiftKey === true) return false;
-  if (web.altKey === true || native.altKey === true) return false;
-  const mod = web.metaKey === true || native.metaKey === true || web.ctrlKey === true || native.ctrlKey === true;
+  const k = readKey(event);
+  if (!k || k.key !== "Enter" || k.composing || k.shift || k.alt) return false;
+  const mod = k.meta || k.ctrl;
   if (!mod && webWindow()?.matchMedia?.("(pointer: coarse)")?.matches === true) return false;
   return true;
 }
 
 export function isEscapeKey(event: unknown): boolean {
-  if (!IS_WEB) return false;
-  const web = event as WebEventLike;
-  return (web.nativeEvent ?? web).key === "Escape";
+  return readKey(event)?.key === "Escape";
 }
 
 export function attachEscapeListener(onEscape: () => void): () => void {

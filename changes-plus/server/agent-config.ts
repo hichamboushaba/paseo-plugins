@@ -111,16 +111,10 @@ const FD_VALUE_FLAGS = new Set([
   "--color",
 ]);
 
-interface ShellToken {
-  value: string;
-  quoted: boolean;
-}
-
-function tokenizeSimpleCommand(command: string): ShellToken[] | null {
-  const tokens: ShellToken[] = [];
+function tokenizeSimpleCommand(command: string): string[] | null {
+  const tokens: string[] = [];
   let current = "";
   let inToken = false;
-  let quoted = false;
   let quote: "'" | '"' | null = null;
 
   for (let i = 0; i < command.length; i++) {
@@ -158,10 +152,9 @@ function tokenizeSimpleCommand(command: string): ShellToken[] | null {
 
     if (ch === " " || ch === "\t") {
       if (inToken) {
-        tokens.push({ value: current, quoted });
+        tokens.push(current);
         current = "";
         inToken = false;
-        quoted = false;
       }
       continue;
     }
@@ -173,7 +166,6 @@ function tokenizeSimpleCommand(command: string): ShellToken[] | null {
     if (ch === "'" || ch === '"') {
       quote = ch;
       inToken = true;
-      quoted = true;
       continue;
     }
 
@@ -189,7 +181,7 @@ function tokenizeSimpleCommand(command: string): ShellToken[] | null {
     return null;
   }
   if (inToken) {
-    tokens.push({ value: current, quoted });
+    tokens.push(current);
   }
   return tokens.length > 0 ? tokens : null;
 }
@@ -206,18 +198,52 @@ function isSafePathArg(arg: string, cmdCwd: string, root: string): boolean {
   return isPathInsideRoot(resolve(cmdCwd, arg), root);
 }
 
-function isReadOnlyGitCommand(tokens: ShellToken[], cmdCwd: string, root: string): boolean {
+function splitFlag(arg: string): { name: string; value: string | null } {
+  const eq = arg.indexOf("=");
+  return eq === -1 ? { name: arg, value: null } : { name: arg.slice(0, eq), value: arg.slice(eq + 1) };
+}
+
+function walkCommandArgs(
+  tokens: string[],
+  startIndex: number,
+  handlers: {
+    onFlag(flag: { name: string; value: string | null; raw: string }, nextValue: () => string | undefined): boolean;
+    onPositional(arg: string): boolean;
+  },
+): boolean {
+  let afterDoubleDash = false;
+  for (let i = startIndex; i < tokens.length; i++) {
+    const arg = tokens[i];
+    if (!afterDoubleDash && arg === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && arg.startsWith("-")) {
+      const { name, value } = splitFlag(arg);
+      if (!handlers.onFlag({ name, value, raw: arg }, () => tokens[++i])) {
+        return false;
+      }
+      continue;
+    }
+    if (!handlers.onPositional(arg)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isReadOnlyGitCommand(tokens: string[], cmdCwd: string, root: string): boolean {
   let effectiveCwd = cmdCwd;
   let i = 1;
 
-  while (i < tokens.length && tokens[i].value.startsWith("-")) {
-    const flag = tokens[i].value;
+  while (i < tokens.length && tokens[i].startsWith("-")) {
+    const flag = tokens[i];
     if (SAFE_GIT_GLOBAL_FLAGS.has(flag)) {
       i++;
       continue;
     }
     if (flag === "-C") {
-      const dir = tokens[i + 1]?.value;
+      const dir = tokens[i + 1];
       if (!dir || !isSafePathArg(dir, effectiveCwd, root)) {
         return false;
       }
@@ -228,7 +254,7 @@ function isReadOnlyGitCommand(tokens: ShellToken[], cmdCwd: string, root: string
     return false;
   }
 
-  const sub = tokens[i]?.value;
+  const sub = tokens[i];
   if (!sub) {
     return false;
   }
@@ -236,7 +262,7 @@ function isReadOnlyGitCommand(tokens: ShellToken[], cmdCwd: string, root: string
 
   if (sub === "branch") {
     for (; i < tokens.length; i++) {
-      if (!SAFE_GIT_BRANCH_FLAGS.has(tokens[i].value)) {
+      if (!SAFE_GIT_BRANCH_FLAGS.has(tokens[i])) {
         return false;
       }
     }
@@ -247,62 +273,32 @@ function isReadOnlyGitCommand(tokens: ShellToken[], cmdCwd: string, root: string
     return false;
   }
 
-  let afterDoubleDash = false;
-  for (; i < tokens.length; i++) {
-    const arg = tokens[i].value;
-    if (!afterDoubleDash && arg === "--") {
-      afterDoubleDash = true;
-      continue;
-    }
-    if (!afterDoubleDash && arg.startsWith("-")) {
-      const eq = arg.indexOf("=");
-      const flagName = eq === -1 ? arg : arg.slice(0, eq);
-      if (UNSAFE_GIT_FLAGS.has(flagName)) {
-        return false;
-      }
-      continue;
-    }
-    if (arg.startsWith("/") || arg.startsWith("..") || arg.startsWith("~")) {
-      if (!isSafePathArg(arg, effectiveCwd, root)) {
-        return false;
-      }
-    }
-  }
-
-  return true;
+  return walkCommandArgs(tokens, i, {
+    onFlag: ({ name }) => !UNSAFE_GIT_FLAGS.has(name),
+    onPositional: (arg) =>
+      !(arg.startsWith("/") || arg.startsWith("..") || arg.startsWith("~")) ||
+      isSafePathArg(arg, effectiveCwd, root),
+  });
 }
 
-function isReadOnlySearchOrListCommand(tokens: ShellToken[], cmdCwd: string, root: string): boolean {
-  const cmd = tokens[0].value;
+function isReadOnlySearchOrListCommand(tokens: string[], cmdCwd: string, root: string): boolean {
+  const cmd = tokens[0];
 
   if (cmd === "ls" || cmd === "cat" || cmd === "head" || cmd === "tail" || cmd === "wc") {
-    let afterDoubleDash = false;
-    for (let i = 1; i < tokens.length; i++) {
-      const arg = tokens[i].value;
-      if (!afterDoubleDash && arg === "--") {
-        afterDoubleDash = true;
-        continue;
-      }
-      if (!afterDoubleDash && arg.startsWith("-")) {
-        if (cmd === "tail" && (arg === "-f" || arg === "-F" || arg === "--follow")) {
-          return false;
-        }
-        if ((cmd === "head" || cmd === "tail") && (arg === "-n" || arg === "-c")) {
-          i++;
-        }
-        continue;
-      }
-      if (!isSafePathArg(arg, cmdCwd, root)) {
-        return false;
-      }
-    }
-    return true;
+    return walkCommandArgs(tokens, 1, {
+      onFlag: ({ raw }, nextValue) => {
+        if (cmd === "tail" && (raw === "-f" || raw === "-F" || raw === "--follow")) return false;
+        if ((cmd === "head" || cmd === "tail") && (raw === "-n" || raw === "-c")) nextValue();
+        return true;
+      },
+      onPositional: (arg) => isSafePathArg(arg, cmdCwd, root),
+    });
   }
 
   if (cmd === "find") {
     let inPaths = true;
     for (let i = 1; i < tokens.length; i++) {
-      const arg = tokens[i].value;
+      const arg = tokens[i];
       if (UNSAFE_FIND_FLAGS.has(arg)) {
         return false;
       }
@@ -318,95 +314,57 @@ function isReadOnlySearchOrListCommand(tokens: ShellToken[], cmdCwd: string, roo
   }
 
   if (cmd === "rg" || cmd === "grep") {
-    let hasExplicitPattern = false;
-    let filesMode = false;
-    let patternConsumed = false;
-    let afterDoubleDash = false;
-
-    for (let i = 1; i < tokens.length; i++) {
-      const arg = tokens[i].value;
-      if (!afterDoubleDash && arg === "--") {
-        afterDoubleDash = true;
-        continue;
-      }
-      if (!afterDoubleDash && arg.startsWith("-")) {
-        const eq = arg.indexOf("=");
-        const flagName = eq === -1 ? arg : arg.slice(0, eq);
-        if (flagName === "--pre" || flagName === "--pre-glob") {
-          return false;
+    let needsPattern = true;
+    return walkCommandArgs(tokens, 1, {
+      onFlag: ({ name, value }, nextValue) => {
+        if (name === "--pre" || name === "--pre-glob") return false;
+        if (name === "--files") {
+          needsPattern = false;
+          return true;
         }
-        if (flagName === "--files") {
-          filesMode = true;
-          continue;
+        if (name === "-e" || name === "--regexp") {
+          needsPattern = false;
+          if (value === null) nextValue();
+          return true;
         }
-        if (flagName === "-e" || flagName === "--regexp") {
-          hasExplicitPattern = true;
-          if (eq === -1) i++;
-          continue;
+        if (name === "-f" || name === "--file" || name === "--ignore-file") {
+          if (name === "-f" || name === "--file") needsPattern = false;
+          const fileArg = value ?? nextValue();
+          return Boolean(fileArg && isSafePathArg(fileArg, cmdCwd, root));
         }
-        if (flagName === "-f" || flagName === "--file" || flagName === "--ignore-file") {
-          if (flagName === "-f" || flagName === "--file") {
-            hasExplicitPattern = true;
-          }
-          const fileArg = eq === -1 ? tokens[++i]?.value : arg.slice(eq + 1);
-          if (!fileArg || !isSafePathArg(fileArg, cmdCwd, root)) {
-            return false;
-          }
-          continue;
+        if (value === null && RG_VALUE_FLAGS.has(name)) nextValue();
+        return true;
+      },
+      onPositional: (arg) => {
+        if (needsPattern) {
+          needsPattern = false;
+          return true;
         }
-        if (eq === -1 && RG_VALUE_FLAGS.has(flagName)) {
-          i++;
-        }
-        continue;
-      }
-
-      if (!filesMode && !hasExplicitPattern && !patternConsumed) {
-        patternConsumed = true;
-        continue;
-      }
-      if (!isSafePathArg(arg, cmdCwd, root)) {
-        return false;
-      }
-    }
-    return true;
+        return isSafePathArg(arg, cmdCwd, root);
+      },
+    });
   }
 
   if (cmd === "fd") {
-    let patternConsumed = false;
-    let afterDoubleDash = false;
-    for (let i = 1; i < tokens.length; i++) {
-      const arg = tokens[i].value;
-      if (!afterDoubleDash && arg === "--") {
-        afterDoubleDash = true;
-        continue;
-      }
-      if (!afterDoubleDash && arg.startsWith("-")) {
-        const eq = arg.indexOf("=");
-        const flagName = eq === -1 ? arg : arg.slice(0, eq);
-        if (flagName === "-x" || flagName === "--exec" || flagName === "-X" || flagName === "--exec-batch") {
-          return false;
+    let needsPattern = true;
+    return walkCommandArgs(tokens, 1, {
+      onFlag: ({ name, value }, nextValue) => {
+        if (name === "-x" || name === "--exec" || name === "-X" || name === "--exec-batch") return false;
+        if (name === "--search-path") {
+          const dirArg = value ?? nextValue();
+          return Boolean(dirArg && isSafePathArg(dirArg, cmdCwd, root));
         }
-        if (flagName === "--search-path") {
-          const dirArg = eq === -1 ? tokens[++i]?.value : arg.slice(eq + 1);
-          if (!dirArg || !isSafePathArg(dirArg, cmdCwd, root)) {
-            return false;
-          }
-          continue;
+        if (value === null && FD_VALUE_FLAGS.has(name)) nextValue();
+        return true;
+      },
+      onPositional: (arg) => {
+        if (needsPattern) {
+          needsPattern = false;
+          return true;
         }
-        if (eq === -1 && FD_VALUE_FLAGS.has(flagName)) {
-          i++;
-        }
-        continue;
-      }
-      if (!patternConsumed) {
-        patternConsumed = true;
-        continue;
-      }
-      if (!isSafePathArg(arg, cmdCwd, root)) {
-        return false;
-      }
-    }
-    return true;
+        return isSafePathArg(arg, cmdCwd, root);
+      },
+    });
   }
 
   return false;
@@ -424,7 +382,7 @@ function isReadOnlyShellCommand(
   if (!tokens) {
     return false;
   }
-  if (tokens[0].value === "git") {
+  if (tokens[0] === "git") {
     return isReadOnlyGitCommand(tokens, cmdCwd, context.root);
   }
   return isReadOnlySearchOrListCommand(tokens, cmdCwd, context.root);
@@ -438,16 +396,10 @@ function isInRootSearchRequest(
     return false;
   }
   const input = request.input;
-  const rawPath =
-    typeof input?.path === "string"
-      ? input.path
-      : typeof input?.dir === "string"
-        ? input.dir
-        : typeof input?.directory === "string"
-          ? input.directory
-          : null;
-  const target = rawPath ? resolve(context.cwd, rawPath) : resolve(context.cwd);
-  return isPathInsideRoot(target, context.root);
+  const rawPath = [input?.path, input?.dir, input?.directory].find(
+    (value): value is string => typeof value === "string",
+  );
+  return isPathInsideRoot(resolve(context.cwd, rawPath ?? ""), context.root);
 }
 
 function isEditableRepoPath(target: string, root: string): boolean {

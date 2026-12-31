@@ -3,7 +3,7 @@ import { memo, useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { DiffLine, LineSide } from "../shared/contracts.js";
 import { applyFindHighlights, type LineFindRange, sameFindRanges } from "./models/find.js";
-import { highlightLine } from "./models/highlight.js";
+import { highlightLine, type Span } from "./models/highlight.js";
 import { type DocumentRow, sameCodeRow } from "./models/rows.js";
 import type { Palette } from "./theme.js";
 import { codeTextStyle, gutterProps, hoverProps, noSelectStyle } from "./web.js";
@@ -240,7 +240,10 @@ function CodeCell({
 }) {
   const [hovered, setHovered] = useState(false);
   const syntaxSpans = useMemo(() => highlightLine(line.text, path, changed), [line.text, path, changed]);
-  const spans = useMemo(() => applyFindHighlights(syntaxSpans, findRanges), [syntaxSpans, findRanges]);
+  const spans: readonly (Span & { find?: "none" | "match" | "active" })[] = useMemo(
+    () => (findRanges === undefined || findRanges.length === 0 ? syntaxSpans : applyFindHighlights(syntaxSpans, findRanges)),
+    [syntaxSpans, findRanges],
+  );
   const target: LineTarget = { path, line, side };
   const codeFont = { fontFamily: p.mono, fontSize: p.fontSize.code, lineHeight: p.codeLineHeight };
 

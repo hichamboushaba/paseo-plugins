@@ -1,9 +1,9 @@
 import { FlatList, Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type FlatList as NativeFlatList, PixelRatio, Pressable, Text, View } from "react-native";
-import type { LineSide } from "../shared/contracts.js";
+import type { DiffLine, LineSide } from "../shared/contracts.js";
 import { codeInset, DiffRow, type RowHandlers } from "./diff-row.js";
-import { findLineKey, type LineFindRange } from "./models/find.js";
+import { diffLineAddress, findLineKey, type FindLineLookup, type LineFindRange } from "./models/find.js";
 import { createHeightIndex, type RowMetrics } from "./models/layout.js";
 import { type DocumentRow, fileHeaderIndices } from "./models/rows.js";
 import type { Selection } from "./models/selection.js";
@@ -16,7 +16,7 @@ export interface DiffViewerProps {
   rows: DocumentRow[];
   width: number;
   selection: Selection | null;
-  findByLine?: ReadonlyMap<string, LineFindRange[]>;
+  findByLine?: FindLineLookup;
   /** A row to scroll to as soon as it exists. */
   jump: JumpTarget | null;
   handlers: RowHandlers;
@@ -59,6 +59,16 @@ function rowMatches(row: DocumentRow, target: JumpTarget): boolean {
     return false;
   }
   return row.kind === "file-header" && row.path === target.path;
+}
+
+function rangesForLine(
+  findByLine: FindLineLookup | undefined,
+  path: string,
+  line: DiffLine | null,
+): LineFindRange[] | undefined {
+  if (findByLine === undefined || line === null) return undefined;
+  const address = diffLineAddress(line);
+  return address === null ? undefined : findByLine.get(findLineKey(path, address.side, address.line));
 }
 
 function inSelection(selection: Selection | null, path: string, side: LineSide, line: number | null | undefined) {
@@ -171,12 +181,7 @@ export function DiffViewer({
           </View>
         );
       case "line": {
-        const findLeft =
-          row.line.newLine === null && row.line.oldLine !== null
-            ? findByLine?.get(findLineKey(row.path, "old", row.line.oldLine))
-            : undefined;
-        const findRight =
-          row.line.newLine !== null ? findByLine?.get(findLineKey(row.path, "new", row.line.newLine)) : undefined;
+        const find = rangesForLine(findByLine, row.path, row.line);
         return (
           <DiffRow
             row={row}
@@ -185,25 +190,13 @@ export function DiffViewer({
             touch={touch}
             selectedLeft={inSelection(selection, row.path, "old", row.line.oldLine)}
             selectedRight={inSelection(selection, row.path, "new", row.line.newLine)}
-            findLeft={findLeft}
-            findRight={findRight}
+            findLeft={row.line.newLine === null ? find : undefined}
+            findRight={row.line.newLine !== null ? find : undefined}
             handlers={handlers}
           />
         );
       }
       case "split": {
-        const findRight =
-          row.right !== null && row.right.newLine !== null
-            ? findByLine?.get(findLineKey(row.path, "new", row.right.newLine))
-            : undefined;
-        const findLeft =
-          row.left === null
-            ? undefined
-            : row.left.type === "remove"
-              ? row.left.oldLine !== null
-                ? findByLine?.get(findLineKey(row.path, "old", row.left.oldLine))
-                : undefined
-              : findRight;
         return (
           <DiffRow
             row={row}
@@ -212,8 +205,8 @@ export function DiffViewer({
             touch={touch}
             selectedLeft={inSelection(selection, row.path, "old", row.left?.oldLine)}
             selectedRight={inSelection(selection, row.path, "new", row.right?.newLine)}
-            findLeft={findLeft}
-            findRight={findRight}
+            findLeft={rangesForLine(findByLine, row.path, row.left)}
+            findRight={rangesForLine(findByLine, row.path, row.right)}
             handlers={handlers}
           />
         );

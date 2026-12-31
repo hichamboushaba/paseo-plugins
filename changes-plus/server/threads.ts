@@ -458,32 +458,22 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       const thread = store.byAgent(request.agentId);
       if (!thread || request.purpose === "history") return undefined;
 
-      let changed = false;
-      let nextTools = request.tools;
-      if (
-        thread.mainAgentId &&
+      const needsSearchTool =
+        Boolean(thread.mainAgentId) &&
         request.capabilities.tools &&
         !request.capabilities.disabledTools?.includes("search_main_chat") &&
-        !request.tools.some((tool) => tool.name === searchTool.name)
-      ) {
-        nextTools = [...request.tools, searchTool];
-        changed = true;
-      }
-
-      let nextPrompts = request.appendSystemPrompt;
-      if (
+        !request.tools.some((tool) => tool.name === searchTool.name);
+      const needsMarkdownNote =
         request.capabilities.appendSystemPrompt &&
-        !(request.appendSystemPrompt ?? []).includes(PLAIN_MARKDOWN_INSTRUCTION)
-      ) {
-        nextPrompts = [...(request.appendSystemPrompt ?? []), PLAIN_MARKDOWN_INSTRUCTION];
-        changed = true;
-      }
+        !(request.appendSystemPrompt ?? []).includes(PLAIN_MARKDOWN_INSTRUCTION);
 
-      if (!changed) return undefined;
+      if (!needsSearchTool && !needsMarkdownNote) return undefined;
       return {
         ...request,
-        tools: nextTools,
-        ...(nextPrompts !== undefined ? { appendSystemPrompt: nextPrompts } : {}),
+        ...(needsSearchTool ? { tools: [...request.tools, searchTool] } : {}),
+        ...(needsMarkdownNote
+          ? { appendSystemPrompt: [...(request.appendSystemPrompt ?? []), PLAIN_MARKDOWN_INSTRUCTION] }
+          : {}),
       };
     }),
 

@@ -233,41 +233,57 @@ function tokenize(text: string, path: string): { text: string; kind: TokenKind }
   return tokens;
 }
 
+export function splitSpansByRanges<
+  T extends { text: string },
+  R extends { start: number; end: number },
+  O,
+>(
+  spans: T[],
+  ranges: readonly R[],
+  make: (span: T, text: string, range: R | null) => O,
+): O[] {
+  if (ranges.length === 0) {
+    return spans.map((span) => make(span, span.text, null));
+  }
+  const result: O[] = [];
+  let offset = 0;
+  for (const span of spans) {
+    let cursor = 0;
+    for (const range of ranges) {
+      const localStart = Math.max(0, range.start - offset);
+      const localEnd = Math.min(span.text.length, range.end - offset);
+      if (localEnd <= cursor || localStart >= span.text.length) continue;
+      if (localStart > cursor) {
+        result.push(make(span, span.text.slice(cursor, localStart), null));
+      }
+      const matchStart = Math.max(cursor, localStart);
+      if (matchStart < localEnd) {
+        result.push(make(span, span.text.slice(matchStart, localEnd), range));
+        cursor = localEnd;
+      }
+    }
+    if (cursor < span.text.length) {
+      result.push(make(span, span.text.slice(cursor), null));
+    }
+    offset += span.text.length;
+  }
+  return result;
+}
+
 function applyChanged(
   tokens: { text: string; kind: TokenKind }[],
   changed: [number, number][],
   textLength: number,
 ): Span[] {
   const ranges = changed
-    .map(([start, end]) => [Math.max(0, start), Math.min(textLength, end)] as [number, number])
-    .filter(([start, end]) => start < end)
-    .sort((a, b) => a[0] - b[0]);
-  if (ranges.length === 0) {
-    return tokens.map((token) => ({ text: token.text, kind: token.kind, changed: false }));
-  }
-  const spans: Span[] = [];
-  let offset = 0;
-  for (const token of tokens) {
-    let cursor = 0;
-    for (const [start, end] of ranges) {
-      const localStart = Math.max(0, start - offset);
-      const localEnd = Math.min(token.text.length, end - offset);
-      if (localEnd <= cursor || localStart >= token.text.length) continue;
-      if (localStart > cursor) {
-        spans.push({ text: token.text.slice(cursor, localStart), kind: token.kind, changed: false });
-      }
-      const changedStart = Math.max(cursor, localStart);
-      if (changedStart < localEnd) {
-        spans.push({ text: token.text.slice(changedStart, localEnd), kind: token.kind, changed: true });
-        cursor = localEnd;
-      }
-    }
-    if (cursor < token.text.length) {
-      spans.push({ text: token.text.slice(cursor), kind: token.kind, changed: false });
-    }
-    offset += token.text.length;
-  }
-  return spans;
+    .map(([start, end]) => ({ start: Math.max(0, start), end: Math.min(textLength, end) }))
+    .filter((range) => range.start < range.end)
+    .sort((a, b) => a.start - b.start);
+  return splitSpansByRanges(tokens, ranges, (token, text, range) => ({
+    text,
+    kind: token.kind,
+    changed: range !== null,
+  }));
 }
 
 export function highlightLine(

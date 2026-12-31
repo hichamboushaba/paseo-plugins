@@ -3,7 +3,7 @@ import type { Ref } from "react";
 import { Platform, Text, TextInput, View } from "react-native";
 import { IconButton, useTouchTargets } from "./parts.js";
 import { palette, type PluginTheme } from "./theme.js";
-import { isEscapeKey, isFindKey, isFindNextKey } from "./web.js";
+import { consumeKeyEvent, isFindKey, isFindNextKey, readKey } from "./web.js";
 
 export interface FindBarProps {
   query: string;
@@ -36,41 +36,28 @@ export function FindBar({
   const counter = query.length === 0 ? "" : hasMatches ? `${activeIndex + 1} / ${matchCount}` : "No matches";
 
   const handleKeyDown = (event: unknown) => {
-    const web = event as {
-      key?: string;
-      shiftKey?: boolean;
-      isComposing?: boolean;
-      keyCode?: number;
-      nativeEvent?: { key?: string; shiftKey?: boolean; isComposing?: boolean; keyCode?: number };
-      preventDefault?(): void;
-      stopPropagation?(): void;
-    };
-    const native = web.nativeEvent ?? web;
-    if (web.isComposing === true || native.isComposing === true || native.keyCode === 229) return;
+    const k = readKey(event);
+    if (!k || k.composing) return;
     if (isFindKey(event)) {
-      web.preventDefault?.();
-      web.stopPropagation?.();
+      consumeKeyEvent(event);
       onRefocus();
       return;
     }
     const nav = isFindNextKey(event);
     if (nav !== null) {
-      web.preventDefault?.();
-      web.stopPropagation?.();
+      consumeKeyEvent(event);
       if (nav === "prev") onPrev();
       else onNext();
       return;
     }
-    if (isEscapeKey(event)) {
-      web.preventDefault?.();
-      web.stopPropagation?.();
+    if (k.key === "Escape") {
+      consumeKeyEvent(event);
       onClose();
       return;
     }
-    if (native.key === "Enter") {
-      web.preventDefault?.();
-      web.stopPropagation?.();
-      if (web.shiftKey === true || native.shiftKey === true) onPrev();
+    if (k.key === "Enter") {
+      consumeKeyEvent(event);
+      if (k.shift) onPrev();
       else onNext();
     }
   };

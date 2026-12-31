@@ -1,5 +1,6 @@
-import type { DiffFile, DiffHunk, LineSide } from "../../shared/contracts.js";
-import type { Span, TokenKind } from "./highlight.js";
+import type { DiffFile, DiffLine, LineSide } from "../../shared/contracts.js";
+import { type Span, splitSpansByRanges, type TokenKind } from "./highlight.js";
+import { lastNewLine, sortedExpandedEntries } from "./rows.js";
 
 export interface FindMatch {
   index: number;
@@ -23,33 +24,10 @@ export interface FindSpan {
   find: "none" | "match" | "active";
 }
 
-function lastNewLine(hunk: DiffHunk): number {
-  let last = hunk.newStart + hunk.newCount - 1;
-  for (const line of hunk.lines) {
-    if (line.newLine !== null && line.newLine > last) last = line.newLine;
-  }
-  return last;
-}
-
-function expandedLinesInRange(expanded: Record<number, string>, start: number, end: number): { line: number; text: string }[] {
-  if (start > end) return [];
-  const entries: { line: number; text: string }[] = [];
-  for (const [key, text] of Object.entries(expanded)) {
-    const line = Number(key);
-    if (Number.isInteger(line) && line >= start && line <= end) entries.push({ line, text });
-  }
-  entries.sort((a, b) => a.line - b.line);
-  return entries;
-}
-
-function expandedLinesAfter(expanded: Record<number, string>, after: number): { line: number; text: string }[] {
-  const entries: { line: number; text: string }[] = [];
-  for (const [key, text] of Object.entries(expanded)) {
-    const line = Number(key);
-    if (Number.isInteger(line) && line > after) entries.push({ line, text });
-  }
-  entries.sort((a, b) => a.line - b.line);
-  return entries;
+export function diffLineAddress(line: DiffLine): { side: LineSide; line: number } | null {
+  if (line.newLine !== null) return { side: "new", line: line.newLine };
+  if (line.oldLine !== null) return { side: "old", line: line.oldLine };
+  return null;
 }
 
 function scanText(
@@ -88,26 +66,31 @@ export function findDiffMatches(
 
   for (const file of files) {
     if (file.content !== "text") continue;
-    const expanded = expandedByPath[file.path] ?? {};
+    const expanded = sortedExpandedEntries(expandedByPath[file.path]);
+    let expIndex = 0;
     let prevEnd: number | null = null;
 
     for (const hunk of file.hunks) {
       const gapStart = prevEnd === null ? 1 : prevEnd + 1;
-      for (const entry of expandedLinesInRange(expanded, gapStart, hunk.newStart - 1)) {
+      const gapEnd = hunk.newStart - 1;
+      while (expIndex < expanded.length && expanded[expIndex].line < gapStart) expIndex++;
+      while (expIndex < expanded.length && expanded[expIndex].line <= gapEnd) {
+        const entry = expanded[expIndex++];
         scanText(matches, file.path, "new", entry.line, entry.text, needle);
       }
       for (const line of hunk.lines) {
-        const side: LineSide = line.newLine === null ? "old" : "new";
-        const lineNumber = side === "old" ? line.oldLine : line.newLine;
-        if (lineNumber !== null) {
-          scanText(matches, file.path, side, lineNumber, line.text, needle);
+        const address = diffLineAddress(line);
+        if (address !== null) {
+          scanText(matches, file.path, address.side, address.line, line.text, needle);
         }
       }
       prevEnd = lastNewLine(hunk);
     }
 
     if (file.hunks.length > 0 && file.status !== "deleted" && prevEnd !== null) {
-      for (const entry of expandedLinesAfter(expanded, prevEnd)) {
+      while (expIndex < expanded.length && expanded[expIndex].line <= prevEnd) expIndex++;
+      while (expIndex < expanded.length) {
+        const entry = expanded[expIndex++];
         scanText(matches, file.path, "new", entry.line, entry.text, needle);
       }
     }
@@ -120,14 +103,51 @@ export function findLineKey(path: string, side: LineSide, line: number): string 
   return `${path}\0${side}\0${line}`;
 }
 
-export function indexMatchesByLine(matches: FindMatch[], activeIndex: number): Map<string, LineFindRange[]> {
+export interface FindLineLookup {
+  get(key: string): LineFindRange[] | undefined;
+}
+
+export function groupMatchesByLine(matches: FindMatch[]): Map<string, LineFindRange[]> {
   const byLine = new Map<string, LineFindRange[]>();
   for (const match of matches) {
     const key = findLineKey(match.path, match.side, match.line);
     const list = byLine.get(key);
-    const range: LineFindRange = { start: match.start, end: match.end, active: match.index === activeIndex };
+    const range: LineFindRange = { start: match.start, end: match.end, active: false };
     if (list === undefined) byLine.set(key, [range]);
     else list.push(range);
+  }
+  return byLine;
+}
+
+function markActiveRange(ranges: LineFindRange[], active: FindMatch): LineFindRange[] {
+  return ranges.map((range) =>
+    range.start === active.start && range.end === active.end ? { ...range, active: true } : range,
+  );
+}
+
+export function withActiveFindMatch(
+  base: ReadonlyMap<string, LineFindRange[]>,
+  active: FindMatch | undefined,
+): FindLineLookup {
+  if (active === undefined) return base;
+  const activeKey = findLineKey(active.path, active.side, active.line);
+  const ranges = base.get(activeKey);
+  if (ranges === undefined) return base;
+  const activeRanges = markActiveRange(ranges, active);
+  return {
+    get(key: string) {
+      return key === activeKey ? activeRanges : base.get(key);
+    },
+  };
+}
+
+export function indexMatchesByLine(matches: FindMatch[], activeIndex: number): Map<string, LineFindRange[]> {
+  const byLine = groupMatchesByLine(matches);
+  const active = matches[activeIndex];
+  if (active !== undefined) {
+    const key = findLineKey(active.path, active.side, active.line);
+    const ranges = byLine.get(key);
+    if (ranges !== undefined) byLine.set(key, markActiveRange(ranges, active));
   }
   return byLine;
 }
@@ -142,35 +162,10 @@ export function sameFindRanges(a: LineFindRange[] | undefined, b: LineFindRange[
 }
 
 export function applyFindHighlights(spans: Span[], ranges: LineFindRange[] | undefined): FindSpan[] {
-  if (ranges === undefined || ranges.length === 0) {
-    return spans.map((span) => ({ text: span.text, kind: span.kind, changed: span.changed, find: "none" }));
-  }
-  const result: FindSpan[] = [];
-  let offset = 0;
-  for (const span of spans) {
-    let cursor = 0;
-    for (const range of ranges) {
-      const localStart = Math.max(0, range.start - offset);
-      const localEnd = Math.min(span.text.length, range.end - offset);
-      if (localEnd <= cursor || localStart >= span.text.length) continue;
-      if (localStart > cursor) {
-        result.push({ text: span.text.slice(cursor, localStart), kind: span.kind, changed: span.changed, find: "none" });
-      }
-      const matchStart = Math.max(cursor, localStart);
-      if (matchStart < localEnd) {
-        result.push({
-          text: span.text.slice(matchStart, localEnd),
-          kind: span.kind,
-          changed: span.changed,
-          find: range.active ? "active" : "match",
-        });
-        cursor = localEnd;
-      }
-    }
-    if (cursor < span.text.length) {
-      result.push({ text: span.text.slice(cursor), kind: span.kind, changed: span.changed, find: "none" });
-    }
-    offset += span.text.length;
-  }
-  return result;
+  return splitSpansByRanges(spans, ranges ?? [], (span, text, range) => ({
+    text,
+    kind: span.kind,
+    changed: span.changed,
+    find: range === null ? "none" : range.active ? "active" : "match",
+  }));
 }

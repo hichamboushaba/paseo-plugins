@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { DiffFile } from "../../shared/contracts.js";
-import { applyFindHighlights, findDiffMatches, findLineKey, indexMatchesByLine, sameFindRanges } from "./find.js";
+import {
+  applyFindHighlights,
+  findDiffMatches,
+  findLineKey,
+  groupMatchesByLine,
+  indexMatchesByLine,
+  sameFindRanges,
+  withActiveFindMatch,
+} from "./find.js";
 import { highlightLine } from "./highlight.js";
 
 function sampleFile(overrides: Partial<DiffFile> = {}): DiffFile {
@@ -83,6 +91,17 @@ describe("findDiffMatches", () => {
     ]);
     assert.equal(sameFindRanges(line11, [{ start: 13, end: 18, active: true }, { start: 21, end: 26, active: false }]), true);
     assert.equal(sameFindRanges(line11, [{ start: 13, end: 18, active: false }, { start: 21, end: 26, active: false }]), false);
+  });
+
+  it("withActiveFindMatch updates only the active line while keeping unchanged line arrays identical", () => {
+    const matches = findDiffMatches([sampleFile()], {}, "token");
+    const base = groupMatchesByLine(matches);
+    const lookup = withActiveFindMatch(base, matches[3]);
+    assert.equal(lookup.get(findLineKey("src/app.ts", "new", 10)), base.get(findLineKey("src/app.ts", "new", 10)));
+    assert.deepEqual(lookup.get(findLineKey("src/app.ts", "new", 11)), [
+      { start: 13, end: 18, active: true },
+      { start: 21, end: 26, active: false },
+    ]);
   });
 });
 

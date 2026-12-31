@@ -30,7 +30,7 @@ import type { RowHandlers } from "./diff-row.js";
 import { DiffViewer, type JumpTarget } from "./diff-viewer.js";
 import { FileTree } from "./file-tree.js";
 import { FindBar } from "./find-bar.js";
-import { findDiffMatches, type FindMatch, indexMatchesByLine } from "./models/find.js";
+import { findDiffMatches, type FindMatch, groupMatchesByLine, withActiveFindMatch } from "./models/find.js";
 import { defaultCollapsedFiles, filterFilesByFolder } from "./models/format.js";
 import { buildDocumentRows } from "./models/rows.js";
 import { type Selection, selectDiffLine } from "./models/selection.js";
@@ -396,9 +396,13 @@ export function ChangesPlusPanel({
     [findOpen, visibleFiles, expandedByPath, findQuery],
   );
   const activeFindIndex = findMatches.length === 0 ? 0 : Math.min(findIndex, findMatches.length - 1);
+  const baseFindByLine = useMemo(
+    () => (findMatches.length === 0 ? undefined : groupMatchesByLine(findMatches)),
+    [findMatches],
+  );
   const findByLine = useMemo(
-    () => (findMatches.length === 0 ? undefined : indexMatchesByLine(findMatches, activeFindIndex)),
-    [findMatches, activeFindIndex],
+    () => (baseFindByLine === undefined ? undefined : withActiveFindMatch(baseFindByLine, findMatches[activeFindIndex])),
+    [baseFindByLine, findMatches, activeFindIndex],
   );
   const clearPendingAutoJump = () => {
     if (pendingAutoJumpRef.current !== null) {
@@ -407,21 +411,21 @@ export function ChangesPlusPanel({
     }
   };
   const jumpToMatch = (match: FindMatch) => {
-    revealFile(match.path);
+    if (collapsedFiles.has(match.path)) revealFile(match.path);
     requestJump({ path: match.path, side: match.side, line: match.line });
   };
-  const findMatchesRef = useRef(findMatches);
-  findMatchesRef.current = findMatches;
-  const jumpToMatchRef = useRef(jumpToMatch);
-  jumpToMatchRef.current = jumpToMatch;
+  const jumpToFirstMatch = () => {
+    const first = findMatches[0];
+    if (first !== undefined) jumpToMatch(first);
+  };
+  const jumpToFirstMatchRef = useRef(jumpToFirstMatch);
+  jumpToFirstMatchRef.current = jumpToFirstMatch;
 
   useEffect(() => {
-    clearPendingAutoJump();
     if (!findOpen || findQuery.length === 0) return;
     pendingAutoJumpRef.current = setTimeout(() => {
       pendingAutoJumpRef.current = null;
-      const first = findMatchesRef.current[0];
-      if (first !== undefined) jumpToMatchRef.current(first);
+      jumpToFirstMatchRef.current();
     }, 150);
     return clearPendingAutoJump;
   }, [findOpen, findQuery, scopeKey]);
@@ -433,10 +437,7 @@ export function ChangesPlusPanel({
     setFindOpen(true);
     refocusFind();
   };
-  const closeFind = () => {
-    clearPendingAutoJump();
-    setFindOpen(false);
-  };
+  const closeFind = () => setFindOpen(false);
   const changeFindQuery = (next: string) => {
     setFindQuery(next);
     setFindIndex(0);
@@ -449,15 +450,7 @@ export function ChangesPlusPanel({
     jumpToMatch(findMatches[nextIndex]);
   };
 
-  const findShortcutRef = useRef({
-    isFocusedTab,
-    isOpen: findOpen,
-    blocked: false,
-    open: openFind,
-    step: stepFind,
-    close: closeFind,
-  });
-  findShortcutRef.current = {
+  const findShortcut = {
     isFocusedTab,
     isOpen: findOpen,
     blocked:
@@ -470,6 +463,8 @@ export function ChangesPlusPanel({
     step: stepFind,
     close: closeFind,
   };
+  const findShortcutRef = useRef(findShortcut);
+  findShortcutRef.current = findShortcut;
   useEffect(
     () =>
       attachFindListener({

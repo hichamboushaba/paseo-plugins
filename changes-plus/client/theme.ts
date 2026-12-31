@@ -20,7 +20,6 @@ export interface Palette {
   statusSuccess: string;
   statusWarning: string;
   statusDanger: string;
-  softTint(color: string): string;
   codeBg: string;
   addBg: string;
   addWord: string;
@@ -114,19 +113,6 @@ function isLight(theme: PluginTheme) {
   return 0.299 * red! + 0.587 * green! + 0.114 * blue! > 128;
 }
 
-/** Paseo does not pass these to plugins. The mixes land close to its own values in every built-in theme. */
-export function extraColors(theme: PluginTheme) {
-  const { surface2, foreground } = theme.colors;
-  return isLight(theme)
-    ? { surface3: mix(surface2, foreground, 0.07), borderStrong: mix(surface2, foreground, 0.14), destructive: "#b04138" }
-    : { surface3: mix(surface2, foreground, 0.12), borderStrong: mix(surface2, foreground, 0.12), destructive: "#c64f43" };
-}
-
-/** The soft fill behind a status colour. Paseo's status colours are six-digit hex, so the alpha is appended. */
-export function softTint(theme: PluginTheme, color: string) {
-  return `${color}${isLight(theme) ? "1f" : "29"}`;
-}
-
 const cache = new WeakMap<PluginTheme, Palette>();
 
 /** Cached per theme object, so memoized rows can compare palettes by reference. */
@@ -141,28 +127,32 @@ export function palette(theme: PluginTheme): Palette {
 
 function buildPalette(theme: PluginTheme): Palette {
   const light = isLight(theme);
-  const extra = extraColors(theme);
-  const tint = (color: string) => softTint(theme, color);
-  const tints = light ? LIGHT : DARK;
   const colors = theme.colors;
+  // Paseo does not pass surface3, borderStrong, or destructive; these mixes land close across built-in themes.
+  const surface3 = mix(colors.surface2, colors.foreground, light ? 0.07 : 0.12);
+  const borderStrong = mix(colors.surface2, colors.foreground, light ? 0.14 : 0.12);
+  const destructive = light ? "#b04138" : "#c64f43";
+  // Paseo's status colours are six-digit hex, so the alpha suffix builds a soft fill.
+  const tintAlpha = light ? "1f" : "29";
+  const tint = (color: string) => `${color}${tintAlpha}`;
+  const tints = light ? LIGHT : DARK;
   const code = theme.fontSize?.code ?? 12;
   return {
     isLight: light,
     surface0: colors.surface0,
     surface1: colors.surface1,
     surface2: colors.surface2,
-    surface3: extra.surface3,
+    surface3,
     border: colors.border,
-    borderStrong: extra.borderStrong,
+    borderStrong,
     foreground: colors.foreground,
     foregroundMuted: colors.foregroundMuted,
     accent: colors.accent,
     accentForeground: colors.accentForeground,
-    destructive: extra.destructive,
+    destructive,
     statusSuccess: colors.statusSuccess,
     statusWarning: colors.statusWarning,
     statusDanger: colors.statusDanger,
-    softTint: tint,
     codeBg: tints.codeBg,
     addBg: tints.addBg,
     addWord: tints.addWord,
