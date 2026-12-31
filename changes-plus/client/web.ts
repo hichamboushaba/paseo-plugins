@@ -2,11 +2,14 @@ import { Platform } from "react-native";
 
 interface WebEventLike {
   key?: string;
+  keyCode?: number;
   button?: number;
   buttons?: number;
   shiftKey?: boolean;
+  altKey?: boolean;
   metaKey?: boolean;
   ctrlKey?: boolean;
+  isComposing?: boolean;
   pointerType?: string;
   nativeEvent?: WebEventLike;
   preventDefault?(): void;
@@ -16,6 +19,7 @@ interface WebEventLike {
 interface WebEventTarget {
   addEventListener(type: string, listener: (event: WebEventLike) => void): void;
   removeEventListener(type: string, listener: (event: WebEventLike) => void): void;
+  matchMedia?(query: string): { matches: boolean };
 }
 
 interface PopoverElement {
@@ -35,7 +39,13 @@ export function isSubmitKey(event: unknown): boolean {
   if (!IS_WEB) return false;
   const web = event as WebEventLike;
   const native = web.nativeEvent ?? web;
-  return native.key === "Enter" && (native.metaKey === true || native.ctrlKey === true);
+  if (native.key !== "Enter") return false;
+  if (web.isComposing === true || native.isComposing === true || native.keyCode === 229) return false;
+  if (web.shiftKey === true || native.shiftKey === true) return false;
+  if (web.altKey === true || native.altKey === true) return false;
+  const mod = web.metaKey === true || native.metaKey === true || web.ctrlKey === true || native.ctrlKey === true;
+  if (!mod && webWindow()?.matchMedia?.("(pointer: coarse)")?.matches === true) return false;
+  return true;
 }
 
 export function isEscapeKey(event: unknown): boolean {
