@@ -98,7 +98,7 @@ function DisplayOptionSwitch({
         style={[
           styles.checkBox,
           {
-            borderColor: checked ? theme.colors.accent : extraColors(theme).foregroundFaint,
+            borderColor: checked ? theme.colors.accent : theme.colors.foregroundMuted,
             backgroundColor: checked ? theme.colors.accent : "transparent",
           },
         ]}

@@ -4,7 +4,6 @@ import { useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { FontSizes } from "./metrics.js";
 import type { FilterOptions, SidebarFilter } from "./model/filter.js";
-import { extraColors } from "./theme.js";
 
 const IS_WEB = Platform.OS === "web";
 
@@ -131,7 +130,7 @@ function FilterOptionRow({
         style={[
           styles.checkBox,
           {
-            borderColor: selected ? theme.colors.accent : extraColors(theme).foregroundFaint,
+            borderColor: selected ? theme.colors.accent : theme.colors.foregroundMuted,
             backgroundColor: selected ? theme.colors.accent : "transparent",
           },
         ]}

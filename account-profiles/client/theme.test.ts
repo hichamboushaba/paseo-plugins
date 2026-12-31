@@ -4,11 +4,18 @@ import { extraColors, softTint } from "./theme.js";
 
 type PluginTheme = Parameters<typeof extraColors>[0];
 
-const onSurface = (surface0: string) => ({ colors: { surface0 } }) as PluginTheme;
+const themed = (surface0: string, surface2: string, foreground: string) =>
+  ({ colors: { surface0, surface2, foreground } }) as PluginTheme;
 
-test("picks the light or dark colours from the brightness of surface0", () => {
-  assert.equal(extraColors(onSurface("#ffffff")).surface3, "#e4e4e7");
-  assert.equal(extraColors(onSurface("#181B1A")).surface3, "#434645");
-  assert.equal(softTint(onSurface("#fff"), "#3e704a"), "#3e704a1f");
-  assert.equal(softTint(onSurface("#181b1a"), "#6cb17b"), "#6cb17b29");
+const light = themed("#fff", "#f4f4f5", "#1a1a1e");
+const black = themed("#000000", "#181818", "#fafafa");
+
+test("mixes the missing greys from the theme's own colours", () => {
+  assert.equal(extraColors(light).surface3, "#e5e5e6");
+  assert.equal(extraColors(black).surface3, "#333333");
+});
+
+test("tints status colours by the brightness of surface0", () => {
+  assert.equal(softTint(light, "#3e704a"), "#3e704a1f");
+  assert.equal(softTint(black, "#6cb17b"), "#6cb17b29");
 });
