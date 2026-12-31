@@ -259,19 +259,6 @@ export function subordinateInkColor(theme: PluginTheme): string {
   return isLightTheme(theme) ? "#686872" : "#858a88";
 }
 
-/** Solid danger button colors matching Doop (6.82:1 contrast in both light and dark modes). */
-export function solidDangerColors(_theme: PluginTheme): {
-  background: string;
-  hoverBackground: string;
-  text: string;
-} {
-  return {
-    background: "#9d433b",
-    hoverBackground: "#b04d44",
-    text: "#ffffff",
-  };
-}
-
 const styles = StyleSheet.create({
   stateSlot: {
     width: 16,

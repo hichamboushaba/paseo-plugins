@@ -9,7 +9,9 @@ import {
   isLucideGroupIcon,
   LUCIDE_GROUP_ICONS,
 } from "./group-appearance.js";
+import { Button } from "./button.js";
 import { ROW_BORDER_RADIUS, type FontSizes } from "./metrics.js";
+import { extraColors } from "./theme.js";
 
 const SWATCH_SIZE = 22;
 const ICON_CELL_SIZE = 32;
@@ -86,9 +88,9 @@ export function GroupEditorBody({
             styles.input,
             {
               color: theme.colors.foreground,
-              backgroundColor: theme.colors.surface0,
-              borderColor: theme.colors.border,
-              fontSize: fontSizes.md,
+              backgroundColor: theme.colors.surface2,
+              borderColor: extraColors(theme).borderStrong,
+              fontSize: fontSizes.base,
             },
           ]}
         />
@@ -224,46 +226,15 @@ export function GroupEditorBody({
       </View>
 
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onCancel}
-          style={[styles.button, { borderColor: theme.colors.border }]}
-        >
-          <Text
-            style={[
-              styles.buttonText,
-              { color: theme.colors.foregroundMuted, fontSize: fontSizes.sm },
-            ]}
-          >
-            {cancelLabel}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={!canSubmit}
+        <Button label={cancelLabel} onPress={onCancel} theme={theme} fontSizes={fontSizes} variant="ghost" />
+        <Button
+          label={submitLabel}
           onPress={handleSubmit}
-          style={[
-            styles.button,
-            {
-              backgroundColor: theme.colors.accent,
-              borderColor: theme.colors.accent,
-              opacity: canSubmit ? 1 : 0.45,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.buttonText,
-              {
-                color: theme.colors.accentForeground,
-                fontSize: fontSizes.sm,
-                fontWeight: "600",
-              },
-            ]}
-          >
-            {submitLabel}
-          </Text>
-        </Pressable>
+          theme={theme}
+          fontSizes={fontSizes}
+          variant="primary"
+          disabled={!canSubmit}
+        />
       </View>
     </View>
   );
@@ -277,15 +248,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   label: {
-    fontWeight: "600",
+    fontWeight: "500",
     letterSpacing: 0.4,
     textTransform: "uppercase",
   },
   input: {
     borderWidth: 1,
-    borderRadius: ROW_BORDER_RADIUS,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    minHeight: 32,
   },
   swatchRow: {
     flexDirection: "row",
@@ -346,14 +318,5 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 8,
     marginTop: 2,
-  },
-  button: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: ROW_BORDER_RADIUS,
-    borderWidth: 1,
-  },
-  buttonText: {
-    textAlign: "center",
   },
 });
