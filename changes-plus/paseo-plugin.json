@@ -2,5 +2,11 @@
   "id": "changes-plus",
   "name": "Changes+",
   "description": "The Changes tab, upgraded with a folder sidebar, multi-line selection, commit-safe anchors, and inline AI threads.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/changes-plus-overview.png",
+    "assets/folder-filter-and-edits.png",
+    "assets/split-and-mobile.png"
+  ],
   "requirements": { "paseo": ">=0.23.0" }
 }

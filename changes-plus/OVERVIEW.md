@@ -28,6 +28,7 @@ The Changes tab in Paseo, upgraded with every changed file in one collapsible li
 - Runs read-only `git` commands inside the workspace's repository root to read diffs, commits, and file context.
 - Stores thread metadata and latest undo snapshots under Paseo's plugin data directory (`threads.json` and `undo/<threadId>.json`).
 - Creates hidden background Paseo agents (labeled `changes-plus: thread`) in the workspace when you start threads, and archives them when you delete a thread.
+- Sends the selected diff lines, surrounding context, main-chat context (or `search_main_chat` results), and your thread prompts to the workspace's configured agent provider.
 - Writes working-tree files only when a thread is switched to **Edit** mode and edits files, or when you confirm **Undo edit**.
 
 ## Limits
