@@ -443,12 +443,6 @@ export function ChangesPlusPanel({
   };
   const stepFind = (delta: 1 | -1) => {
     if (findMatches.length === 0) return;
-    if (delta === 1 && pendingAutoJumpRef.current !== null) {
-      clearPendingAutoJump();
-      setFindIndex(0);
-      jumpToMatch(findMatches[0]);
-      return;
-    }
     clearPendingAutoJump();
     const nextIndex = (activeFindIndex + delta + findMatches.length) % findMatches.length;
     setFindIndex(nextIndex);

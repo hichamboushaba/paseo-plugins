@@ -115,8 +115,9 @@ export function FindBar({
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
+          blurOnSubmit={false}
           onSubmitEditing={Platform.OS === "web" ? undefined : onNext}
-          {...(Platform.OS === "web" ? { onKeyDown: handleKeyDown } : {})}
+          onKeyPress={Platform.OS === "web" ? handleKeyDown : undefined}
           style={{
             flex: 1,
             minWidth: 0,
