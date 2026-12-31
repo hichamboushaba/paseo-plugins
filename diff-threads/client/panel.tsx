@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { z } from "zod";
-import { formatLines, placeThread, scopeLabel } from "../shared/anchor.js";
+import { formatLines, placeThread, scopeLabel, sideLines } from "../shared/anchor.js";
 import {
   type DiffScope,
   expandContextRpc,
@@ -32,21 +32,24 @@ import type { ExpandRow, LineHow } from "./diff-row.js";
 import { DiffViewer, type DiffViewerHandle, SPLIT_MIN_WIDTH } from "./diff-viewer.js";
 import { FileTree } from "./file-tree.js";
 import type { ChatMessage } from "./models/chat.js";
-import { selectLine, type Selection } from "./models/selection.js";
+import { adjustSelection, selectLine, type Selection } from "./models/selection.js";
 import { InlineNotice, PillButton } from "./parts.js";
 import { SendModal, type SendTarget } from "./send-modal.js";
+import { palette } from "./theme.js";
 import { ThreadCard } from "./thread-card.js";
-import { JUMPER_WIDTH, ThreadJumper } from "./thread-jumper.js";
+import { ThreadJumper } from "./thread-jumper.js";
 import { CommitStrip, TopBar } from "./top-bar.js";
 
-const TREE_WIDTH = 272;
-const JUMPER_SIDE_MIN_WIDTH = 900;
+const TREE_WIDTH = 220;
+const SIDE_BY_SIDE_MIN_WIDTH = 840;
+const JUMPER_MODAL_MAX_WIDTH = 980;
 const NO_EXPANSION: Record<number, string> = {};
 
 const panelStateSchema = z.object({
   scope: scopeSchema,
   view: z.enum(["unified", "split"]),
   flatTree: z.boolean(),
+  treeCollapsed: z.boolean().default(false),
   collapsedFolders: z.array(z.string()),
   selectedPath: z.string().nullable(),
   mainAgentId: z.string().nullable(),
@@ -58,6 +61,7 @@ const DEFAULT_STATE: PanelState = {
   scope: { kind: "uncommitted" },
   view: "unified",
   flatTree: false,
+  treeCollapsed: false,
   collapsedFolders: [],
   selectedPath: null,
   mainAgentId: null,
@@ -166,6 +170,7 @@ function DiffThreadsBody({
   const viewerRef = useRef<DiffViewerHandle>(null);
 
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [composerDraft, setComposerDraft] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -177,6 +182,7 @@ function DiffThreadsBody({
   const [pendingScrollThreadId, setPendingScrollThreadId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ tone: "info" | "danger" | "success"; text: string } | null>(null);
   const [width, setWidth] = useState(0);
+  const [diffPaneWidth, setDiffPaneWidth] = useState(0);
   const handledParamRef = useRef<string | null>(null);
 
   const scope = persisted.scope;
@@ -265,15 +271,25 @@ function DiffThreadsBody({
     return () => clearTimeout(handle);
   }, [pendingScrollThreadId, placedByThreadId]);
 
+  const p = palette(theme);
   const mainAgentTitle = mainAgent?.title ?? mainAgent?.provider ?? "Agent";
   const mainAgentRunning = mainAgent?.status === "running" || mainAgent?.status === "initializing";
   const contextLabel = mainAgentId === null ? "Diff only" : mainAgentTitle;
 
-  const sideBySide = !layout.compact && width >= TREE_WIDTH + SPLIT_MIN_WIDTH;
-  const jumperAsModal = layout.compact || width < JUMPER_SIDE_MIN_WIDTH;
-  const reservedWidth = (sideBySide ? TREE_WIDTH : 0) + (!jumperAsModal && jumperOpen ? JUMPER_WIDTH : 0);
-  const splitAvailable = width - reservedWidth >= SPLIT_MIN_WIDTH;
+  const isNarrow = layout.compact || (width > 0 && width < SIDE_BY_SIDE_MIN_WIDTH);
+  const sideBySide = !isNarrow;
+  const showSidebar = sideBySide && !persisted.treeCollapsed;
+  const jumperAsModal = layout.compact || width < JUMPER_MODAL_MAX_WIDTH;
+  const splitAvailable = diffPaneWidth >= SPLIT_MIN_WIDTH;
   const effectiveView = splitAvailable ? persisted.view : "unified";
+  const compactPane = diffPaneWidth > 0 ? diffPaneWidth < 520 : isNarrow;
+
+  const selectionAvailableLines = useMemo(() => {
+    if (activeFile === null || selection === null || selection.path !== activeFile.path) return [];
+    return Array.from(new Set(sideLines(activeFile, selection.side).map((entry) => entry.line))).sort(
+      (a, b) => a - b,
+    );
+  }, [activeFile, selection]);
 
   const expansionKey = JSON.stringify([scopeKey, activeFile?.path ?? ""]);
   const expandedLines = expanded[expansionKey] ?? NO_EXPANSION;
@@ -309,6 +325,13 @@ function DiffThreadsBody({
     if (activeFile === null) return;
     const path = activeFile.path;
     setSelection((current) => selectLine(current, { path, side, line }, how));
+  };
+  const adjustSelectionHandler = (edge: "start" | "end", delta: -1 | 1) => {
+    if (selectionAvailableLines.length === 0) return;
+    setSelection((current) => {
+      if (current === null) return null;
+      return adjustSelection(current, selectionAvailableLines, edge, delta);
+    });
   };
   const expandLines = async (row: ExpandRow) => {
     if (activeFile === null) return;
@@ -394,6 +417,7 @@ function DiffThreadsBody({
         workspaceId={workspaceId}
         scopeKind={scope.kind}
         isCollapsed={collapsed[threadId] ?? defaultCollapsed}
+        isNarrow={compactPane}
         draft={drafts[threadId] ?? ""}
         theme={theme}
         onToggleCollapse={toggleCollapseThread}
@@ -411,6 +435,11 @@ function DiffThreadsBody({
 
   const renderComposer = (currentSelection: Selection) => {
     if (activeFile === null) return null;
+    const canExtendUp =
+      selectionAvailableLines.length > 0 && currentSelection.from > selectionAvailableLines[0];
+    const canExtendDown =
+      selectionAvailableLines.length > 0 &&
+      currentSelection.to < selectionAvailableLines[selectionAvailableLines.length - 1];
     return (
       <Composer
         workspaceId={workspaceId}
@@ -421,6 +450,10 @@ function DiffThreadsBody({
         contextLabel={contextLabel}
         draft={composerDraft}
         theme={theme}
+        isNarrow={compactPane}
+        canExtendUp={canExtendUp}
+        canExtendDown={canExtendDown}
+        onAdjustSelection={adjustSelectionHandler}
         onChangeDraft={setComposerDraft}
         onCancel={() => setSelection(null)}
         onSendToMainChat={(prefillText) =>
@@ -468,12 +501,15 @@ function DiffThreadsBody({
         ref={viewerRef}
         file={activeFile}
         view={effectiveView}
+        viewerWidth={diffPaneWidth}
         expanded={expandedLines}
         threads={viewerThreads}
         selection={selection}
+        showComposer={!isDragging}
         theme={theme}
         onSelectLine={selectLineHandler}
         onExpand={(row) => void expandLines(row)}
+        onDragStateChange={setIsDragging}
         renderThread={renderThread}
         renderComposer={renderComposer}
       />
@@ -481,7 +517,10 @@ function DiffThreadsBody({
   }
 
   return (
-    <View style={{ flex: 1, gap: 8, padding: 10 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+    <View
+      style={{ flex: 1, minHeight: 0, minWidth: 0, gap: 8, padding: 10, backgroundColor: p.surface0 }}
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+    >
       <TopBar
         theme={theme}
         branch={diff?.branch ?? workspace?.branch ?? null}
@@ -498,6 +537,14 @@ function DiffThreadsBody({
         threadCount={openThreadCount}
         jumperOpen={jumperOpen}
         onToggleJumper={() => setJumperOpen((open) => !open)}
+        compact={isNarrow}
+        fileCount={files.length}
+        filesOpen={sideBySide ? showSidebar : drawerOpen}
+        onToggleFiles={
+          sideBySide
+            ? () => patch({ treeCollapsed: !persisted.treeCollapsed })
+            : () => setDrawerOpen(true)
+        }
       />
       {scope.kind === "commit" ? (
         <CommitStrip
@@ -518,19 +565,26 @@ function DiffThreadsBody({
           theme={theme}
         />
       )}
-      <View style={{ flex: 1, flexDirection: sideBySide ? "row" : "column", gap: 8 }}>
-        {sideBySide ? <View style={{ width: TREE_WIDTH }}>{tree}</View> : null}
-        <View style={{ flex: 1, gap: 8 }}>
-          {sideBySide || files.length === 0 ? null : (
-            <PillButton
-              tone="secondary"
-              size="sm"
-              icon="ListTree"
-              label={`Files (${files.length})`}
-              onPress={() => setDrawerOpen(true)}
-              theme={theme}
-            />
-          )}
+      <View style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: sideBySide ? "row" : "column", gap: 8 }}>
+        {showSidebar ? (
+          <View
+            style={{
+              width: TREE_WIDTH,
+              minHeight: 0,
+              backgroundColor: p.surface1,
+              borderWidth: 1,
+              borderColor: p.border,
+              borderRadius: 8,
+              padding: 8,
+            }}
+          >
+            {tree}
+          </View>
+        ) : null}
+        <View
+          style={{ flex: 1, minHeight: 0, minWidth: 0, gap: 8 }}
+          onLayout={(event) => setDiffPaneWidth(event.nativeEvent.layout.width)}
+        >
           {body}
         </View>
         {jumperAsModal ? null : (

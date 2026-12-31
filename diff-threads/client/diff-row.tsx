@@ -1,10 +1,11 @@
+import { useRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { DiffLine, LineSide } from "../shared/contracts.js";
 import { type Span, highlightLine } from "./models/highlight.js";
 import type { ViewerRow } from "./models/rows.js";
 import type { Selection } from "./models/selection.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
-import { isShiftEvent, webNoSelectStyle, webPointerProps } from "./web.js";
+import { isShiftEvent, useWebGutterDrag, webNoSelectStyle } from "./web.js";
 
 export type ExpandRow = Extract<ViewerRow, { kind: "expand" }>;
 export type LineHow = "click" | "extend" | "tap";
@@ -22,15 +23,19 @@ export function DiffRow({
   path,
   theme,
   selection,
+  compactGutter = false,
   onSelectLine,
   onExpand,
+  onDragStateChange,
 }: {
   row: ViewerRow;
   path: string;
   theme: PluginTheme;
   selection: Selection | null;
+  compactGutter?: boolean;
   onSelectLine: LinePress;
   onExpand(row: ExpandRow): void;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
   const p = palette(theme);
   switch (row.kind) {
@@ -43,9 +48,28 @@ export function DiffRow({
     case "expand":
       return <ExpandPill row={row} p={p} onExpand={onExpand} />;
     case "line":
-      return <UnifiedLine row={row} path={path} p={p} selection={selection} onSelectLine={onSelectLine} />;
+      return (
+        <UnifiedLine
+          row={row}
+          path={path}
+          p={p}
+          selection={selection}
+          compactGutter={compactGutter}
+          onSelectLine={onSelectLine}
+          onDragStateChange={onDragStateChange}
+        />
+      );
     case "split":
-      return <SplitLine row={row} path={path} p={p} selection={selection} onSelectLine={onSelectLine} />;
+      return (
+        <SplitLine
+          row={row}
+          path={path}
+          p={p}
+          selection={selection}
+          onSelectLine={onSelectLine}
+          onDragStateChange={onDragStateChange}
+        />
+      );
     default:
       return null;
   }
@@ -71,27 +95,38 @@ function UnifiedLine({
   path,
   p,
   selection,
+  compactGutter,
   onSelectLine,
+  onDragStateChange,
 }: {
   row: LineRow;
   path: string;
   p: Palette;
   selection: Selection | null;
+  compactGutter: boolean;
   onSelectLine: LinePress;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
-  const side: LineSide = row.line.newLine === null ? "old" : "new";
-  const lineNo = numberOf(row.line, side);
+  const defaultSide: LineSide = row.line.newLine === null ? "old" : "new";
+  const hasBoth = row.line.oldLine !== null && row.line.newLine !== null;
+  const preferOld =
+    selection !== null && selection.path === path && selection.side === "old" && row.line.oldLine !== null;
+  const activeSide: LineSide = preferOld ? "old" : defaultSide;
+  const altSide: LineSide | undefined = hasBoth ? (defaultSide === "old" ? "new" : "old") : undefined;
   return (
-    <View style={{ flexDirection: "row" }}>
+    <View style={{ flexDirection: "row", minWidth: 0 }}>
       <CodeCell
         line={row.line}
-        side={side}
-        numbers="both"
+        side={defaultSide}
+        extendSide={activeSide}
+        altSide={altSide}
+        numbers={compactGutter ? "compact" : "both"}
         changed={row.changed}
         path={path}
         p={p}
-        selected={isSelected(selection, path, side, lineNo)}
+        selected={isSelected(selection, path, activeSide, numberOf(row.line, activeSide))}
         onSelectLine={onSelectLine}
+        onDragStateChange={onDragStateChange}
       />
     </View>
   );
@@ -103,15 +138,17 @@ function SplitLine({
   p,
   selection,
   onSelectLine,
+  onDragStateChange,
 }: {
   row: SplitRow;
   path: string;
   p: Palette;
   selection: Selection | null;
   onSelectLine: LinePress;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
   return (
-    <View style={{ flexDirection: "row" }}>
+    <View style={{ flexDirection: "row", minWidth: 0 }}>
       <SplitHalf
         line={row.left}
         side="old"
@@ -120,6 +157,7 @@ function SplitLine({
         p={p}
         selection={selection}
         onSelectLine={onSelectLine}
+        onDragStateChange={onDragStateChange}
       />
       <View style={{ width: 1, backgroundColor: p.border }} />
       <SplitHalf
@@ -130,6 +168,7 @@ function SplitLine({
         p={p}
         selection={selection}
         onSelectLine={onSelectLine}
+        onDragStateChange={onDragStateChange}
       />
     </View>
   );
@@ -143,6 +182,7 @@ function SplitHalf({
   p,
   selection,
   onSelectLine,
+  onDragStateChange,
 }: {
   line: DiffLine | null;
   side: LineSide;
@@ -151,18 +191,21 @@ function SplitHalf({
   p: Palette;
   selection: Selection | null;
   onSelectLine: LinePress;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
-  if (line === null) return <View style={{ flex: 1, backgroundColor: p.codeBg }} />;
+  if (line === null) return <View style={{ flex: 1, minWidth: 0, backgroundColor: p.codeBg }} />;
   return (
     <CodeCell
       line={line}
       side={side}
+      extendSide={side}
       numbers="single"
       changed={changed}
       path={path}
       p={p}
       selected={isSelected(selection, path, side, numberOf(line, side))}
       onSelectLine={onSelectLine}
+      onDragStateChange={onDragStateChange}
     />
   );
 }
@@ -170,84 +213,137 @@ function SplitHalf({
 function CodeCell({
   line,
   side,
+  extendSide,
+  altSide,
   numbers,
   changed,
   path,
   p,
   selected,
   onSelectLine,
+  onDragStateChange,
 }: {
   line: DiffLine;
   side: LineSide;
-  numbers: "both" | "single";
+  extendSide: LineSide;
+  altSide?: LineSide;
+  numbers: "both" | "compact" | "single";
   changed: [number, number][];
   path: string;
   p: Palette;
   selected: boolean;
   onSelectLine: LinePress;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
-  const lineNo = numberOf(line, side);
-  const press = (how: LineHow) => {
-    if (lineNo !== null) onSelectLine(side, lineNo, how);
+  const gutterRef = useRef<View | null>(null);
+  const rowRef = useRef<View | null>(null);
+  const press = (how: LineHow, overrideSide?: LineSide) => {
+    const targetSide = overrideSide ?? (how === "extend" ? extendSide : side);
+    const targetLine = numberOf(line, targetSide);
+    if (targetLine !== null) onSelectLine(targetSide, targetLine, how);
   };
-  const shown = numbers === "both" ? [line.oldLine, line.newLine] : [lineNo];
+
+  useWebGutterDrag(gutterRef, {
+    path,
+    side,
+    altSide,
+    rowRef,
+    onDragStart: (event) => {
+      onDragStateChange?.(true);
+      press(isShiftEvent(event) ? "extend" : "click");
+    },
+    onDragMove: (dragSide) => press("extend", dragSide),
+    onDragEnd: () => onDragStateChange?.(false),
+  });
+
+  const shown =
+    numbers === "both"
+      ? [line.oldLine, line.newLine]
+      : numbers === "compact"
+        ? [line.newLine ?? line.oldLine]
+        : [numberOf(line, side)];
+  const colMinWidth = numbers === "compact" ? 28 : numbers === "single" ? 30 : 34;
   const spans = highlightLine(line.text, path, changed);
-  return (
-    <View
+  const gutterStyle = {
+    flexDirection: "row" as const,
+    flexShrink: 0,
+    gap: numbers === "both" ? 6 : 0,
+    paddingHorizontal: numbers === "compact" ? 4 : 6,
+    paddingVertical: 2,
+    backgroundColor: "transparent",
+    ...webNoSelectStyle(),
+  };
+  const gutterNumbers = shown.map((value, index) => (
+    <Text
+      key={index}
       style={{
-        flex: 1,
-        flexDirection: "row",
-        backgroundColor: selected ? p.selectBg : rowBackground(line.type, p),
-        borderLeftWidth: selected ? 2 : 0,
-        borderLeftColor: p.selectBorder,
+        minWidth: colMinWidth,
+        textAlign: "right",
+        color: selected ? p.foreground : p.foregroundMuted,
+        fontFamily: p.mono,
+        fontSize: p.fontSize.code,
+        lineHeight: 18,
+        fontVariant: ["tabular-nums"],
       }}
     >
-      <Pressable
-        {...webPointerProps(
-          (event) => press(isShiftEvent(event) ? "extend" : "click"),
-          () => press("extend"),
-        )}
-        onPress={IS_WEB ? undefined : () => press("tap")}
-        style={{
-          flexDirection: "row",
-          gap: 6,
-          paddingHorizontal: 6,
-          paddingVertical: 1,
-          backgroundColor: "transparent",
-          ...webNoSelectStyle(),
-        }}
-      >
-        {shown.map((value, index) => (
-          <Text
-            key={index}
-            style={{
-              minWidth: 34,
-              textAlign: "right",
-              color: p.foregroundMuted,
-              fontFamily: p.mono,
-              fontSize: p.fontSize.code,
-              fontVariant: ["tabular-nums"],
-            }}
-          >
-            {value === null ? "" : String(value)}
-          </Text>
-        ))}
-      </Pressable>
+      {value === null ? "" : String(value)}
+    </Text>
+  ));
+
+  return (
+    <View
+      ref={rowRef}
+      style={{
+        flex: 1,
+        minWidth: 0,
+        flexDirection: "row",
+        backgroundColor: selected ? p.selectBg : rowBackground(line.type, p),
+        borderLeftWidth: 2,
+        borderLeftColor: selected ? p.selectBorder : "transparent",
+      }}
+    >
+      {IS_WEB ? (
+        <View ref={gutterRef} style={gutterStyle}>
+          {gutterNumbers}
+        </View>
+      ) : (
+        <Pressable onPress={() => press("tap")} style={gutterStyle}>
+          {gutterNumbers}
+        </Pressable>
+      )}
       <Pressable
         onPress={(event) => press(IS_WEB ? (isShiftEvent(event) ? "extend" : "click") : "tap")}
-        style={{ flex: 1, flexDirection: "row", paddingRight: 12, paddingVertical: 1, minWidth: 0 }}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          flexDirection: "row",
+          paddingRight: numbers === "compact" ? 6 : 12,
+          paddingVertical: 2,
+        }}
       >
         <Text
           style={{
             width: 14,
+            flexShrink: 0,
             color: markerColor(line.type, p),
             fontFamily: p.mono,
             fontSize: p.fontSize.code,
+            lineHeight: 18,
           }}
         >
           {MARKER[line.type]}
         </Text>
-        <Text style={{ flex: 1, flexShrink: 1, fontFamily: p.mono, fontSize: p.fontSize.code, color: p.foreground }}>
+        <Text
+          style={{
+            flex: 1,
+            flexShrink: 1,
+            minWidth: 0,
+            fontFamily: p.mono,
+            fontSize: p.fontSize.code,
+            lineHeight: 18,
+            color: p.foreground,
+          }}
+        >
           {spans.map((span, index) => (
             <SpanText key={index} span={span} type={line.type} p={p} />
           ))}

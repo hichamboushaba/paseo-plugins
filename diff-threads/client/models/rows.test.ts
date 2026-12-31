@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { DiffFile, DiffLine } from "../../shared/contracts.js";
 import { buildRows } from "./rows.js";
 import type { ViewerRow } from "./rows.js";
-import { selectLine } from "./selection.js";
+import { adjustSelection, selectLine } from "./selection.js";
 
 function line(type: DiffLine["type"], oldLine: number | null, newLine: number | null, text: string): DiffLine {
   return { type, oldLine, newLine, text };
@@ -162,6 +162,36 @@ test("expanded lines become synthetic context rows and shrink the gap", () => {
   assert.equal(expands[0].endLine, 37);
 });
 
+test("expanded lines in split view become split context rows for pre-hunk and trailing gaps", () => {
+  const file = makeFile({
+    hunks: [
+      { oldStart: 12, oldCount: 1, newStart: 10, newCount: 1, lines: [line("context", 12, 10, "x")] },
+    ],
+  });
+  const expanded: Record<number, string> = { 8: "before one", 9: "before two", 11: "after one" };
+  const rows = buildRows({ file, view: "split", expanded, threads: [], selection: null });
+  assertUniqueKeys(rows);
+  assert.equal(rowsOfKind(rows, "line").length, 0);
+  const synthetic = rowsOfKind(rows, "split").filter((row) => row.key.startsWith("expanded:"));
+  assert.equal(synthetic.length, 3);
+  assert.deepEqual(synthetic[0].left, { type: "context", oldLine: 10, newLine: 8, text: "before one" });
+  assert.deepEqual(synthetic[0].right, synthetic[0].left);
+  assert.deepEqual(synthetic[0].leftChanged, []);
+  assert.deepEqual(synthetic[0].rightChanged, []);
+  assert.deepEqual(synthetic[1].left, { type: "context", oldLine: 11, newLine: 9, text: "before two" });
+  assert.deepEqual(synthetic[1].right, synthetic[1].left);
+  assert.deepEqual(synthetic[2].left, { type: "context", oldLine: 13, newLine: 11, text: "after one" });
+  assert.deepEqual(synthetic[2].right, synthetic[2].left);
+});
+
+test("composer is omitted when showComposer is false and included by default", () => {
+  const selection = selectLine(null, { path: "src/a.ts", side: "new", line: 11 }, "click");
+  const hidden = buildRows({ file: makeFile(), view: "unified", expanded: {}, threads: [], selection, showComposer: false });
+  assert.equal(rowsOfKind(hidden, "composer").length, 0);
+  const shown = buildRows({ file: makeFile(), view: "unified", expanded: {}, threads: [], selection });
+  assert.equal(rowsOfKind(shown, "composer").length, 1);
+});
+
 test("composer is inserted after the selection max line", () => {
   const selection = selectLine(null, { path: "src/a.ts", side: "new", line: 11 }, "click");
   const rows = buildRows({ file: makeFile(), view: "unified", expanded: {}, threads: [], selection });
@@ -223,17 +253,60 @@ test("word highlight pairing caps at 24 pairs", () => {
 
 test("selection click, extend and tap", () => {
   const first = selectLine(null, { path: "a.ts", side: "new", line: 5 }, "click");
-  assert.deepEqual(first, { path: "a.ts", side: "new", from: 5, to: 5 });
+  assert.deepEqual(first, { path: "a.ts", side: "new", from: 5, to: 5, anchor: 5 });
   const extended = selectLine(first, { path: "a.ts", side: "new", line: 3 }, "extend");
-  assert.deepEqual(extended, { path: "a.ts", side: "new", from: 3, to: 5 });
+  assert.deepEqual(extended, { path: "a.ts", side: "new", from: 3, to: 5, anchor: 5 });
   const reset = selectLine(extended, { path: "a.ts", side: "new", line: 9 }, "extend");
-  assert.deepEqual(reset, { path: "a.ts", side: "new", from: 3, to: 9 });
+  assert.deepEqual(reset, { path: "a.ts", side: "new", from: 5, to: 9, anchor: 5 });
   const wrongSide = selectLine(extended, { path: "a.ts", side: "old", line: 2 }, "extend");
-  assert.deepEqual(wrongSide, { path: "a.ts", side: "old", from: 2, to: 2 });
+  assert.deepEqual(wrongSide, { path: "a.ts", side: "old", from: 2, to: 2, anchor: 2 });
   const tapped = selectLine(first, { path: "a.ts", side: "new", line: 8 }, "tap");
-  assert.deepEqual(tapped, { path: "a.ts", side: "new", from: 5, to: 8 });
+  assert.deepEqual(tapped, { path: "a.ts", side: "new", from: 5, to: 8, anchor: 5 });
   const thirdTap = selectLine(tapped, { path: "a.ts", side: "new", line: 20 }, "tap");
-  assert.deepEqual(thirdTap, { path: "a.ts", side: "new", from: 20, to: 20 });
+  assert.deepEqual(thirdTap, { path: "a.ts", side: "new", from: 20, to: 20, anchor: 20 });
   const tapNewFile = selectLine(tapped, { path: "b.ts", side: "new", line: 1 }, "tap");
-  assert.deepEqual(tapNewFile, { path: "b.ts", side: "new", from: 1, to: 1 });
+  assert.deepEqual(tapNewFile, { path: "b.ts", side: "new", from: 1, to: 1, anchor: 1 });
+});
+
+test("selection drag retains anchor when shrinking back up or down", () => {
+  let sel = selectLine(null, { path: "a.ts", side: "new", line: 8 }, "click");
+  sel = selectLine(sel, { path: "a.ts", side: "new", line: 14 }, "extend");
+  assert.deepEqual(sel, { path: "a.ts", side: "new", from: 8, to: 14, anchor: 8 });
+  sel = selectLine(sel, { path: "a.ts", side: "new", line: 11 }, "extend");
+  assert.deepEqual(sel, { path: "a.ts", side: "new", from: 8, to: 11, anchor: 8 });
+  sel = selectLine(sel, { path: "a.ts", side: "new", line: 6 }, "extend");
+  assert.deepEqual(sel, { path: "a.ts", side: "new", from: 6, to: 8, anchor: 8 });
+  sel = selectLine(sel, { path: "a.ts", side: "new", line: 7 }, "extend");
+  assert.deepEqual(sel, { path: "a.ts", side: "new", from: 7, to: 8, anchor: 8 });
+});
+
+test("adjustSelection expands and shrinks start and end across available lines", () => {
+  const lines = [12, 10, 11, 15, 10];
+  let sel = selectLine(null, { path: "a.ts", side: "new", line: 11 }, "click");
+  sel = adjustSelection(sel, lines, "start", -1);
+  assert.equal(sel.from, 10);
+  assert.equal(sel.to, 11);
+  assert.deepEqual(adjustSelection(sel, lines, "start", -1), sel);
+
+  sel = adjustSelection(sel, lines, "end", 1);
+  assert.equal(sel.from, 10);
+  assert.equal(sel.to, 12);
+  sel = adjustSelection(sel, lines, "end", 1);
+  assert.equal(sel.from, 10);
+  assert.equal(sel.to, 15);
+  assert.deepEqual(adjustSelection(sel, lines, "end", 1), sel);
+
+  sel = adjustSelection(sel, lines, "start", 1);
+  assert.equal(sel.from, 11);
+  assert.equal(sel.to, 15);
+  sel = adjustSelection(sel, lines, "end", -1);
+  assert.equal(sel.from, 11);
+  assert.equal(sel.to, 12);
+  sel = adjustSelection(sel, lines, "end", -1);
+  assert.equal(sel.from, 11);
+  assert.equal(sel.to, 11);
+
+  assert.deepEqual(adjustSelection(sel, lines, "start", 1), sel);
+  assert.deepEqual(adjustSelection(sel, lines, "end", -1), sel);
+  assert.deepEqual(adjustSelection(sel, [], "end", 1), sel);
 });

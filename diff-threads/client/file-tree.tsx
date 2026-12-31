@@ -59,8 +59,8 @@ export function FileTree({
   const ctx: TreeContext = { theme, flat, collapsed, selectedPath, onToggleFolder, onSelectFile };
 
   return (
-    <View style={{ flex: 1, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ flex: 1, minHeight: 0, minWidth: 0, gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
         <TextInput
           value={filter}
           onChangeText={setFilter}
@@ -68,6 +68,7 @@ export function FileTree({
           placeholderTextColor={p.foregroundMuted}
           style={{
             flex: 1,
+            minWidth: 0,
             backgroundColor: p.surface2,
             color: p.foreground,
             borderRadius: 8,
@@ -76,7 +77,7 @@ export function FileTree({
             fontSize: p.fontSize.sm,
           }}
         />
-        <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.xs }}>{`${files.length} files`}</Text>
+        <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.xs, flexShrink: 0 }}>{`${files.length} files`}</Text>
       </View>
       <SegmentedPill
         options={FLAT_OPTIONS}
@@ -84,7 +85,7 @@ export function FileTree({
         onChange={(value) => onFlatChange(value === "flat")}
         theme={theme}
       />
-      <ScrollView style={{ flex: 1 }}>
+      <ScrollView style={{ flex: 1, minHeight: 0 }}>
         <TreeNodes nodes={nodes} depth={0} ctx={ctx} />
       </ScrollView>
     </View>

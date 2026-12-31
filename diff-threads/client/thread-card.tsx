@@ -18,6 +18,7 @@ import type { ChatMessage } from "./models/chat.js";
 import { type BadgeTone, InlineNotice, PillButton, SegmentedPill, StatusBadge } from "./parts.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
 import { useThreadMessages } from "./use-thread-messages.js";
+import { isSubmitKey } from "./web.js";
 
 const MODE_OPTIONS = [
   { value: "ask", label: "Ask" },
@@ -34,6 +35,7 @@ export interface ThreadCardProps {
   workspaceId: string;
   scopeKind: DiffScope["kind"];
   isCollapsed: boolean;
+  isNarrow?: boolean;
   draft: string;
   theme: PluginTheme;
   onToggleCollapse(threadId: string): void;
@@ -98,6 +100,7 @@ export function ThreadCard(props: ThreadCardProps) {
     endLine,
     movedFrom,
     isCollapsed,
+    isNarrow = false,
     theme,
     onToggleCollapse,
   } = props;
@@ -117,8 +120,9 @@ export function ThreadCard(props: ThreadCardProps) {
           flexWrap: "wrap",
           alignItems: "center",
           gap: 6,
+          minWidth: 0,
           marginVertical: 4,
-          marginHorizontal: 8,
+          marginHorizontal: isNarrow ? 4 : 8,
           paddingHorizontal: 10,
           paddingVertical: 6,
           borderRadius: 8,
@@ -130,7 +134,12 @@ export function ThreadCard(props: ThreadCardProps) {
       >
         <StatusBadge tone="neutral" mono label={linesLabel} theme={theme} />
         {movedFrom === null ? null : (
-          <StatusBadge tone="warning" label={`Moved from ${movedFrom}`} theme={theme} />
+          <StatusBadge
+            tone="warning"
+            label={`Moved from ${movedFrom}`}
+            maxWidth={isNarrow ? 160 : undefined}
+            theme={theme}
+          />
         )}
         <StatusBadge
           tone={thread.mode === "edit" ? "info" : "neutral"}
@@ -160,6 +169,7 @@ function ExpandedThreadCard({
   mainAgentId,
   workspaceId,
   scopeKind,
+  isNarrow = false,
   draft,
   theme,
   p,
@@ -291,7 +301,8 @@ function ExpandedThreadCard({
     <View
       style={{
         marginVertical: 6,
-        marginHorizontal: 8,
+        marginHorizontal: isNarrow ? 4 : 8,
+        minWidth: 0,
         padding: 10,
         gap: 8,
         borderRadius: 8,
@@ -300,7 +311,7 @@ function ExpandedThreadCard({
         backgroundColor: p.surface1,
       }}
     >
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Collapse thread"
@@ -311,13 +322,18 @@ function ExpandedThreadCard({
         </Pressable>
         <StatusBadge tone="neutral" mono label={linesLabel} theme={theme} />
         {movedFrom === null ? null : (
-          <StatusBadge tone="warning" label={`Moved from ${movedFrom}`} theme={theme} />
+          <StatusBadge
+            tone="warning"
+            label={`Moved from ${movedFrom}`}
+            maxWidth={isNarrow ? 160 : undefined}
+            theme={theme}
+          />
         )}
         <SegmentedPill options={MODE_OPTIONS} value={thread.mode} onChange={changeMode} theme={theme} />
         {thread.mainAgentId === null ? (
           <StatusBadge tone="neutral" label="Diff only" theme={theme} />
         ) : (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, minWidth: 0 }}>
             <StatusBadge
               tone={thread.turnsBehind > 0 ? "warning" : "neutral"}
               label={
@@ -525,15 +541,22 @@ function ExpandedThreadCard({
         </View>
       )}
 
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, minWidth: 0 }}>
         <TextInput
           multiline
           value={draft}
           onChangeText={handleDraft}
+          onKeyPress={(event) => {
+            if (!running && isSubmitKey(event)) {
+              event.preventDefault?.();
+              sendReply();
+            }
+          }}
           placeholder="Reply in this thread…"
           placeholderTextColor={p.foregroundMuted}
           style={{
             flex: 1,
+            minWidth: 0,
             minHeight: 36,
             maxHeight: 120,
             borderRadius: 8,

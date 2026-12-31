@@ -119,11 +119,15 @@ function expandedAfter(expanded: Record<number, string>, after: number): Expande
   return entries;
 }
 
-function syntheticRow(key: string, entry: ExpandedEntry, offset: number): ViewerRow {
+function syntheticRow(key: string, entry: ExpandedEntry, offset: number, view: "unified" | "split"): ViewerRow {
+  const diffLine: DiffLine = { type: "context", oldLine: entry.line + offset, newLine: entry.line, text: entry.text };
+  if (view === "split") {
+    return { kind: "split", key, left: diffLine, right: diffLine, leftChanged: [], rightChanged: [] };
+  }
   return {
     kind: "line",
     key,
-    line: { type: "context", oldLine: entry.line + offset, newLine: entry.line, text: entry.text },
+    line: diffLine,
     changed: [],
   };
 }
@@ -135,13 +139,14 @@ function emitPreHunkGap(
   gapEnd: number,
   hunk: DiffHunk,
   hunkIndex: number,
+  view: "unified" | "split",
 ): void {
   if (gapStart > gapEnd) return;
   const entries = expandedInRange(expanded, gapStart, gapEnd);
   const expandedLines = new Set(entries.map((entry) => entry.line));
   const offset = hunk.oldStart - hunk.newStart;
   entries.forEach((entry) => {
-    rows.push(syntheticRow(`expanded:${hunkIndex}:${entry.line}`, entry, offset));
+    rows.push(syntheticRow(`expanded:${hunkIndex}:${entry.line}`, entry, offset, view));
   });
   const hidden: number[] = [];
   for (let n = gapStart; n <= gapEnd; n++) {
@@ -158,14 +163,19 @@ function emitPreHunkGap(
   });
 }
 
-function emitTrailing(rows: ViewerRow[], file: DiffFile, expanded: Record<number, string>): void {
+function emitTrailing(
+  rows: ViewerRow[],
+  file: DiffFile,
+  expanded: Record<number, string>,
+  view: "unified" | "split",
+): void {
   if (file.hunks.length === 0 || file.status === "deleted") return;
   const lastHunk = file.hunks[file.hunks.length - 1];
   const lastNew = lastNewLine(lastHunk);
   const offset = lastHunk.oldStart - lastHunk.newStart;
   const entries = expandedAfter(expanded, lastNew);
   entries.forEach((entry) => {
-    rows.push(syntheticRow(`expanded:trailing:${entry.line}`, entry, offset));
+    rows.push(syntheticRow(`expanded:trailing:${entry.line}`, entry, offset, view));
   });
   const start = entries.length > 0 ? entries[entries.length - 1].line + 1 : lastNew + 1;
   rows.push({
@@ -195,13 +205,14 @@ export function buildRows(input: {
   expanded: Record<number, string>;
   threads: { id: string; side: LineSide; endLine: number }[];
   selection: Selection | null;
+  showComposer?: boolean;
 }): ViewerRow[] {
-  const { file, view, expanded, threads, selection } = input;
+  const { file, view, expanded, threads, selection, showComposer = true } = input;
   const base: ViewerRow[] = [];
   let prevEnd: number | null = null;
   file.hunks.forEach((hunk, hunkIndex) => {
     const gapStart = prevEnd === null ? 1 : prevEnd + 1;
-    emitPreHunkGap(base, expanded, gapStart, hunk.newStart - 1, hunk, hunkIndex);
+    emitPreHunkGap(base, expanded, gapStart, hunk.newStart - 1, hunk, hunkIndex, view);
     base.push({
       kind: "hunk",
       key: `hunk:${hunkIndex}`,
@@ -211,10 +222,10 @@ export function buildRows(input: {
     else pushSplitHunk(base, hunk, hunkIndex);
     prevEnd = lastNewLine(hunk);
   });
-  emitTrailing(base, file, expanded);
+  emitTrailing(base, file, expanded, view);
 
   const composerTarget =
-    selection !== null && selection.path === file.path
+    showComposer && selection !== null && selection.path === file.path
       ? { side: selection.side, line: Math.max(selection.from, selection.to) }
       : null;
   const result: ViewerRow[] = [];

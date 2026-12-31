@@ -34,6 +34,10 @@ export function TopBar({
   threadCount,
   jumperOpen = false,
   onToggleJumper,
+  compact = false,
+  fileCount = 0,
+  filesOpen = false,
+  onToggleFiles,
   threadsButton,
 }: {
   theme: PluginTheme;
@@ -51,6 +55,10 @@ export function TopBar({
   threadCount?: number;
   jumperOpen?: boolean;
   onToggleJumper?(): void;
+  compact?: boolean;
+  fileCount?: number;
+  filesOpen?: boolean;
+  onToggleFiles?(): void;
   threadsButton?: ReactNode;
 }) {
   const p = palette(theme);
@@ -65,66 +73,151 @@ export function TopBar({
   };
   const selectView = (value: string) => onViewChange(value === "split" ? "split" : "unified");
 
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-      <StatusBadge tone="accent" mono icon="GitBranch" label={branch ?? "Detached HEAD"} theme={theme} />
-      <SegmentedPill options={SCOPE_OPTIONS} value={scope.kind} onChange={selectScope} theme={theme} />
-      <PillButton
-        tone="ghost"
-        size="sm"
-        icon="Bot"
-        label={`Context: ${contextLabel}`}
-        onPress={onCycleContext}
+  const filesPill =
+    fileCount > 0 && onToggleFiles !== undefined ? (
+      <TopBarTogglePill
+        icon="ListTree"
+        label={`Files (${fileCount})`}
+        active={filesOpen}
+        onPress={onToggleFiles}
         theme={theme}
       />
-      {splitAvailable ? (
-        <SegmentedPill options={VIEW_OPTIONS} value={view} onChange={selectView} theme={theme} />
-      ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Refresh"
-        onPress={onRefresh}
-        style={{ padding: 4, opacity: refreshing ? 0.5 : 1 }}
-      >
-        <Icon name="RefreshCw" size={14} color={p.foregroundMuted} />
-      </Pressable>
-      {onToggleJumper === undefined ? null : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Threads (${threadCount ?? 0})`}
-          accessibilityState={{ expanded: jumperOpen }}
-          onPress={onToggleJumper}
-          style={({ pressed }) => ({
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-            borderRadius: 999,
-            borderWidth: 1,
-            borderColor: jumperOpen ? p.selectBorder : p.border,
-            backgroundColor: jumperOpen ? p.selectBg : p.surface2,
-            opacity: pressed ? 0.75 : 1,
-          })}
-        >
-          <Icon
-            name="MessageSquare"
-            size={12}
-            color={jumperOpen ? p.accent : p.foregroundMuted}
-          />
-          <Text
-            style={{
-              color: jumperOpen ? p.foreground : p.foregroundMuted,
-              fontSize: p.fontSize.xs,
-              fontWeight: "500",
-            }}
-          >
-            {`Threads (${threadCount ?? 0})`}
-          </Text>
-        </Pressable>
-      )}
+    ) : null;
+
+  const branchBadge = (
+    <StatusBadge
+      tone="accent"
+      mono
+      icon="GitBranch"
+      label={branch ?? "Detached HEAD"}
+      maxWidth={compact ? 150 : 180}
+      theme={theme}
+    />
+  );
+
+  const scopeControl = (
+    <SegmentedPill options={SCOPE_OPTIONS} value={scope.kind} onChange={selectScope} theme={theme} />
+  );
+
+  const contextPill = (
+    <PillButton
+      tone="ghost"
+      size="sm"
+      icon="Bot"
+      label={`Context: ${contextLabel}`}
+      maxWidth={compact ? 180 : 200}
+      onPress={onCycleContext}
+      theme={theme}
+    />
+  );
+
+  const viewControl = splitAvailable ? (
+    <SegmentedPill options={VIEW_OPTIONS} value={view} onChange={selectView} theme={theme} />
+  ) : null;
+
+  const refreshButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Refresh"
+      onPress={onRefresh}
+      style={{ padding: 4, opacity: refreshing ? 0.5 : 1 }}
+    >
+      <Icon name="RefreshCw" size={14} color={p.foregroundMuted} />
+    </Pressable>
+  );
+
+  const threadsPill =
+    onToggleJumper === undefined ? null : (
+      <TopBarTogglePill
+        icon="MessageSquare"
+        label={`Threads (${threadCount ?? 0})`}
+        active={jumperOpen}
+        onPress={onToggleJumper}
+        theme={theme}
+      />
+    );
+
+  if (compact) {
+    return (
+      <View style={{ gap: 6, minWidth: 0 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
+          {filesPill}
+          {scopeControl}
+          {threadsPill}
+          {refreshButton}
+          {threadsButton}
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
+          {branchBadge}
+          {contextPill}
+          {viewControl}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minWidth: 0 }}>
+      {filesPill}
+      {branchBadge}
+      {scopeControl}
+      {contextPill}
+      {viewControl}
+      {refreshButton}
+      {threadsPill}
       {threadsButton}
     </View>
+  );
+}
+
+function TopBarTogglePill({
+  icon,
+  label,
+  active,
+  onPress,
+  theme,
+}: {
+  icon: string;
+  label: string;
+  active: boolean;
+  onPress(): void;
+  theme: PluginTheme;
+}) {
+  const p = palette(theme);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ expanded: active }}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minWidth: 0,
+        maxWidth: 160,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: active ? p.selectBorder : p.border,
+        backgroundColor: active ? p.selectBg : p.surface2,
+        opacity: pressed ? 0.75 : 1,
+      })}
+    >
+      <Icon name={icon} size={12} color={active ? p.accent : p.foregroundMuted} />
+      <Text
+        numberOfLines={1}
+        style={{
+          flexShrink: 1,
+          color: active ? p.foreground : p.foregroundMuted,
+          fontSize: p.fontSize.xs,
+          fontWeight: "500",
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 

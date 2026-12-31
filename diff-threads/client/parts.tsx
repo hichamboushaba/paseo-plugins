@@ -62,6 +62,7 @@ export function PillButton({
   size,
   icon,
   label,
+  maxWidth,
   disabled = false,
   onPress,
   theme,
@@ -70,6 +71,7 @@ export function PillButton({
   size: "sm" | "md";
   icon?: string;
   label: string;
+  maxWidth?: number;
   disabled?: boolean;
   onPress(): void;
   theme: PluginTheme;
@@ -89,6 +91,7 @@ export function PillButton({
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
+        maxWidth,
         paddingHorizontal: compact ? 10 : 12,
         paddingVertical: compact ? 4 : 6,
         borderRadius: 999,
@@ -100,7 +103,9 @@ export function PillButton({
         <Icon name={icon} size={compact ? 12 : 14} color={colors.foreground} />
       )}
       <Text
+        numberOfLines={1}
         style={{
+          flexShrink: 1,
           color: colors.foreground,
           fontSize: compact ? p.fontSize.xs : p.fontSize.sm,
           fontWeight: "500",
@@ -117,12 +122,14 @@ export function StatusBadge({
   mono = false,
   icon,
   label,
+  maxWidth,
   theme,
 }: {
   tone: BadgeTone;
   mono?: boolean;
   icon?: string;
   label: string;
+  maxWidth?: number;
   theme: PluginTheme;
 }) {
   const p = palette(theme);
@@ -134,6 +141,7 @@ export function StatusBadge({
         flexDirection: "row",
         alignItems: "center",
         gap: 4,
+        maxWidth,
         backgroundColor: colors.background,
         borderRadius: 999,
         paddingHorizontal: 7,
@@ -142,7 +150,9 @@ export function StatusBadge({
     >
       {icon === undefined ? null : <Icon name={icon} size={11} color={colors.foreground} />}
       <Text
+        numberOfLines={1}
         style={{
+          flexShrink: 1,
           color: colors.foreground,
           fontSize: p.fontSize.xs,
           fontWeight: "500",
@@ -173,6 +183,8 @@ export function SegmentedPill({
         alignSelf: "flex-start",
         flexDirection: "row",
         backgroundColor: p.surface2,
+        borderWidth: 1,
+        borderColor: p.border,
         borderRadius: 999,
         padding: 2,
       }}
@@ -203,6 +215,7 @@ function SegmentOption({
 }) {
   const p = palette(theme);
   const press = () => onSelect(option.value);
+  const activeBg = p.isLight ? "#ffffff" : p.surface0;
   return (
     <Pressable
       accessibilityRole="button"
@@ -210,16 +223,19 @@ function SegmentOption({
       onPress={press}
       style={{
         paddingHorizontal: 10,
-        paddingVertical: 4,
+        paddingVertical: 3,
         borderRadius: 999,
-        backgroundColor: selected ? p.surface0 : "transparent",
+        borderWidth: 1,
+        borderColor: selected ? p.border : "transparent",
+        backgroundColor: selected ? activeBg : "transparent",
       }}
     >
       <Text
+        numberOfLines={1}
         style={{
           color: selected ? p.foreground : p.foregroundMuted,
           fontSize: p.fontSize.xs,
-          fontWeight: "500",
+          fontWeight: selected ? "600" : "500",
         }}
       >
         {option.label}
