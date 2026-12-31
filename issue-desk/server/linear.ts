@@ -11,13 +11,13 @@ import type {
   IssueRef,
   IssueRelation,
   IssueCycle,
-  IssueStateType,
   IssueSummary,
   IssueTeam,
   LinkedPr,
   SortField,
   TeamFacets,
 } from "../shared/types.js";
+import { normalizeStateType } from "../shared/types.js";
 import { sortIssues } from "../shared/sort.js";
 
 const LINEAR_ENDPOINT = "https://api.linear.app/graphql";
@@ -28,7 +28,7 @@ const CATALOG_TEAM_PAGE_SIZE = 100;
 const CATALOG_TEAM_MAX_PAGES = 20;
 const CATALOG_LABEL_PAGE_SIZE = 250;
 const CATALOG_LABEL_MAX_PAGES = 4;
-const CLOSED_STATE_TYPES = ["completed", "canceled"];
+const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 
 // @types/node 22 does not declare AbortSignal.timeout under this tsconfig's lib, but Node 22 provides it.
 const timeoutSignal = (ms: number): AbortSignal =>
@@ -72,7 +72,7 @@ interface PageInfo {
 interface RawState {
   id: string;
   name: string;
-  type: IssueStateType;
+  type: string;
   color: string;
   position: number;
 }
@@ -328,7 +328,7 @@ function toSummary(raw: RawIssueBase): IssueSummary {
     dueDate: raw.dueDate,
     updatedAt: raw.updatedAt,
     createdAt: raw.createdAt,
-    state: raw.state,
+    state: { ...raw.state, type: normalizeStateType(raw.state.type) },
     team: raw.team,
     assignee: raw.assignee,
     project: raw.project,
@@ -344,7 +344,7 @@ function toRef(raw: RawRef): IssueRef {
     identifier: raw.identifier,
     title: raw.title,
     stateName: raw.state.name,
-    stateType: raw.state.type,
+    stateType: normalizeStateType(raw.state.type),
     stateColor: raw.state.color,
     priorityLabel: raw.priorityLabel,
     assigneeName: raw.assignee?.name ?? null,
@@ -602,7 +602,7 @@ export async function transitionToInProgress(
   if (!issue) throw new LinearApiError("Linear issue not found", null);
 
   const current = issue.state;
-  if (current.type === "started" || current.type === "completed" || current.type === "canceled") {
+  if (current.type === "started" || CLOSED_STATE_TYPES.includes(current.type)) {
     return { changed: false, stateName: current.name, warning: null };
   }
 

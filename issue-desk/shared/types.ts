@@ -7,6 +7,7 @@ export const ISSUE_STATE_TYPES = [
   "started",
   "completed",
   "canceled",
+  "duplicate",
 ] as const;
 export type IssueStateType = (typeof ISSUE_STATE_TYPES)[number];
 
@@ -17,7 +18,14 @@ export const STATE_TYPE_ORDER: Record<IssueStateType, number> = {
   started: 3,
   completed: 4,
   canceled: 5,
+  duplicate: 6,
 };
+
+const KNOWN_STATE_TYPES: ReadonlySet<string> = new Set(ISSUE_STATE_TYPES);
+
+export function normalizeStateType(raw: string): IssueStateType {
+  return KNOWN_STATE_TYPES.has(raw) ? (raw as IssueStateType) : "unstarted";
+}
 
 export const ASSIGNEE_SCOPES = ["mine", "all", "unassigned"] as const;
 export type AssigneeScope = (typeof ASSIGNEE_SCOPES)[number];

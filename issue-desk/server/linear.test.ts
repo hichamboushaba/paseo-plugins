@@ -115,11 +115,24 @@ describe("fetchIssues filter construction", () => {
     assert.deepEqual(filter.assignee, { null: true });
   });
 
-  it("excludes completed and canceled issues unless closed issues are shown", async () => {
+  it("excludes completed, canceled, and duplicate issues unless closed issues are shown", async () => {
     assert.deepEqual((await filterFor({ includeClosed: false })).state, {
-      type: { nin: ["completed", "canceled"] },
+      type: { nin: ["completed", "canceled", "duplicate"] },
     });
     assert.equal("state" in (await filterFor({ includeClosed: true })), false);
+  });
+
+  it("accepts duplicate state types and normalizes unknown Linear state types", async () => {
+    const nodes = [
+      rawIssue({ id: "dup", state: { id: "s-d", name: "Duplicate", type: "duplicate", color: "#999", position: 9 } }),
+      rawIssue({ id: "future", state: { id: "s-f", name: "Paused", type: "paused", color: "#999", position: 10 } }),
+    ];
+    const { options } = fakeLinear(() => ({
+      data: { issues: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } },
+    }));
+    const result = await fetchIssues("lin_test_key", filters({ includeClosed: true }), options);
+    assert.equal(result.issues[0].state.type, "duplicate");
+    assert.equal(result.issues[1].state.type, "unstarted");
   });
 
   it("maps current, next, previous, none, and specific cycles", async () => {

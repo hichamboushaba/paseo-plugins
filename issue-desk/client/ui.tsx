@@ -823,7 +823,7 @@ export function StateDot({ color, type, size = 12 }: { color: string; type: Issu
         borderStyle: type === "triage" || type === "backlog" ? "dashed" : "solid",
         borderColor: color,
         overflow: "hidden",
-        opacity: type === "canceled" ? 0.5 : 1,
+        opacity: type === "canceled" || type === "duplicate" ? 0.5 : 1,
       }}
     >
       {inner === 0 ? null : (

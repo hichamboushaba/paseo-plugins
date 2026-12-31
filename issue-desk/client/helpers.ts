@@ -156,7 +156,7 @@ export function formatDueDate(dueDate: string, now: Date = new Date()): string {
 }
 
 export function isClosedState(type: IssueStateType): boolean {
-  return type === "completed" || type === "canceled";
+  return type === "completed" || type === "canceled" || type === "duplicate";
 }
 
 // Launch
