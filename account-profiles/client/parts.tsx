@@ -10,7 +10,6 @@ export type PluginTheme = PluginHostProps["theme"];
 
 export function sizes(theme: PluginTheme) {
   return {
-    xs: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
     sm: theme.fontSize?.sm ?? 12,
     base: theme.fontSize?.base ?? 14,
     lg: theme.fontSize?.lg ?? 16,
@@ -214,7 +213,7 @@ export function WarningBanner({
 export function AccountChangeLine({ from, theme, onAccept }: { from: string; theme: PluginTheme; onAccept?: () => void }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-      <Text style={{ flexShrink: 1, color: theme.colors.statusWarning, fontSize: sizes(theme).xs, lineHeight: 17 }}>
+      <Text style={{ flexShrink: 1, color: theme.colors.statusWarning, fontSize: sizes(theme).sm, lineHeight: 16 }}>
         {`Changed from ${from}. Existing chats now use this account.`}
       </Text>
       {onAccept === undefined ? null : <Button label="OK" size="sm" theme={theme} onPress={onAccept} />}

@@ -10,7 +10,7 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { assignProjectRpc, deleteRuleRpc, resolvePreviewRpc } from "../shared/rpc.js";
 import type { ProfileDto, ResolvePreview, RoutingRuleDto } from "../shared/types.js";
 import { AUTO_VALUE, errorMessage, formatResolutionDetail, formatResolutionSource, formatRuleKind } from "./helpers.js";
@@ -26,6 +26,7 @@ import {
 } from "./state.js";
 
 const NO_PROJECT = "__no_project__";
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 export function RoutingSettingsScreen({ theme, layout, pluginHost }: PluginSurfaceProps & HostProps) {
   const state = useAccountProfilesState();
@@ -242,7 +243,7 @@ function RuleRow({
         }}
       >
         <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
-          <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+          <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500", fontFamily: MONO }}>
             {rule.pattern}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -252,18 +253,18 @@ function RuleRow({
             ) : (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <ColorDot color={profile.color} theme={theme} size={8} />
-                <Text style={{ color: theme.colors.foreground, fontSize: sz.xs, fontWeight: "500" }}>
+                <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
                   {profile.name}
                 </Text>
               </View>
             )}
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs }}>{`Priority ${rule.priority}`}</Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{`Priority ${rule.priority}`}</Text>
           </View>
         </View>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
           <Button label="Edit" size="sm" theme={theme} onPress={onEdit} />
-          <Button label="Delete" size="sm" variant="danger" theme={theme} onPress={onDelete} />
+          <Button label="Delete" size="sm" variant="subtle" theme={theme} onPress={onDelete} />
         </View>
       </View>
     </CardRow>
@@ -276,7 +277,7 @@ function PreviewResult({ preview, theme }: { preview: ResolvePreview; theme: Plu
     <CardRow vertical={12} gap={6}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <ColorDot color={preview.profileColor} theme={theme} size={10} />
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
           {preview.profileName}
         </Text>
         <Badge label={formatResolutionSource(preview.source)} theme={theme} tone="success" />

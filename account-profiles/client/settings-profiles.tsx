@@ -425,7 +425,7 @@ function ProfileCard({
           <View style={{ flex: compact ? undefined : 1, gap: 6, minWidth: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <ColorDot color={profile.color} theme={theme} size={10} />
-              <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}>
+              <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
                 {profile.name}
               </Text>
               {showId ? <Muted theme={theme}>{profile.id}</Muted> : null}
@@ -506,13 +506,13 @@ function ProfileCard({
               size={14}
               color={theme.colors.foregroundMuted}
             />
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontWeight: "500" }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontWeight: "500" }}>
               Folders
             </Text>
             {foldersOpen ? null : (
               <Text
                 numberOfLines={1}
-                style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, flex: 1 }}
+                style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, flex: 1 }}
               >
                 {formatFoldersPreview(profile)}
               </Text>
@@ -527,10 +527,10 @@ function ProfileCard({
             <View style={{ gap: 6, paddingLeft: 20 }}>
               {folders.map((folder) => (
                 <View key={folder.label} style={{ gap: 1 }}>
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontWeight: "500" }}>
+                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontWeight: "500" }}>
                     {folder.label}
                   </Text>
-                  <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.xs }}>
+                  <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.sm }}>
                     {folder.path}
                   </Text>
                 </View>
@@ -615,7 +615,7 @@ function ProviderRow({
         <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <ProviderIcon provider={providerId} size={16} color={theme.colors.foreground} />
-            <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>{name}</Text>
+            <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>{name}</Text>
             {status === undefined ? null : (
               <Badge label={formatAuthStatus(status.status)} tone={authStatusTone(status.status)} theme={theme} />
             )}
@@ -623,7 +623,7 @@ function ProviderRow({
           {detail === null ? null : (
             <Text
               numberOfLines={2}
-              style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, paddingLeft: 24 }}
+              style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: 16, paddingLeft: 24 }}
             >
               {detail}
             </Text>

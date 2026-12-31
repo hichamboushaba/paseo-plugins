@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { Modal, Pressable, useWindowDimensions, View } from "react-native";
 import type { PluginTheme } from "./parts.js";
+import { extraColors } from "./theme.js";
 
 let openKey: string | null = null;
 const listeners = new Set<() => void>();
@@ -74,7 +75,7 @@ export function FloatingPopover({
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: "rgba(0, 0, 0, 0.32)",
+              backgroundColor: "rgba(0, 0, 0, 0.55)",
             }}
           />
           <View
@@ -83,7 +84,7 @@ export function FloatingPopover({
               height: panelHeight,
               backgroundColor: theme.colors.surface1,
               borderWidth: 1,
-              borderColor: theme.colors.border,
+              borderColor: extraColors(theme).borderStrong,
               borderRadius: 12,
               overflow: "hidden",
               boxShadow: "0 12px 32px rgba(0, 0, 0, 0.35)",

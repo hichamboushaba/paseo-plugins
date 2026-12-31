@@ -7,6 +7,7 @@ import { cancelQueuedSwitchRpc, continueInNewChatRpc, switchProfileRpc } from ".
 import type { ProfileDto, QueuedSwitch } from "../shared/types.js";
 import { errorMessage } from "./helpers.js";
 import { Button, ColorDot, ErrorText, Muted, type PluginTheme, sizes } from "./parts.js";
+import { extraColors } from "./theme.js";
 import { useProfileMutation } from "./state.js";
 
 interface ContinuedChat {
@@ -113,12 +114,12 @@ export function ContinueInNewChat({
   return (
     <View style={{ gap: 14 }}>
       <View style={{ gap: 8 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
           Switch this chat
         </Text>
         {queuedSwitch != null ? (
           <View style={{ gap: 10 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
               {queuedTarget === null ? "Switch queued" : `Switch to ${queuedTarget.name} is queued`}
             </Text>
             <Muted theme={theme}>
@@ -132,7 +133,7 @@ export function ContinueInNewChat({
                 label={cancelQueued.isPending ? "Canceling…" : "Cancel queued switch"}
                 size="sm"
                 theme={theme}
-                variant="danger"
+                variant="secondary"
                 onPress={cancelQueuedSwitch}
                 disabled={cancelQueued.isPending}
               />
@@ -141,20 +142,22 @@ export function ContinueInNewChat({
         ) : switchTarget === null ? (
           <View style={{ gap: 6 }}>
             <Muted theme={theme}>{isBusy ? "Switching applies when this turn finishes." : "Copies this chat and its full history."}</Muted>
-            {others.map((profile) => (
-              <ProfileActionRow
-                key={profile.id}
-                profile={profile}
-                icon="RefreshCw"
-                accessibilityLabel={`Switch this chat to ${profile.name}`}
-                theme={theme}
-                onPress={() => {
-                  setSwitchError(null);
-                  setContinueTarget(null);
-                  setSwitchTarget(profile);
-                }}
-              />
-            ))}
+            <View style={{ marginHorizontal: -8 }}>
+              {others.map((profile) => (
+                <ProfileActionRow
+                  key={profile.id}
+                  profile={profile}
+                  icon="RefreshCw"
+                  accessibilityLabel={`Switch this chat to ${profile.name}`}
+                  theme={theme}
+                  onPress={() => {
+                    setSwitchError(null);
+                    setContinueTarget(null);
+                    setSwitchTarget(profile);
+                  }}
+                />
+              ))}
+            </View>
           </View>
         ) : (
           <View style={{ gap: 10 }}>
@@ -204,7 +207,7 @@ export function ContinueInNewChat({
           paddingTop: 12,
         }}
       >
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
           Continue in a new chat
         </Text>
         <View
@@ -224,27 +227,29 @@ export function ContinueInNewChat({
             value={carryContext}
             onValueChange={setCarryContext}
             disabled={continueInNewChat.isPending}
-            trackColor={{ false: theme.colors.border, true: theme.colors.accent }}
+            trackColor={{ false: extraColors(theme).surface3, true: theme.colors.accent }}
           />
         </View>
 
         {continueTarget === null ? (
           <View style={{ gap: 6 }}>
             <Muted theme={theme}>{`This chat stays on ${currentProfile.name}.`}</Muted>
-            {others.map((profile) => (
-              <ProfileActionRow
-                key={profile.id}
-                profile={profile}
-                icon="ArrowRight"
-                accessibilityLabel={`Continue in a new chat on ${profile.name}`}
-                theme={theme}
-                onPress={() => {
-                  setContinueError(null);
-                  setSwitchTarget(null);
-                  setContinueTarget(profile);
-                }}
-              />
-            ))}
+            <View style={{ marginHorizontal: -8 }}>
+              {others.map((profile) => (
+                <ProfileActionRow
+                  key={profile.id}
+                  profile={profile}
+                  icon="ArrowRight"
+                  accessibilityLabel={`Continue in a new chat on ${profile.name}`}
+                  theme={theme}
+                  onPress={() => {
+                    setContinueError(null);
+                    setSwitchTarget(null);
+                    setContinueTarget(profile);
+                  }}
+                />
+              ))}
+            </View>
           </View>
         ) : (
           <View style={{ gap: 10 }}>
@@ -308,18 +313,17 @@ function ProfileActionRow({
         alignItems: "center",
         justifyContent: "space-between",
         gap: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface2,
-        borderRadius: 7,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
+        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        borderRadius: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 6,
+        minHeight: 32,
+        opacity: disabled ? 0.5 : 1,
       })}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <ColorDot color={profile.color} theme={theme} size={9} />
-        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).base, fontWeight: "400" }}>
           {profile.name}
         </Text>
       </View>

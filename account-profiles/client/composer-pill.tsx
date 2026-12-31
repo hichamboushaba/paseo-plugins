@@ -137,7 +137,7 @@ export function ProfilePopover({
               <View style={{ gap: 4 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <ColorDot color={current?.color ?? "neutral"} theme={theme} size={11} />
-                  <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}>
+                  <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
                     {resolved.profileName}
                   </Text>
                   {current?.isDefault ? <Badge label="Default" theme={theme} tone="success" /> : null}
@@ -214,7 +214,7 @@ export function ResolutionBlock({
 }) {
   return (
     <View style={{ gap: 3 }}>
-      <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "600" }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}>
         {formatResolutionSource(resolution.source)}
       </Text>
       <Muted theme={theme}>
@@ -241,7 +241,7 @@ export function SignInBlock({
     <View style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <ProviderIcon provider={providerId} size={15} color={theme.colors.foreground} />
-        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "600" }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}>
           {PROVIDER_DISPLAY_NAMES[providerId]}
         </Text>
         <Badge label={formatAuthStatus(status.status)} tone={authStatusTone(status.status)} theme={theme} />

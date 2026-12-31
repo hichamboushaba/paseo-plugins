@@ -105,7 +105,7 @@ export function McpsSettingsScreen({ theme, layout, navigation, pluginHost }: Pl
         const errors = all.filter(({ server }) => server.status === "error").length;
         const summary = needs ? <Badge label={`${needs} need sign-in`} tone="warning" theme={theme} /> : errors ? <Badge label={`${errors} failed`} tone="danger" theme={theme} /> : <Badge label="All ready" tone="success" theme={theme} />;
         return <SettingsCard key={profile.id}><CardRow vertical={12} gap={12}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}><ColorDot color={profile.color} theme={theme} /><Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}>{profile.name}</Text>{profile.usesHostDefaults ? <Badge label="Existing CLI logins" theme={theme} /> : null}{summary}</View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}><ColorDot color={profile.color} theme={theme} /><Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>{profile.name}</Text>{profile.usesHostDefaults ? <Badge label="Existing CLI logins" theme={theme} /> : null}{summary}</View>
           {providers.map((provider) => {
             const providerData = providerStatus?.[provider];
             const servers = providerData?.servers ?? [];
@@ -123,7 +123,7 @@ export function McpsSettingsScreen({ theme, layout, navigation, pluginHost }: Pl
                     <Muted theme={theme}>{cred.allowed ? `Uses the key in ${cred.reasons.join(", ")}.` : `Has a key in ${cred.reasons.join(", ")}.`}</Muted>
                   </View>
                   {cred.allowed
-                    ? <Button label="Stop sharing" variant="danger" size="sm" theme={theme} disabled={setAllowance.isPending} onPress={() => void stopSharing(profile.id, profile.name, provider, cred.name)} />
+                    ? <Button label="Stop sharing" variant="secondary" size="sm" theme={theme} disabled={setAllowance.isPending} onPress={() => void stopSharing(profile.id, profile.name, provider, cred.name)} />
                     : <Button label={`Share with ${profile.name}`} variant="secondary" size="sm" theme={theme} onPress={() => { setShareError(null); setPendingShare({ profileId: profile.id, profileName: profile.name, providerId: provider, serverName: cred.name, reasons: cred.reasons }); }} />}
                 </View>
               )) : null}

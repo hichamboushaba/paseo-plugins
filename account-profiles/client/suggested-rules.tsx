@@ -91,13 +91,13 @@ function SuggestionRow({
     <CardRow vertical={12} gap={8}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
         <View style={{ flexShrink: 1, gap: 4 }}>
-          <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+          <Text selectable style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
             {`${suggestion.pattern} → ${profile?.name ?? suggestion.profileId}`}
           </Text>
           <Muted theme={theme}>{hint}</Muted>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          <Button label="Add rule" size="sm" variant="primary" theme={theme} onPress={onAdd} />
+          <Button label="Add rule" size="sm" variant="secondary" theme={theme} onPress={onAdd} />
           <Button label="Dismiss" size="sm" variant="subtle" theme={theme} onPress={onDismiss} />
         </View>
       </View>

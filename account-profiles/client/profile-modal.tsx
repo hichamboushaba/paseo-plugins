@@ -15,6 +15,7 @@ import {
   validateProfileName,
 } from "./helpers.js";
 import { Button, ColorDot, ErrorText, fieldStyle, Muted, type PluginTheme, sizes } from "./parts.js";
+import { extraColors } from "./theme.js";
 import { useAccountProfilesState, useProfileMutation } from "./state.js";
 
 export interface ProfileModalTarget {
@@ -123,7 +124,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
   return (
     <View style={{ gap: 16 }}>
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Name</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Name</Text>
         <TextInput
           value={name}
           onChangeText={setName}
@@ -136,7 +137,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
       </View>
 
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>ID</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>ID</Text>
         <TextInput
           value={id}
           editable={profile === null}
@@ -159,7 +160,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
       </View>
 
       <View style={{ gap: 8 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>Color</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Color</Text>
         <View accessibilityRole="radiogroup" style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
           {PROFILE_COLORS.map((option) => {
             const selected = color === option;
@@ -226,7 +227,7 @@ function ProfileForm({ profile, theme, onClose }: { profile: ProfileDto | null; 
             size={14}
             color={theme.colors.foregroundMuted}
           />
-          <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
             Custom folders (advanced)
           </Text>
         </Pressable>
@@ -303,7 +304,7 @@ function SwitchRow({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "600" }}>{label}</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}>{label}</Text>
         <Muted theme={theme}>{hint}</Muted>
       </View>
       <Switch
@@ -311,7 +312,7 @@ function SwitchRow({
         value={value}
         disabled={disabled}
         onValueChange={onValueChange}
-        trackColor={{ false: theme.colors.border, true: theme.colors.accent }}
+        trackColor={{ false: extraColors(theme).surface3, true: theme.colors.accent }}
       />
     </View>
   );
@@ -336,7 +337,7 @@ function OverrideField({
 }) {
   return (
     <View style={{ gap: 4 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sizes(theme).xs }}>{label}</Text>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sizes(theme).sm }}>{label}</Text>
       <TextInput
         value={value}
         onChangeText={onChangeText}
