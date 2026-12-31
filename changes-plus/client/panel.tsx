@@ -695,6 +695,7 @@ export function ChangesPlusPanel({
       <TopBar
         theme={theme}
         compact={compact}
+        width={width}
         fileCount={visibleFiles.length}
         filesOpen={docked ? sidebarShown : filesOverlayOpen}
         filtered={folderFilter !== null}

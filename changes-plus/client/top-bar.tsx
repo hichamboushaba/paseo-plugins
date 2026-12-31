@@ -14,6 +14,7 @@ export type ViewMode = "unified" | "split";
 export interface TopBarProps {
   theme: PluginTheme;
   compact: boolean;
+  width: number;
   fileCount: number;
   filesOpen: boolean;
   filtered: boolean;
@@ -42,10 +43,14 @@ export interface TopBarProps {
   onRefresh(): void;
 }
 
+const INLINE_BRANCH_MIN_WIDTH = 900;
+
 export function TopBar(props: TopBarProps) {
-  const { theme, compact, fileCount, filesOpen, filtered, threadCount, attention, threadsOpen } = props;
+  const { theme, compact, width, fileCount, filesOpen, filtered, threadCount, attention, threadsOpen } = props;
   const p = palette(theme);
   const branchInfo = branchContext(props.branch, props.baseBranch, props.baseLabel, props.scope);
+  const hasStats = props.additions > 0 || props.deletions > 0;
+  const stackedMeta = compact || (width > 0 && width < INLINE_BRANCH_MIN_WIDTH);
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: p.border, backgroundColor: p.surface0 }}>
       <View
@@ -69,9 +74,9 @@ export function TopBar(props: TopBarProps) {
           {filtered ? <Icon name="ListFilter" size={14} color={p.infoText} /> : null}
         </BarButton>
         <ScopeMenu {...props} />
-        {compact || branchInfo === null ? null : <BranchBadge info={branchInfo} theme={theme} />}
-        <View style={{ flex: 1 }} />
-        {compact ? null : <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />}
+        {stackedMeta || branchInfo === null ? null : <BranchBadge info={branchInfo} theme={theme} />}
+        <View style={{ flex: 1, minWidth: 8 }} />
+        {stackedMeta ? null : <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />}
         <BarButton
           icon="MessagesSquare"
           label={compact ? undefined : "Threads"}
@@ -86,9 +91,21 @@ export function TopBar(props: TopBarProps) {
         </BarButton>
         <MoreMenu {...props} />
       </View>
-      {compact && branchInfo !== null ? (
-        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingBottom: 5 }}>
-          <BranchBadge info={branchInfo} theme={theme} />
+      {stackedMeta && (branchInfo !== null || hasStats) ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingHorizontal: 10,
+            paddingTop: 2,
+            paddingBottom: 6,
+          }}
+        >
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
+            {branchInfo === null ? null : <BranchBadge info={branchInfo} theme={theme} />}
+          </View>
+          <LineStats additions={props.additions} deletions={props.deletions} theme={theme} />
         </View>
       ) : null}
     </View>
@@ -122,15 +139,17 @@ function BranchBadge({ info, theme }: { info: BranchInfo; theme: PluginTheme }) 
         minWidth: 0,
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
-        paddingHorizontal: 4,
+        gap: 5,
+        paddingHorizontal: 2,
       }}
     >
-      <Icon name="GitBranch" size={14} color={p.foregroundMuted} />
+      <View style={{ flexShrink: 0 }}>
+        <Icon name="GitBranch" size={14} color={p.foregroundMuted} />
+      </View>
       <Text
         numberOfLines={1}
         ellipsizeMode="middle"
-        style={{ flexShrink: 1, minWidth: 0, color: p.foreground, fontFamily: p.mono, fontSize: p.fontSize.sm }}
+        style={{ flexShrink: 1, minWidth: 40, color: p.foreground, fontFamily: p.mono, fontSize: p.fontSize.sm }}
       >
         {info.branch}
       </Text>
@@ -139,7 +158,8 @@ function BranchBadge({ info, theme }: { info: BranchInfo; theme: PluginTheme }) 
           <Text style={{ flexShrink: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm }}>→</Text>
           <Text
             numberOfLines={1}
-            style={{ flexShrink: 0, color: p.foregroundMuted, fontFamily: p.mono, fontSize: p.fontSize.sm }}
+            ellipsizeMode="tail"
+            style={{ flexShrink: 1, minWidth: 32, color: p.foregroundMuted, fontFamily: p.mono, fontSize: p.fontSize.sm }}
           >
             {info.target}
           </Text>
@@ -218,8 +238,6 @@ function ScopeMenu({
   baseLabel,
   commits,
   onScopeChange,
-  additions,
-  deletions,
 }: TopBarProps) {
   const p = palette(theme);
   const [open, setOpen] = useState(false);
@@ -231,6 +249,7 @@ function ScopeMenu({
   };
   const targetBase = scope.kind === "base" ? (baseLabel ?? baseBranch) : baseBranch;
   const comparison = targetBase !== null ? `vs ${targetBase}` : null;
+  const shrinkable = scope.kind === "commit";
   return (
     <>
       <Pressable
@@ -240,8 +259,9 @@ function ScopeMenu({
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(true)}
         style={({ pressed }) => ({
-          flexShrink: 1,
-          minWidth: 0,
+          flexShrink: shrinkable ? 1 : 0,
+          minWidth: shrinkable ? 0 : undefined,
+          maxWidth: shrinkable ? 240 : undefined,
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
@@ -252,13 +272,20 @@ function ScopeMenu({
           opacity: pressed ? 0.7 : 1,
         })}
       >
-        <View style={{ flexShrink: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
-            {scopeTitle(scope, commits)}
-          </Text>
-          {compact ? <LineStats additions={additions} deletions={deletions} theme={theme} /> : null}
+        <Text
+          numberOfLines={1}
+          style={{
+            flexShrink: shrinkable ? 1 : 0,
+            color: p.foreground,
+            fontSize: p.fontSize.sm,
+            fontWeight: "500",
+          }}
+        >
+          {scopeTitle(scope, commits)}
+        </Text>
+        <View style={{ flexShrink: 0 }}>
+          <Icon name="ChevronDown" size={14} color={p.foregroundMuted} />
         </View>
-        <Icon name="ChevronDown" size={14} color={p.foregroundMuted} />
       </Pressable>
       <Popover
         title="Show changes"
