@@ -331,10 +331,10 @@ describe("threads and watch", () => {
     assert.equal(seenBeforeCreate, true);
     assert.equal(store.list("ws-1").length, 0);
     dispose();
-    assert.equal(harness.disposedHooks.length, 5);
+    assert.equal(harness.disposedHooks.length, 4);
   });
 
-  test("agents.create sets background, label, and no parent", async () => {
+  test("agents.create sets background, label, no parent, genui opt-out, and plain-Markdown guidance", async () => {
     const repoDir = await makeRepo();
     const dataDir = await makeTempDir("dt-threads-data-");
     const store = await openStore(dataDir);
@@ -353,6 +353,9 @@ describe("threads and watch", () => {
     assert.equal(call.background, true);
     assert.deepEqual(call.labels, { "changes-plus": "thread" });
     assert.equal("parent" in call, false);
+    const config = call.config as { systemPrompt?: string };
+    assert.ok(config.systemPrompt?.includes("[paseo-plugin-genui:off]"));
+    assert.ok(config.systemPrompt?.includes("Use short, plain Markdown."));
     assert.ok(store.get(threadId));
     dispose();
   });
@@ -598,7 +601,7 @@ describe("threads and watch", () => {
     dispose();
   });
 
-  test("agent.message.before passes through for non-thread agents and Ask-mode threads", async () => {
+  test("agent.open.before appends plain-Markdown instruction and search tool without duplicating", async () => {
     const repoDir = await makeRepo("before\n");
     const dataDir = await makeTempDir("dt-threads-data-");
     const store = await openStore(dataDir);
@@ -610,171 +613,48 @@ describe("threads and watch", () => {
       anchor: sampleAnchor,
       prompt: "Explain this",
       mainAgentId: null,
-      mode: "ask",
     });
     const thread = store.get(threadId)!;
 
-    const nonThreadResult = await harness.fire("agent.message.before", {
-      request: {
-        agent: {
-          id: "not-a-thread",
-          workspaceId: "ws-1",
-          provider: "claude",
-          cwd: repoDir,
-          title: "Main",
-        },
-        text: "Hello",
-        source: "user",
-      },
-    });
-    assert.equal(nonThreadResult, undefined);
-
-    const askResult = await harness.fire("agent.message.before", {
-      request: {
-        agent: {
-          id: thread.agentId,
-          workspaceId: "ws-1",
-          provider: "claude",
-          cwd: repoDir,
-          title: thread.title,
-        },
-        text: "Follow up",
-        source: "user",
-      },
-    });
-    assert.equal(askResult, undefined);
-    dispose();
-  });
-
-  test("agent.message.before enforces edit lock and captures undo baseline when none exists", async () => {
-    const repoDir = await makeRepo("before\n");
-    const dataDir = await makeTempDir("dt-threads-data-");
-    const store = await openStore(dataDir);
-    const harness = makeHarness({ workspaceDir: repoDir });
-    const dispose = registerThreads(harness.server, store, harness.watcher);
-
-    const { threadId } = await harness.call<{ threadId: string }>(createThreadRpc, {
+    const baseRequest = {
+      agentId: thread.agentId,
       workspaceId: "ws-1",
-      anchor: sampleAnchor,
-      prompt: "Check this",
-      mainAgentId: null,
-      mode: "ask",
-    });
-    await harness.call(updateThreadRpc, { threadId, mode: "edit" });
-    const thread = store.get(threadId)!;
-
-    const runningMain = makeAgent({ id: "main-running", cwd: repoDir, status: "running" });
-    harness.agents.set(runningMain.id, runningMain);
-
-    const denied = await harness.fire("agent.message.before", {
-      request: {
-        agent: {
-          id: thread.agentId,
-          workspaceId: "ws-1",
-          provider: "claude",
-          cwd: repoDir,
-          title: thread.title,
-        },
-        text: "Apply fix",
-        source: "user",
+      provider: "claude",
+      cwd: repoDir,
+      reason: "resume" as const,
+      purpose: "interactive" as const,
+      title: thread.title,
+      background: true,
+      labels: {},
+      metadata: {},
+      capabilities: {
+        tools: true,
+        disabledTools: [],
+        appendSystemPrompt: true,
+        mcpServers: false,
       },
+      appendSystemPrompt: ["Existing instruction"],
+      tools: [],
+      env: {},
+      mcpServers: {},
+    };
+
+    const updated = await harness.fire("agent.open.before", { request: baseRequest });
+    assert.ok(updated);
+    assert.equal(updated.tools.length, 0);
+    assert.equal(updated.appendSystemPrompt?.length, 2);
+    assert.ok(updated.appendSystemPrompt?.[1].includes("Use short, plain Markdown."));
+
+    const secondPass = await harness.fire("agent.open.before", {
+      request: { ...baseRequest, appendSystemPrompt: updated.appendSystemPrompt },
     });
-    assert.deepEqual(denied, {
-      type: "deny",
-      message: "Main agent is running — Edit paused.",
+    assert.equal(secondPass, undefined);
+
+    const historyPass = await harness.fire("agent.open.before", {
+      request: { ...baseRequest, purpose: "history" },
     });
+    assert.equal(historyPass, undefined);
 
-    harness.agents.delete(runningMain.id);
-
-    const allowed = await harness.fire("agent.message.before", {
-      request: {
-        agent: {
-          id: thread.agentId,
-          workspaceId: "ws-1",
-          provider: "claude",
-          cwd: repoDir,
-          title: thread.title,
-        },
-        text: "Apply fix",
-        source: "user",
-      },
-    });
-    assert.deepEqual(allowed, { type: "allow" });
-
-    await fs.writeFile(path.join(repoDir, "a.txt"), "after\n", "utf8");
-    await harness.fire("agent.turn.after", {
-      agent: {
-        id: thread.agentId,
-        workspaceId: "ws-1",
-        parentAgentId: null,
-        provider: "claude",
-        cwd: repoDir,
-        title: thread.title,
-        background: true,
-        metadata: {},
-      },
-      turnId: "turn-1",
-      outcome: { kind: "completed" },
-    });
-
-    const undoResult = await harness.call<{ restored: string[] }>(undoEditRpc, { threadId });
-    assert.deepEqual(undoResult.restored, ["a.txt"]);
-    assert.equal(await fs.readFile(path.join(repoDir, "a.txt"), "utf8"), "before\n");
-    dispose();
-  });
-
-  test("agent.message.before keeps existing activeEdits baseline without overwriting it", async () => {
-    const repoDir = await makeRepo("before\n");
-    const dataDir = await makeTempDir("dt-threads-data-");
-    const store = await openStore(dataDir);
-    const harness = makeHarness({ workspaceDir: repoDir });
-    const dispose = registerThreads(harness.server, store, harness.watcher);
-
-    const { threadId } = await harness.call<{ threadId: string }>(createThreadRpc, {
-      workspaceId: "ws-1",
-      anchor: sampleAnchor,
-      prompt: "Edit a.txt",
-      mainAgentId: null,
-    });
-    await harness.call(updateThreadRpc, { threadId, mode: "edit" });
-    const thread = store.get(threadId)!;
-
-    await harness.call(replyThreadRpc, { threadId, text: "First edit" });
-    await fs.writeFile(path.join(repoDir, "a.txt"), "midway\n", "utf8");
-
-    const result = await harness.fire("agent.message.before", {
-      request: {
-        agent: {
-          id: thread.agentId,
-          workspaceId: "ws-1",
-          provider: "claude",
-          cwd: repoDir,
-          title: thread.title,
-        },
-        text: "Follow up while baseline active",
-        source: "user",
-      },
-    });
-    assert.equal(result, undefined);
-
-    await harness.fire("agent.turn.after", {
-      agent: {
-        id: thread.agentId,
-        workspaceId: "ws-1",
-        parentAgentId: null,
-        provider: "claude",
-        cwd: repoDir,
-        title: thread.title,
-        background: true,
-        metadata: {},
-      },
-      turnId: "turn-1",
-      outcome: { kind: "completed" },
-    });
-
-    const undoResult = await harness.call<{ restored: string[] }>(undoEditRpc, { threadId });
-    assert.deepEqual(undoResult.restored, ["a.txt"]);
-    assert.equal(await fs.readFile(path.join(repoDir, "a.txt"), "utf8"), "before\n");
     dispose();
   });
 

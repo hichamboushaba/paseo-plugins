@@ -23,7 +23,7 @@ import { useThreadMessages } from "./use-thread-messages.js";
 /** Where a thread sits in the shown diff. Null when its lines are gone. */
 export type ThreadLines = { startLine: number; endLine: number; movedFrom: string | null } | null;
 
-const INLINE_MESSAGES_HEIGHT = 360;
+const INLINE_MESSAGES_HEIGHT = 320;
 
 function anchorLabel(thread: ThreadView, lines: ThreadLines): string {
   return lines === null
@@ -104,7 +104,7 @@ export function InlineThread({
     <View
       style={{
         margin: 8,
-        maxWidth: 860,
+        maxWidth: 760,
         padding: 10,
         gap: 8,
         borderRadius: 8,

@@ -24,8 +24,13 @@ import type { Watcher } from "./watch.js";
 const THREAD_LABEL_KEY = "changes-plus";
 const THREAD_LABEL_VALUE = "thread";
 const TITLE_LIMIT = 60;
+const GENUI_OPT_OUT = "[paseo-plugin-genui:off]";
+const PLAIN_MARKDOWN_INSTRUCTION =
+  "Your replies appear in a small comment inside a diff. Use short, plain Markdown. Custom UI blocks and UI-rendering tools don't display here, even if other instructions recommend them.";
 const SYSTEM_PROMPT = [
+  GENUI_OPT_OUT,
   "You answer questions about the selected diff lines attached to this thread.",
+  PLAIN_MARKDOWN_INSTRUCTION,
   "Each message includes a mode note: Ask or Edit.",
   "In Ask mode, never modify files or run mutating commands.",
   "In Edit mode, keep changes small and focused, and never commit.",
@@ -45,14 +50,15 @@ function deriveTitle(prompt: string): string {
 }
 
 function modeAttachment(mode: ThreadMode): TextAttachment {
+  const modeNote =
+    mode === "ask"
+      ? "Mode: Ask (read-only). Do not modify files or run mutating commands."
+      : "Mode: Edit. Keep changes small and focused, and never commit.";
   return {
     type: "text",
     mimeType: "text/plain",
     title: `Mode: ${mode === "ask" ? "Ask" : "Edit"}`,
-    text:
-      mode === "ask"
-        ? "Mode: Ask (read-only). Do not modify files or run mutating commands."
-        : "Mode: Edit. Keep changes small and focused, and never commit.",
+    text: `${modeNote} ${PLAIN_MARKDOWN_INSTRUCTION}`,
   };
 }
 
@@ -450,20 +456,35 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
   const disposers = [
     server.addHook("agent.open.before", async ({ request }) => {
       const thread = store.byAgent(request.agentId);
-      if (!thread) return undefined;
+      if (!thread || request.purpose === "history") return undefined;
+
+      let changed = false;
+      let nextTools = request.tools;
       if (
         thread.mainAgentId &&
-        request.purpose !== "history" &&
         request.capabilities.tools &&
         !request.capabilities.disabledTools?.includes("search_main_chat") &&
         !request.tools.some((tool) => tool.name === searchTool.name)
       ) {
-        return {
-          ...request,
-          tools: [...request.tools, searchTool],
-        };
+        nextTools = [...request.tools, searchTool];
+        changed = true;
       }
-      return undefined;
+
+      let nextPrompts = request.appendSystemPrompt;
+      if (
+        request.capabilities.appendSystemPrompt &&
+        !(request.appendSystemPrompt ?? []).includes(PLAIN_MARKDOWN_INSTRUCTION)
+      ) {
+        nextPrompts = [...(request.appendSystemPrompt ?? []), PLAIN_MARKDOWN_INSTRUCTION];
+        changed = true;
+      }
+
+      if (!changed) return undefined;
+      return {
+        ...request,
+        tools: nextTools,
+        ...(nextPrompts !== undefined ? { appendSystemPrompt: nextPrompts } : {}),
+      };
     }),
 
     server.addHook("agent.permission.before", async ({ agent, request }, context) => {
@@ -479,34 +500,6 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
         return decidePermission(request, { mode: thread.mode, blocked, root, cwd: agent.cwd });
       } catch {
         return { type: "deny", message: "Permission check failed for diff thread." };
-      }
-    }),
-
-    server.addHook("agent.message.before", async ({ request }, context) => {
-      const thread = store.byAgent(request.agent.id);
-      if (!thread) return undefined;
-      if (thread.mode !== "edit") return undefined;
-      if (activeEdits.has(thread.agentId)) return undefined;
-      // Paseo fails open on thrown hook errors, so fail closed for Edit-mode diff threads.
-      try {
-        const repo = await findRepo(request.agent.cwd);
-        if (!repo) {
-          return { type: "deny", message: "This workspace is not a Git repository." };
-        }
-        const blocked = await getEditBlockReason(context.paseo, repo.root, thread.id);
-        if (blocked) {
-          return { type: "deny", message: blocked.slice(0, 350) };
-        }
-        const baseline = await captureBaseline(repo);
-        activeEdits.set(thread.agentId, {
-          threadId: thread.id,
-          root: repo.root,
-          baseline,
-          mixed: false,
-        });
-        return { type: "allow" };
-      } catch {
-        return { type: "deny", message: "Edit check failed for diff thread." };
       }
     }),
 
