@@ -2,6 +2,7 @@ import type { PluginPaseoApi } from "@getpaseo/plugin/client";
 import { defaultAgentTitle } from "../shared/prompts.js";
 import {
   STATE_TYPE_ORDER,
+  type IssuePerson,
   type IssueRelation,
   type IssueState,
   type IssueStateType,
@@ -100,6 +101,55 @@ export function relationLabel(relation: Pick<IssueRelation, "type" | "direction"
     default:
       return relation.type.charAt(0).toUpperCase() + relation.type.slice(1);
   }
+}
+
+// Filters
+
+export const ANY = "any";
+
+export const RELATIVE_CYCLES: readonly { value: string; label: string }[] = [
+  { value: ANY, label: "Any" },
+  { value: "current", label: "Current" },
+  { value: "next", label: "Next" },
+  { value: "previous", label: "Previous" },
+  { value: "none", label: "No cycle" },
+];
+
+/** The filters after switching teams. A specific cycle or another team's label finds nothing in the new team. */
+export function filtersForTeam(
+  teamId: string | null,
+  current: { cycle: string; labelId: string | null },
+  labelTeamId: string | null | undefined,
+): { teamId: string | null; cycle: string; labelId: string | null } {
+  return {
+    teamId,
+    cycle: RELATIVE_CYCLES.some((cycle) => cycle.value === current.cycle) ? current.cycle : ANY,
+    labelId: teamId && labelTeamId && labelTeamId !== teamId ? null : current.labelId,
+  };
+}
+
+// Assignee
+
+export const UNASSIGNED = "";
+
+/** The viewer first, then "Unassigned", then the rest of the team. */
+export function assigneeOptions(
+  viewer: IssuePerson | null,
+  members: readonly IssuePerson[],
+  current: IssuePerson | null,
+): { value: string; label: string; detail?: string }[] {
+  const others = members.filter((member) => member.id !== viewer?.id);
+  // The assignee may have left the team, or its members may still be loading.
+  if (current && current.id !== viewer?.id && !others.some((member) => member.id === current.id)) others.push(current);
+  return [
+    ...(viewer ? [{ value: viewer.id, label: viewer.displayName, detail: "You" }] : []),
+    { value: UNASSIGNED, label: "Unassigned" },
+    ...others.map(({ id, name, displayName }) => ({
+      value: id,
+      label: displayName,
+      detail: name === displayName ? undefined : name,
+    })),
+  ];
 }
 
 // Dates
@@ -204,6 +254,31 @@ export type LaunchTarget =
 export type AgentChoice =
   | { kind: "profile"; profile: AgentProfile; defaultModel: string | null }
   | { kind: "manual"; provider: string; model: string; modeId: string; thinkingOptionId: string };
+
+function targetLabel(target: LaunchTarget, workspaceName: string | undefined): string {
+  switch (target.kind) {
+    case "pr":
+      return `PR #${target.number}`;
+    case "branch":
+      return target.branchName;
+    case "new-branch":
+      return `new branch ${target.branchName}`;
+    case "directory":
+      return "project folder";
+    case "workspace":
+      return workspaceName ?? "open workspace";
+  }
+}
+
+/** One line that says what Start will do, such as "mobile-ios · PR #1408 · Worker". */
+export function launchSummary(input: {
+  projectName: string;
+  target: LaunchTarget;
+  workspaceName: string | undefined;
+  agentName: string;
+}): string {
+  return [input.projectName, targetLabel(input.target, input.workspaceName), input.agentName].join(" · ");
+}
 
 export interface WorkspaceCreateInput {
   action: LaunchAction;

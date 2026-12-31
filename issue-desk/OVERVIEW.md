@@ -4,7 +4,9 @@ Browse your Linear issues inside Paseo and start agents on them. View issues as 
 
 ## How it works
 
-The plugin adds a **Linear** screen to the sidebar. You can search issues, choose between yours, all, and unassigned ones, and filter by team, cycle, and label. In a wide window the list shows the selected issue beside it. In a narrow window or on a phone, the issue opens over the list.
+The plugin adds a **Linear** screen to the sidebar. You can search issues, choose between yours, all, and unassigned ones, and filter by team, cycle, and label. The filters you apply are remembered, except the search text. In a wide window the list shows the selected issue beside it. In a narrow window or on a phone, the issue opens over the list.
+
+From an open issue you can change its status, assign it to yourself or anyone in its team, unassign it, and post a comment.
 
 **Implement** and **Review** open a launch form with four parts:
 
@@ -29,13 +31,13 @@ If Linear rejects the move to In Progress, the agent still starts and the plugin
 
 ## Data access
 
-The plugin reads issues, comments, teams, cycles, and labels from Linear with your API key. It writes to Linear only when you post a comment or have an issue moved to In Progress. The API key and settings stay on the Paseo host.
+The plugin reads issues, comments, teams, team members, workflow statuses, cycles, and labels from Linear with your API key. It writes to Linear only when you change an issue's status or assignee, post a comment, or have an issue moved to In Progress. A read-only API key can browse issues but not change them. The API key and settings stay on the Paseo host.
 
 It reads Git branches and remotes of your Paseo projects to match pull requests and offer branches. It creates workspaces and agents through Paseo, and stores the issue's ID, key, title, and link on them. The prompt, which contains the issue and optionally its comments, goes to the agent provider you choose.
 
 ## Limits
 
-- Every user of the Paseo host shares one Linear API key and one set of settings. Changing the key needs permission to manage the daemon.
+- Every user of the Paseo host shares one Linear API key and one set of settings, including the remembered filters. Changes and comments appear in Linear as the owner of the key. Changing the key needs permission to manage the daemon.
 - Status counts and board columns cover the issues loaded so far. **Load more** adds the next page.
-- You cannot create issues, edit their fields, or drag them between board columns.
+- Status and assignee are the only fields you can edit. You cannot create issues or drag them between board columns.
 - Only GitHub pull requests can be checked out.

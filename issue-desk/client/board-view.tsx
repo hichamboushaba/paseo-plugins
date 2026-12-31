@@ -15,12 +15,12 @@ function ColumnTitle({ theme, group }: { theme: PluginTheme; group: StateGroup }
       <Text
         accessibilityRole="header"
         numberOfLines={1}
-        style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "600" }}
+        style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}
       >
         {group.state.name}
       </Text>
       <View style={{ borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1, backgroundColor: theme.colors.surface2 }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontVariant: ["tabular-nums"] }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
           {group.count}
         </Text>
       </View>
@@ -61,7 +61,7 @@ export function IssueBoardView({
 
   if (compact) {
     return (
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12, padding: 16 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12, padding: 16, paddingTop: 8 }}>
         {groups.map((group) => {
           const open = !collapsed.has(group.key);
           return (
@@ -95,7 +95,7 @@ export function IssueBoardView({
       <ScrollView
         horizontal
         style={{ flex: 1, minHeight: 0 }}
-        contentContainerStyle={{ gap: 16, height: "100%", paddingHorizontal: 16, paddingTop: 12 }}
+        contentContainerStyle={{ gap: 12, height: "100%", paddingHorizontal: 16, paddingTop: 14 }}
       >
         {groups.map((group) => (
           <View key={group.key} style={{ width: COLUMN_WIDTH, height: "100%", minHeight: 0 }}>

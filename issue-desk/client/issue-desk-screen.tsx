@@ -17,7 +17,7 @@ import {
   useSaveApiKey,
   useTeamFacets,
 } from "./data.js";
-import { cycleLabel, errorMessage } from "./helpers.js";
+import { ANY, cycleLabel, errorMessage, filtersForTeam, RELATIVE_CYCLES } from "./helpers.js";
 import { IssueDetailView } from "./issue-detail.js";
 import { LaunchView } from "./launch-view.js";
 import { IssueListView } from "./list-view.js";
@@ -31,7 +31,6 @@ import {
   FilterPicker,
   IconButton,
   Muted,
-  type PickerOption,
   type PluginTheme,
   SegmentedControl,
 } from "./ui.js";
@@ -40,7 +39,6 @@ export type IssueDeskScreenProps = PluginScreenProps & { openSettings: (id: stri
 
 type UiSettings = IssueDeskSettings["ui"];
 
-const ANY = "any";
 const SEARCH_DELAY_MS = 300;
 
 const SCOPES: readonly { value: AssigneeScope; label: string }[] = [
@@ -56,21 +54,7 @@ const SORTS: readonly { value: SortField; label: string }[] = [
   { value: "created", label: "Created" },
 ];
 
-const RELATIVE_CYCLES: readonly PickerOption[] = [
-  { value: ANY, label: "Any" },
-  { value: "current", label: "Current" },
-  { value: "next", label: "Next" },
-  { value: "previous", label: "Previous" },
-  { value: "none", label: "No cycle" },
-];
-
-interface Filters {
-  teamId: string | null;
-  cycle: string;
-  labelId: string | null;
-}
-
-const NO_FILTERS: Filters = { teamId: null, cycle: ANY, labelId: null };
+const NO_FILTERS = { teamId: null, cycle: ANY, labelId: null, showClosed: false } satisfies Partial<UiSettings>;
 
 function useDebounced(value: string, delay: number): string {
   const [settled, setSettled] = useState(value);
@@ -185,10 +169,10 @@ function Toolbar({
         alignItems: "center",
         gap: 10,
         paddingHorizontal: 16,
-        paddingTop: compact ? 12 : 14,
+        paddingTop: 14,
       }}
     >
-      <View style={{ flexGrow: 1, flexBasis: 220, justifyContent: "center" }}>
+      <View style={{ flexGrow: 1, flexBasis: 220, maxWidth: compact ? undefined : 340, justifyContent: "center" }}>
         <TextInput
           value={search}
           onChangeText={onSearchChange}
@@ -198,9 +182,9 @@ function Toolbar({
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
-          style={{ ...fieldStyle(theme), backgroundColor: theme.colors.surface1, paddingLeft: 34 }}
+          style={{ ...fieldStyle(theme), paddingLeft: 36 }}
         />
-        <View pointerEvents="none" style={{ position: "absolute", left: 11 }}>
+        <View pointerEvents="none" style={{ position: "absolute", left: 13 }}>
           <Icon name="Search" size={15} color={theme.colors.foregroundMuted} />
         </View>
       </View>
@@ -212,6 +196,7 @@ function Toolbar({
         options={SCOPES}
         onChange={(assigneeScope) => onUiChange({ assigneeScope })}
       />
+      {compact ? null : <View style={{ flex: 1 }} />}
       <SegmentedControl<ViewMode>
         theme={theme}
         label="View"
@@ -235,8 +220,6 @@ function mergeById<T extends { id: string }>(...lists: T[][]): T[] {
 function FilterBar({
   theme,
   catalog,
-  filters,
-  onFiltersChange,
   ui,
   onUiChange,
   canClear,
@@ -244,14 +227,12 @@ function FilterBar({
 }: {
   theme: PluginTheme;
   catalog: FilterCatalog | undefined;
-  filters: Filters;
-  onFiltersChange: (filters: Filters) => void;
   ui: UiSettings;
   onUiChange: (patch: Partial<UiSettings>) => void;
   canClear: boolean;
   onClear: () => void;
 }) {
-  const { teamId } = filters;
+  const { teamId } = ui;
   // The catalog covers the viewer's teams and workspace labels. Picking any other team loads its own cycles and labels.
   const facets = useTeamFacets(teamId);
   const cycles = mergeById(catalog?.cycles ?? [], facets.data?.cycles ?? []);
@@ -271,7 +252,7 @@ function FilterBar({
         value={teamId ?? ANY}
         defaultValue={ANY}
         options={[
-          { value: ANY, label: "All teams" },
+          { value: ANY, label: "Any" },
           ...(catalog?.teams ?? []).map((team) => ({
             value: team.id,
             label: team.name,
@@ -279,45 +260,38 @@ function FilterBar({
           })),
         ]}
         onChange={(value) => {
-          const nextTeam = value === ANY ? null : value;
-          const labelTeam = allLabels.find((label) => label.id === filters.labelId)?.teamId;
-          onFiltersChange({
-            teamId: nextTeam,
-            // A specific cycle or a team label finds nothing in another team.
-            cycle: RELATIVE_CYCLES.some((cycle) => cycle.value === filters.cycle) ? filters.cycle : ANY,
-            labelId: nextTeam && labelTeam && labelTeam !== nextTeam ? null : filters.labelId,
-          });
+          const labelTeamId = allLabels.find((label) => label.id === ui.labelId)?.teamId;
+          onUiChange(filtersForTeam(value === ANY ? null : value, ui, labelTeamId));
         }}
       />
       <FilterPicker
         theme={theme}
         title="Cycle"
-        value={filters.cycle}
+        value={ui.cycle}
         defaultValue={ANY}
         options={[...RELATIVE_CYCLES, ...teamCycles.map((cycle) => ({ value: `cycle:${cycle.id}`, label: cycleLabel(cycle) }))]}
-        onChange={(cycle) => onFiltersChange({ ...filters, cycle })}
+        onChange={(cycle) => onUiChange({ cycle })}
       />
       <FilterPicker
         theme={theme}
         title="Label"
-        value={filters.labelId ?? ANY}
+        value={ui.labelId ?? ANY}
         defaultValue={ANY}
         options={[
-          { value: ANY, label: "Any label" },
+          { value: ANY, label: "Any" },
           ...labels.map((label) => ({
             value: label.id,
             label: label.name,
             leading: <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: label.color }} />,
           })),
         ]}
-        onChange={(value) => onFiltersChange({ ...filters, labelId: value === ANY ? null : value })}
+        onChange={(value) => onUiChange({ labelId: value === ANY ? null : value })}
       />
       <FilterPicker
         theme={theme}
         title="Sort"
         value={ui.sortField}
         defaultValue="updated"
-        showDefault
         options={SORTS}
         onChange={(value) => {
           const sort = SORTS.find((option) => option.value === value);
@@ -329,9 +303,10 @@ function FilterBar({
         role="checkbox"
         label="Show closed"
         selected={ui.showClosed}
+        leading={ui.showClosed ? <Icon name="Check" size={13} color={theme.colors.foreground} /> : undefined}
         onPress={() => onUiChange({ showClosed: !ui.showClosed })}
       />
-      {canClear ? <Chip theme={theme} label="Clear filters" trailingIcon="X" onPress={onClear} /> : null}
+      {canClear ? <Chip theme={theme} label="Clear" trailingIcon="X" onPress={onClear} /> : null}
     </ScrollView>
   );
 }
@@ -347,7 +322,6 @@ function IssueDesk({
   const { compact } = layout;
   const [ui, changeUi] = useViewPreferences(settings);
   const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   // The last entry is the open issue. Earlier ones are the issues it was reached from.
   const [trail, setTrail] = useState<readonly string[]>([]);
   const [launchAction, setLaunchAction] = useState<LaunchAction | null>(null);
@@ -362,9 +336,9 @@ function IssueDesk({
   const query = {
     assigneeScope: ui.assigneeScope,
     search: useDebounced(search.trim(), SEARCH_DELAY_MS),
-    teamId: filters.teamId,
-    cycleFilter: filters.cycle,
-    labelId: filters.labelId,
+    teamId: ui.teamId,
+    cycleFilter: ui.cycle,
+    labelId: ui.labelId,
     includeClosed: ui.showClosed,
     sortField: ui.sortField,
   };
@@ -386,10 +360,11 @@ function IssueDesk({
 
   const issueId = trail[trail.length - 1] ?? null;
   const split = !compact && ui.viewMode === "list";
-  const canClear = search !== "" || filters.teamId !== null || filters.cycle !== ANY || filters.labelId !== null;
+  const canClear =
+    search !== "" || ui.teamId !== null || ui.cycle !== ANY || ui.labelId !== null || ui.showClosed;
   const clearFilters = () => {
     setSearch("");
-    setFilters(NO_FILTERS);
+    changeUi(NO_FILTERS);
   };
 
   const collection = {
@@ -427,7 +402,7 @@ function IssueDesk({
   const browser = (
     <View style={{ flex: 1, minHeight: 0 }}>
       {issuesQuery.isError ? (
-        <View style={{ paddingHorizontal: 16, paddingTop: 4 }}>
+        <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
           <ErrorBanner
             theme={theme}
             message={`Could not load issues: ${errorMessage(issuesQuery.error)}`}
@@ -474,15 +449,13 @@ function IssueDesk({
         <FilterBar
           theme={theme}
           catalog={catalog.data}
-          filters={filters}
-          onFiltersChange={setFilters}
           ui={ui}
           onUiChange={changeViewPreferences}
           canClear={canClear}
           onClear={clearFilters}
         />
         {settings.error || catalog.isError ? (
-          <View style={{ gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
+          <View style={{ gap: 8, paddingHorizontal: 16, paddingBottom: 10 }}>
             {settings.error ? (
               <ErrorBanner
                 theme={theme}
@@ -500,16 +473,9 @@ function IssueDesk({
             ) : null}
           </View>
         ) : null}
+        <View style={{ height: 1, backgroundColor: theme.colors.border }} />
         {split ? (
-          <View
-            style={{
-              flex: 1,
-              minHeight: 0,
-              flexDirection: "row",
-              borderTopWidth: 1,
-              borderTopColor: theme.colors.border,
-            }}
-          >
+          <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
             <View style={{ flex: 44, minWidth: 0, borderRightWidth: 1, borderRightColor: theme.colors.border }}>
               {browser}
             </View>

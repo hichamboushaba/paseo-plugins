@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { IssueState, IssueSummary, ProjectGitInfo } from "../shared/types.js";
+import type { IssuePerson, IssueState, IssueSummary, ProjectGitInfo } from "../shared/types.js";
 import {
+  assigneeOptions,
   availableCheckoutModes,
   buildWorkspaceCreateInput,
   computeStatusTabs,
@@ -10,9 +11,11 @@ import {
   defaultModelId,
   dueDateTone,
   filterIssuesByStatusTab,
+  filtersForTeam,
   formatDueDate,
   formatRelativeTime,
   groupIssuesByState,
+  launchSummary,
   relationLabel,
   resolveProfile,
   type AgentProfile,
@@ -126,6 +129,50 @@ describe("labels", () => {
   });
 });
 
+describe("filtersForTeam", () => {
+  it("drops a specific cycle and another team's label", () => {
+    assert.deepEqual(filtersForTeam("t2", { cycle: "cycle:c1", labelId: "l1" }, "t1"), {
+      teamId: "t2",
+      cycle: "any",
+      labelId: null,
+    });
+  });
+
+  it("keeps a relative cycle and a workspace label", () => {
+    assert.deepEqual(filtersForTeam("t2", { cycle: "current", labelId: "l1" }, null), {
+      teamId: "t2",
+      cycle: "current",
+      labelId: "l1",
+    });
+  });
+
+  it("keeps a team's label when all teams are shown", () => {
+    assert.equal(filtersForTeam(null, { cycle: "any", labelId: "l1" }, "t1").labelId, "l1");
+  });
+});
+
+describe("assigneeOptions", () => {
+  const ana: IssuePerson = { id: "ana", name: "Ana Perez", displayName: "ana" };
+  const me: IssuePerson = { id: "me", name: "Maya Ross", displayName: "maya" };
+  const sam: IssuePerson = { id: "sam", name: "Sam", displayName: "Sam" };
+
+  it("lists the viewer once, then Unassigned, then the other members", () => {
+    assert.deepEqual(assigneeOptions(me, [ana, me, sam], me), [
+      { value: "me", label: "maya", detail: "You" },
+      { value: "", label: "Unassigned" },
+      { value: "ana", label: "ana", detail: "Ana Perez" },
+      { value: "sam", label: "Sam", detail: undefined },
+    ]);
+  });
+
+  it("adds an assignee who is not in the member list", () => {
+    assert.deepEqual(
+      assigneeOptions(null, [ana], sam).map((option) => option.value),
+      ["", "ana", "sam"],
+    );
+  });
+});
+
 describe("dates", () => {
   const now = new Date(2026, 2, 15, 12, 0, 0);
   const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
@@ -224,6 +271,22 @@ describe("agent defaults", () => {
     assert.equal(defaultModelId([{ id: "x" }, { id: "y", isDefault: true }]), "y");
     assert.equal(defaultModelId([{ id: "x" }, { id: "y" }]), "x");
     assert.equal(defaultModelId([]), null);
+  });
+});
+
+describe("launchSummary", () => {
+  const summary = (target: LaunchTarget, workspaceName?: string) =>
+    launchSummary({ projectName: "mobile-ios", target, workspaceName, agentName: "Worker" });
+
+  it("names where the agent works", () => {
+    assert.equal(summary({ kind: "pr", number: 1408 }), "mobile-ios · PR #1408 · Worker");
+    assert.equal(summary({ kind: "branch", branchName: "eng-1" }), "mobile-ios · eng-1 · Worker");
+    assert.equal(
+      summary({ kind: "new-branch", branchName: "eng-1", baseBranch: "main" }),
+      "mobile-ios · new branch eng-1 · Worker",
+    );
+    assert.equal(summary({ kind: "directory" }), "mobile-ios · project folder · Worker");
+    assert.equal(summary({ kind: "workspace", workspaceId: "w1" }, "Orders"), "mobile-ios · Orders · Worker");
   });
 });
 

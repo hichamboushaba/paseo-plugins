@@ -65,7 +65,7 @@ function SettingsPage({
 
 /** `SettingsRow` puts its content beside the label. Long editors need the card's full width. */
 function CardBlock({ children }: { children: ReactNode }) {
-  return <View style={{ gap: 10, paddingHorizontal: 16, paddingVertical: 14 }}>{children}</View>;
+  return <View style={{ gap: 14, paddingHorizontal: 16, paddingVertical: 14 }}>{children}</View>;
 }
 
 function profileOptions(profiles: readonly AgentProfile[], emptyLabel: string, current: string | null) {
@@ -382,7 +382,7 @@ function RepoField({
         autoCorrect={multiline}
         style={multiline ? { ...fieldStyle(theme), minHeight: 120, textAlignVertical: "top" } : fieldStyle(theme)}
       />
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sizes(theme).xs }}>{hint}</Text>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sizes(theme).sm }}>{hint}</Text>
     </View>
   );
 }
@@ -568,7 +568,7 @@ function RepoItem({
           <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
             {project.name}
           </Text>
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs }}>
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
             {dirty ? "Unsaved changes" : configSummary(config)}
           </Text>
         </View>

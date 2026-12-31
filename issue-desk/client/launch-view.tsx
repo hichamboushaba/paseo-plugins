@@ -27,6 +27,7 @@ import {
   defaultCheckoutMode,
   defaultModelId,
   errorMessage,
+  launchSummary,
   type LaunchTarget,
   resolveProfile,
 } from "./helpers.js";
@@ -127,7 +128,7 @@ function RepositoryCard({
       )}
       {selected ? <Muted theme={theme}>{selected.rootPath}</Muted> : null}
       {instructions ? (
-        <View style={{ gap: 6, padding: 12, borderRadius: 9, backgroundColor: theme.colors.surface2 }}>
+        <View style={{ gap: 6, padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <FieldLabel theme={theme}>Repository instructions</FieldLabel>
             <Button
@@ -521,10 +522,10 @@ function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }
         style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}
       >
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={15} color={theme.colors.foregroundMuted} />
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>Preview final prompt</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>Preview final prompt</Text>
       </Pressable>
       {open ? (
-        <View style={{ padding: 12, borderRadius: 9, backgroundColor: theme.colors.surface2 }}>
+        <View style={{ padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>
           <Text
             selectable
             style={{
@@ -821,6 +822,17 @@ function LaunchForm({
     },
   });
 
+  const agentName =
+    agent?.kind === "profile" ? agent.profile.name : [providerEntry?.label ?? manualProvider, model?.label].join(" ");
+  const summary =
+    project && target && agent
+      ? launchSummary({
+          projectName: project.name,
+          target,
+          workspaceName: workspaces.data?.find((entry) => entry.id === workspaceId)?.name,
+          agentName,
+        })
+      : null;
   const blocker = !project
     ? matching
       ? "Finding the repository."
@@ -830,6 +842,9 @@ function LaunchForm({
   if (projectsQuery.isPending) return <Loading />;
 
   const sz = sizes(theme);
+  // Side by side when both fit. A wide layout with little room puts the second column below the first.
+  const column = compact ? { gap: 12 } : { flexGrow: 1, flexShrink: 1, flexBasis: 380, minWidth: 0, gap: 12 };
+  const footerSize = compact ? "lg" : "md";
   return (
     <>
       <ScrollView
@@ -838,189 +853,205 @@ function LaunchForm({
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={{
           width: "100%",
-          maxWidth: 760,
+          maxWidth: 1120,
           alignSelf: "center",
-          gap: 14,
-          padding: compact ? 16 : 20,
+          gap: 12,
+          padding: 16,
           paddingBottom: 32,
         }}
       >
-        <Text
-          accessibilityRole="header"
-          style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "600" }}
-        >
-          {issue.title}
-        </Text>
-
-        {projectsQuery.isError ? (
-          <ErrorBanner
-            theme={theme}
-            message={`Could not load projects: ${errorMessage(projectsQuery.error)}`}
-            onRetry={() => void projectsQuery.refetch()}
-          />
-        ) : projects.length === 0 ? (
-          <ErrorBanner theme={theme} tone="warning" message="This host has no Paseo projects. Add one in Paseo first." />
-        ) : (
-          <RepositoryCard
-            theme={theme}
-            hostId={hostId}
-            projects={projects}
-            selected={project}
-            reason={projectChoice === null && !matching ? match.reason : null}
-            repoConfig={repoConfig}
-            onSelect={selectProject}
-            openSettings={openSettings}
-          />
-        )}
-
-        {project ? (
-          <Card theme={theme} step="02" title="Workspace and branch">
-            {git.isPending ? (
-              <InlineLoading theme={theme} label="Checking the repository" />
-            ) : git.isError ? (
-              <ErrorBanner
-                theme={theme}
-                message={`Could not read this repository, so new worktrees are unavailable: ${errorMessage(git.error)}`}
-                onRetry={() => void git.refetch()}
-              />
-            ) : gitInfo ? null : (
-              <Muted theme={theme}>This folder is not a Git repository, so new worktrees are unavailable.</Muted>
-            )}
-            {git.isPending ? null : (
-              <SegmentedControl<TargetMode>
-                theme={theme}
-                label="Where the agent works"
-                value={targetMode}
-                options={[
-                  ...(gitInfo
-                    ? [{ value: "worktree" as const, label: compact ? "Worktree" : "New worktree" }]
-                    : []),
-                  { value: "existing", label: compact ? "Workspace" : "Existing workspace" },
-                  { value: "directory", label: compact ? "Folder" : "Project folder" },
-                ]}
-                onChange={setTargetChoice}
-              />
-            )}
-            {targetMode === "worktree" && gitInfo ? (
-              <CheckoutOptions
-                theme={theme}
-                issue={issue}
-                gitInfo={gitInfo}
-                mode={checkoutMode}
-                onModeChange={(mode) => setCheckoutChoice({ action, mode })}
-                branchName={branchChoice ?? issue.branchName}
-                onBranchNameChange={setBranchChoice}
-                baseBranch={baseBranch}
-                onBaseBranchChange={setBaseChoice}
-              />
-            ) : null}
-            {targetMode === "existing" ? (
-              <ExistingWorkspaces
-                theme={theme}
-                workspaces={workspaces}
-                selectedId={workspaceId}
-                onSelect={setWorkspaceId}
-              />
-            ) : null}
-            {targetMode === "directory" && !git.isPending ? (
-              <Muted theme={theme}>
-                {gitInfo
-                  ? "The agent works directly in the project folder, on the branch that is checked out there."
-                  : "The agent works directly in the project folder."}
-              </Muted>
-            ) : null}
-          </Card>
+        {compact ? (
+          <Text
+            accessibilityRole="header"
+            style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "600" }}
+          >
+            {issue.title}
+          </Text>
         ) : null}
 
-        <Card theme={theme} step="03" title="Agent">
-          <SegmentedControl<AgentMode>
-            theme={theme}
-            label="How to choose the agent"
-            value={agentMode}
-            options={[
-              { value: "profile", label: "Profile" },
-              { value: "manual", label: "Manual" },
-            ]}
-            onChange={setAgentModeChoice}
-          />
-          {profilesQuery.isError ? (
-            <ErrorBanner
-              theme={theme}
-              tone="warning"
-              message={`Could not load agent profiles: ${errorMessage(profilesQuery.error)}`}
-              onRetry={() => void profilesQuery.refetch()}
-            />
-          ) : null}
-          {agentMode === "manual" ? (
-            <ManualAgent
-              theme={theme}
-              providers={providers}
-              options={options}
-              provider={manualProvider}
-              choice={manualChoice}
-              onProviderChange={setProviderChoice}
-              onChoiceChange={(patch) => {
-                if (!manualProvider) return;
-                setManualChoices((current) => ({
-                  ...current,
-                  [manualProvider]: { ...current[manualProvider], ...patch },
-                }));
-              }}
-            />
-          ) : profilesQuery.isPending ? (
-            <InlineLoading theme={theme} label="Loading profiles" />
-          ) : (
-            <>
-              <ProfileList
+        <View
+          style={compact ? { gap: 12 } : { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12 }}
+        >
+          <View style={column}>
+            {projectsQuery.isError ? (
+              <ErrorBanner
                 theme={theme}
-                profiles={profiles}
-                selectedId={profile?.id ?? null}
-                onSelect={setProfileChoice}
+                message={`Could not load projects: ${errorMessage(projectsQuery.error)}`}
+                onRetry={() => void projectsQuery.refetch()}
               />
-              {optionsProvider !== null ? (
-                <ProfileModelStatus
+            ) : projects.length === 0 ? (
+              <ErrorBanner theme={theme} tone="warning" message="This host has no Paseo projects. Add one in Paseo first." />
+            ) : (
+              <RepositoryCard
+                theme={theme}
+                hostId={hostId}
+                projects={projects}
+                selected={project}
+                reason={projectChoice === null && !matching ? match.reason : null}
+                repoConfig={repoConfig}
+                onSelect={selectProject}
+                openSettings={openSettings}
+              />
+            )}
+
+            {project ? (
+              <Card theme={theme} step="02" title="Workspace and branch">
+                {git.isPending ? (
+                  <InlineLoading theme={theme} label="Checking the repository" />
+                ) : git.isError ? (
+                  <ErrorBanner
+                    theme={theme}
+                    message={`Could not read this repository, so new worktrees are unavailable: ${errorMessage(git.error)}`}
+                    onRetry={() => void git.refetch()}
+                  />
+                ) : gitInfo ? null : (
+                  <Muted theme={theme}>This folder is not a Git repository, so new worktrees are unavailable.</Muted>
+                )}
+                {git.isPending ? null : (
+                  <SegmentedControl<TargetMode>
+                    theme={theme}
+                    label="Where the agent works"
+                    value={targetMode}
+                    options={[
+                      ...(gitInfo
+                        ? [{ value: "worktree" as const, label: compact ? "Worktree" : "New worktree" }]
+                        : []),
+                      { value: "existing", label: compact ? "Workspace" : "Existing workspace" },
+                      { value: "directory", label: compact ? "Folder" : "Project folder" },
+                    ]}
+                    onChange={setTargetChoice}
+                  />
+                )}
+                {targetMode === "worktree" && gitInfo ? (
+                  <CheckoutOptions
+                    theme={theme}
+                    issue={issue}
+                    gitInfo={gitInfo}
+                    mode={checkoutMode}
+                    onModeChange={(mode) => setCheckoutChoice({ action, mode })}
+                    branchName={branchChoice ?? issue.branchName}
+                    onBranchNameChange={setBranchChoice}
+                    baseBranch={baseBranch}
+                    onBaseBranchChange={setBaseChoice}
+                  />
+                ) : null}
+                {targetMode === "existing" ? (
+                  <ExistingWorkspaces
+                    theme={theme}
+                    workspaces={workspaces}
+                    selectedId={workspaceId}
+                    onSelect={setWorkspaceId}
+                  />
+                ) : null}
+                {targetMode === "directory" && !git.isPending ? (
+                  <Muted theme={theme}>
+                    {gitInfo
+                      ? "The agent works directly in the project folder, on the branch that is checked out there."
+                      : "The agent works directly in the project folder."}
+                  </Muted>
+                ) : null}
+              </Card>
+            ) : null}
+
+          </View>
+          <View style={column}>
+            <Card
+              theme={theme}
+              step="03"
+              title="Agent"
+              trailing={
+                <SegmentedControl<AgentMode>
                   theme={theme}
-                  provider={optionsProvider}
-                  missing={providerMissing}
-                  providers={providers}
-                  models={options.models}
+                  label="How to choose the agent"
+                  value={agentMode}
+                  options={[
+                    { value: "profile", label: "Profile" },
+                    { value: "manual", label: "Manual" },
+                  ]}
+                  onChange={setAgentModeChoice}
+                />
+              }
+            >
+              {profilesQuery.isError ? (
+                <ErrorBanner
+                  theme={theme}
+                  tone="warning"
+                  message={`Could not load agent profiles: ${errorMessage(profilesQuery.error)}`}
+                  onRetry={() => void profilesQuery.refetch()}
                 />
               ) : null}
-            </>
-          )}
-        </Card>
+              {agentMode === "manual" ? (
+                <ManualAgent
+                  theme={theme}
+                  providers={providers}
+                  options={options}
+                  provider={manualProvider}
+                  choice={manualChoice}
+                  onProviderChange={setProviderChoice}
+                  onChoiceChange={(patch) => {
+                    if (!manualProvider) return;
+                    setManualChoices((current) => ({
+                      ...current,
+                      [manualProvider]: { ...current[manualProvider], ...patch },
+                    }));
+                  }}
+                />
+              ) : profilesQuery.isPending ? (
+                <InlineLoading theme={theme} label="Loading profiles" />
+              ) : (
+                <>
+                  <ProfileList
+                    theme={theme}
+                    profiles={profiles}
+                    selectedId={profile?.id ?? null}
+                    onSelect={setProfileChoice}
+                  />
+                  {optionsProvider !== null ? (
+                    <ProfileModelStatus
+                      theme={theme}
+                      provider={optionsProvider}
+                      missing={providerMissing}
+                      providers={providers}
+                      models={options.models}
+                    />
+                  ) : null}
+                </>
+              )}
+            </Card>
 
-        <Card theme={theme} step="04" title="Prompt and options">
-          {action === "implement" ? (
-            <ToggleRow
-              theme={theme}
-              label="Mark In Progress in Linear"
-              hint="Runs once the agent has started."
-              value={markIssue}
-              onChange={setMarkChoice}
-            />
-          ) : null}
-          <ToggleRow
-            theme={theme}
-            label="Include issue comments"
-            hint={issue.comments.length === 1 ? "1 comment" : `${issue.comments.length} comments`}
-            value={includeComments}
-            onChange={setCommentsChoice}
-          />
-          <View style={{ gap: 6 }}>
-            <FieldLabel theme={theme}>Extra notes</FieldLabel>
-            <TextInput
-              multiline
-              value={notes}
-              onChangeText={setNotes}
-              accessibilityLabel="Extra notes"
-              placeholder="Anything else the agent should know"
-              placeholderTextColor={theme.colors.foregroundMuted}
-              style={{ ...fieldStyle(theme), minHeight: 88, textAlignVertical: "top" }}
-            />
+            <Card theme={theme} step="04" title="Prompt and options">
+              {action === "implement" ? (
+                <ToggleRow
+                  theme={theme}
+                  label="Mark In Progress in Linear"
+                  hint="Runs once the agent has started."
+                  value={markIssue}
+                  onChange={setMarkChoice}
+                />
+              ) : null}
+              <ToggleRow
+                theme={theme}
+                label="Include issue comments"
+                hint={issue.comments.length === 1 ? "1 comment" : `${issue.comments.length} comments`}
+                value={includeComments}
+                onChange={setCommentsChoice}
+              />
+              <View style={{ gap: 6 }}>
+                <FieldLabel theme={theme}>Extra notes</FieldLabel>
+                <TextInput
+                  multiline
+                  value={notes}
+                  onChangeText={setNotes}
+                  accessibilityLabel="Extra notes"
+                  placeholder="Anything else the agent should know"
+                  placeholderTextColor={theme.colors.foregroundMuted}
+                  style={{ ...fieldStyle(theme), minHeight: 88, textAlignVertical: "top" }}
+                />
+              </View>
+              <PromptPreview theme={theme} prompt={prompt} />
+            </Card>
           </View>
-          <PromptPreview theme={theme} prompt={prompt} />
-        </Card>
+        </View>
       </ScrollView>
 
       <View
@@ -1034,40 +1065,60 @@ function LaunchForm({
         }}
       >
         {launch.isError ? <ErrorBanner theme={theme} message={errorMessage(launch.error)} /> : null}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
-          <View style={{ flex: 1, minWidth: 140 }}>
+        <View style={compact ? { gap: 10 } : { flexDirection: "row", alignItems: "center", gap: 16 }}>
+          <View style={compact ? undefined : { flex: 1, minWidth: 0, alignItems: "flex-end" }}>
             {launch.isSuccess ? (
               <Muted theme={theme}>{`The agent for ${issue.identifier} has started.`}</Muted>
             ) : launch.isPending ? (
               <Muted theme={theme}>Creating the workspace and starting the agent.</Muted>
             ) : blocker ? (
               <Muted theme={theme}>{blocker}</Muted>
+            ) : summary ? (
+              <Text
+                numberOfLines={compact ? 2 : 1}
+                style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}
+              >
+                {summary}
+              </Text>
             ) : null}
           </View>
-          {launch.isSuccess ? (
-            <>
-              <Button theme={theme} variant="subtle" label="Start another" onPress={() => launch.reset()} />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {launch.isSuccess ? (
+              <>
+                <Button
+                  theme={theme}
+                  variant="subtle"
+                  size={footerSize}
+                  grow={compact}
+                  label="Start another"
+                  onPress={() => launch.reset()}
+                />
+                <Button
+                  theme={theme}
+                  variant="primary"
+                  size={footerSize}
+                  grow={compact}
+                  icon="ArrowRight"
+                  label="Open agent"
+                  onPress={() => openAgent(launch.data.id)}
+                />
+              </>
+            ) : (
               <Button
                 theme={theme}
                 variant="primary"
-                icon="ArrowRight"
-                label="Open agent"
-                onPress={() => openAgent(launch.data.id)}
+                size={footerSize}
+                grow={compact}
+                icon="Play"
+                label={action === "review" ? "Start review" : "Start agent"}
+                disabled={blocker !== null}
+                loading={launch.isPending}
+                onPress={() => {
+                  if (project && target && agent) launch.mutate({ project, target, agent, markIssue });
+                }}
               />
-            </>
-          ) : (
-            <Button
-              theme={theme}
-              variant="primary"
-              icon="Play"
-              label="Start agent"
-              disabled={blocker !== null}
-              loading={launch.isPending}
-              onPress={() => {
-                if (project && target && agent) launch.mutate({ project, target, agent, markIssue });
-              }}
-            />
-          )}
+            )}
+          </View>
         </View>
       </View>
     </>
@@ -1075,7 +1126,7 @@ function LaunchForm({
 }
 
 export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchViewProps) {
-  const { theme, action } = form;
+  const { theme, compact, action } = form;
   const detail = useIssueDetail(issueId);
   const issue = detail.data;
   return (
@@ -1087,8 +1138,10 @@ export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchV
           alignItems: "center",
           justifyContent: "space-between",
           gap: 10,
-          paddingHorizontal: 16,
-          paddingVertical: 10,
+          minHeight: 52,
+          paddingLeft: 8,
+          paddingRight: 16,
+          paddingVertical: 8,
           borderBottomWidth: 1,
           borderBottomColor: theme.colors.border,
         }}
@@ -1102,13 +1155,28 @@ export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchV
           label={issue ? `Back to ${issue.identifier}` : "Back"}
           onPress={onBack}
         />
+        {issue && !compact ? (
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              color: theme.colors.foreground,
+              fontSize: sizes(theme).base,
+              fontWeight: "500",
+            }}
+          >
+            {issue.title}
+          </Text>
+        ) : null}
         <SegmentedControl<LaunchAction>
           theme={theme}
           label="What the agent does"
           value={action}
           options={[
-            { value: "implement", label: "Implement" },
-            { value: "review", label: "Review" },
+            { value: "implement", label: "Implement", icon: "Play" },
+            { value: "review", label: "Review", icon: "Eye" },
           ]}
           onChange={onActionChange}
         />

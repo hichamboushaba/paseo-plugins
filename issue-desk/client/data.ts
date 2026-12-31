@@ -1,4 +1,5 @@
 import { usePaseo, useProjects, useRpc, useSettings } from "@getpaseo/plugin/client";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   clearApiKeyRpc,
@@ -7,8 +8,11 @@ import {
   listCatalogRpc,
   saveApiKeyRpc,
   teamFacetsRpc,
+  updateIssueRpc,
 } from "../shared/rpc.js";
 import { issueDeskSettings, type IssueDeskSettings } from "../shared/settings.js";
+import type { IssueDetail } from "../shared/types.js";
+import { errorMessage } from "./helpers.js";
 
 /** Every query of this plugin starts with this key, so a new API key can refresh them all. */
 export const ROOT_KEY = "issue-desk";
@@ -91,6 +95,25 @@ export function useTeamFacets(teamId: string | null) {
 export function useIssueDetail(id: string) {
   const getDetail = useRpc(getIssueDetailRpc);
   return useQuery({ queryKey: issueDetailKey(id), queryFn: () => getDetail({ id }), staleTime: 30_000 });
+}
+
+/** Changes the status or the assignee of an issue in Linear. */
+export function useUpdateIssue() {
+  const updateIssue = useRpc(updateIssueRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (change: { issueId: string; stateId?: string; assigneeId?: string | null }) => updateIssue(change),
+    onSuccess: async ({ state, assignee }, { issueId }) => {
+      // A load that started before the change would put the old values back.
+      await queryClient.cancelQueries({ queryKey: issueDetailKey(issueId) });
+      queryClient.setQueryData<IssueDetail>(issueDetailKey(issueId), (issue) => issue && { ...issue, state, assignee });
+      void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
+      // Every open detail, because a parent issue lists this one with its status and assignee.
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEY });
+    },
+    onError: (error) => toast.error(`Could not update the issue: ${errorMessage(error)}`),
+  });
 }
 
 export interface HostProject {

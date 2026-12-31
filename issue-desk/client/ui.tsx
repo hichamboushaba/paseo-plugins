@@ -17,8 +17,7 @@ export type PluginTheme = PluginHostProps["theme"];
 
 export function sizes(theme: PluginTheme) {
   return {
-    xs: Math.max(11, (theme.fontSize?.sm ?? 13) - 1),
-    sm: theme.fontSize?.sm ?? 13,
+    sm: theme.fontSize?.sm ?? 12,
     base: theme.fontSize?.base ?? 14,
     lg: theme.fontSize?.lg ?? 16,
     xl: theme.fontSize?.xl ?? 20,
@@ -43,14 +42,37 @@ function toneColor(theme: PluginTheme, tone: Tone): string {
   }
 }
 
+/**
+ * A translucent layer over its parent's background, for shades that the theme has no color for.
+ * The parent needs `overflow: "hidden"` when it has rounded corners.
+ */
+function Fill({ color, opacity }: { color: string; opacity: number }) {
+  return (
+    <View
+      pointerEvents="none"
+      style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: color, opacity }}
+    />
+  );
+}
+
+/** The raised shade of a selected segment, a selected chip and a secondary button. */
+function RaisedFill({ theme }: { theme: PluginTheme }) {
+  return <Fill color={theme.colors.foreground} opacity={0.12} />;
+}
+
+function useHover() {
+  const [hovered, setHovered] = useState(false);
+  return { hovered, handlers: { onHoverIn: () => setHovered(true), onHoverOut: () => setHovered(false) } };
+}
+
 /** The box of an input. A View takes only these, so text styles stay out of it. */
 function fieldBoxStyle(theme: PluginTheme) {
   return {
     borderWidth: 1,
     borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.surface2,
     borderRadius: 8,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 8,
   };
 }
@@ -87,28 +109,39 @@ export function Card({
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
-        borderRadius: 12,
-        padding: 16,
-        gap: 12,
+        borderRadius: 10,
       }}
     >
       {title === undefined ? null : (
-        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, minHeight: 24 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            alignContent: "center",
+            flexWrap: "wrap",
+            gap: 8,
+            minHeight: 48,
+            paddingHorizontal: 16,
+            paddingVertical: 8,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.colors.border,
+          }}
+        >
           {step === undefined ? null : (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontVariant: ["tabular-nums"] }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
               {step}
             </Text>
           )}
           <Text
             accessibilityRole="header"
-            style={{ flexGrow: 1, color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600" }}
+            style={{ flexGrow: 1, color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}
           >
             {title}
           </Text>
           {trailing}
         </View>
       )}
-      {children}
+      <View style={{ gap: 12, padding: 16 }}>{children}</View>
     </View>
   );
 }
@@ -144,7 +177,18 @@ export function EmptyState({
   const sz = sizes(theme);
   return (
     <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 32 }}>
-      <Icon name={icon} size={24} color={theme.colors.foregroundMuted} />
+      <View
+        style={{
+          width: 44,
+          height: 44,
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: 22,
+          backgroundColor: theme.colors.surface2,
+        }}
+      >
+        <Icon name={icon} size={20} color={theme.colors.foregroundMuted} />
+      </View>
       <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "600", textAlign: "center" }}>
         {title}
       </Text>
@@ -230,7 +274,8 @@ export function Button({
   label: string;
   onPress: () => void;
   variant?: "primary" | "secondary" | "subtle" | "danger";
-  size?: "sm" | "md";
+  /** `lg` is the thumb-sized button of the bottom bars on narrow screens. */
+  size?: "sm" | "md" | "lg";
   icon?: string;
   disabled?: boolean;
   loading?: boolean;
@@ -262,9 +307,11 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         gap: 6,
-        paddingHorizontal: small ? 10 : 14,
-        paddingVertical: small ? 5 : 8,
-        borderRadius: small ? 7 : 8,
+        minHeight: { sm: 28, md: 32, lg: 44 }[size],
+        paddingHorizontal: small ? 12 : 16,
+        paddingVertical: 4,
+        borderRadius: 999,
+        overflow: "hidden",
         borderWidth: 1,
         borderColor:
           variant === "danger"
@@ -281,12 +328,15 @@ export function Button({
         opacity: blocked ? 0.5 : pressed ? 0.75 : 1,
       })}
     >
+      {variant === "secondary" ? <RaisedFill theme={theme} /> : null}
       {loading ? (
         <ActivityIndicator size="small" color={color} />
       ) : icon === undefined ? null : (
         <Icon name={icon} size={small ? 13 : 15} color={color} />
       )}
-      <Text style={{ color, fontSize: small ? sz.xs : sz.sm, fontWeight: "500" }}>{label}</Text>
+      <Text numberOfLines={1} style={{ color, fontSize: small ? sz.sm : sz.base, fontWeight: "500" }}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -313,11 +363,11 @@ export function IconButton({
       hitSlop={6}
       onPress={onPress}
       style={({ pressed }) => ({
-        width: 34,
-        height: 34,
+        width: 32,
+        height: 32,
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: 8,
+        borderRadius: 16,
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
         opacity: disabled ? 0.45 : 1,
       })}
@@ -327,10 +377,11 @@ export function IconButton({
   );
 }
 
-/** A selectable pill. `icon` can be any node, such as a state dot. */
+/** A selectable pill. `leading` can be any node, such as a state dot. */
 export function Chip({
   theme,
   label,
+  value,
   selected = false,
   onPress,
   leading,
@@ -340,6 +391,8 @@ export function Chip({
 }: {
   theme: PluginTheme;
   label: string;
+  /** The current choice, shown after the label. */
+  value?: string;
   selected?: boolean;
   onPress: () => void;
   leading?: ReactNode;
@@ -352,28 +405,44 @@ export function Chip({
   return (
     <Pressable
       accessibilityRole={role}
-      accessibilityLabel={count === undefined ? label : `${label}, ${count}`}
+      accessibilityLabel={[label, value, count].filter((part) => part !== undefined).join(", ")}
       accessibilityState={role === "checkbox" ? { checked: selected } : { selected }}
       onPress={onPress}
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        paddingHorizontal: 11,
-        paddingVertical: 5,
+        minHeight: 28,
+        paddingHorizontal: 12,
+        paddingVertical: 4,
         borderRadius: 999,
+        overflow: "hidden",
         borderWidth: 1,
-        borderColor: selected ? theme.colors.accent : theme.colors.border,
+        borderColor: theme.colors.border,
         backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface1,
         opacity: pressed ? 0.75 : 1,
       })}
     >
+      {selected ? <RaisedFill theme={theme} /> : null}
       {leading}
-      <Text numberOfLines={1} style={{ maxWidth: 200, color, fontSize: sz.sm, fontWeight: "500" }}>
+      <Text
+        numberOfLines={1}
+        style={{
+          maxWidth: 200,
+          color: value === undefined ? color : theme.colors.foregroundMuted,
+          fontSize: sz.sm,
+          fontWeight: "500",
+        }}
+      >
         {label}
       </Text>
+      {value === undefined ? null : (
+        <Text numberOfLines={1} style={{ maxWidth: 160, color, fontSize: sz.sm, fontWeight: "500" }}>
+          {value}
+        </Text>
+      )}
       {count === undefined ? null : (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontVariant: ["tabular-nums"] }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
           {count}
         </Text>
       )}
@@ -409,11 +478,10 @@ export function SegmentedControl<Value extends string>({
         alignSelf: "flex-start",
         flexDirection: "row",
         gap: 2,
+        maxWidth: "100%",
         padding: 2,
-        borderRadius: 9,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        borderRadius: 999,
+        backgroundColor: theme.colors.surface2,
       }}
     >
       {options.map((option) => {
@@ -427,17 +495,22 @@ export function SegmentedControl<Value extends string>({
             accessibilityState={{ selected }}
             onPress={() => onChange(option.value)}
             style={{
+              flexShrink: 1,
               flexDirection: "row",
               alignItems: "center",
               gap: 6,
-              paddingHorizontal: 11,
-              paddingVertical: 5,
-              borderRadius: 7,
-              backgroundColor: selected ? theme.colors.surface2 : "transparent",
+              minHeight: 28,
+              paddingHorizontal: 12,
+              paddingVertical: 4,
+              borderRadius: 999,
+              overflow: "hidden",
             }}
           >
+            {selected ? <RaisedFill theme={theme} /> : null}
             {option.icon === undefined ? null : <Icon name={option.icon} size={14} color={color} />}
-            <Text style={{ color, fontSize: sizes(theme).sm, fontWeight: "500" }}>{option.label}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: sizes(theme).sm, fontWeight: "500" }}>
+              {option.label}
+            </Text>
           </Pressable>
         );
       })}
@@ -479,23 +552,23 @@ export function OptionRow({
         borderRadius: 9,
         borderWidth: 1,
         borderColor: selected ? theme.colors.accent : theme.colors.border,
-        backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface0,
+        backgroundColor: selected ? theme.colors.surface2 : "transparent",
         opacity: pressed ? 0.8 : 1,
       })}
     >
       {leading}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>
+        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
           {title}
         </Text>
         {detail ? (
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs }}>
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
             {detail}
           </Text>
         ) : null}
       </View>
       {trailing}
-      {selected ? <Icon name="Check" size={15} color={theme.colors.accent} /> : null}
+      {selected ? <Icon name="Check" size={15} color={theme.colors.foreground} /> : null}
     </Pressable>
   );
 }
@@ -524,8 +597,8 @@ export function ToggleRow({
       style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 36 }}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>{label}</Text>
-        {hint ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs }}>{hint}</Text> : null}
+        <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>{label}</Text>
+        {hint ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{hint}</Text> : null}
       </View>
       <View
         style={{
@@ -533,10 +606,12 @@ export function ToggleRow({
           height: 20,
           padding: 2,
           borderRadius: 10,
+          overflow: "hidden",
           alignItems: value ? "flex-end" : "flex-start",
-          backgroundColor: value ? theme.colors.accent : theme.colors.border,
+          backgroundColor: value ? theme.colors.accent : theme.colors.surface2,
         }}
       >
+        {value ? null : <RaisedFill theme={theme} />}
         <View
           style={{
             width: 16,
@@ -559,13 +634,14 @@ export interface PickerOption {
 
 const SEARCHABLE_FROM = 9;
 
-/** The option list behind `FilterPicker` and `SelectField`, in Paseo's dialog or bottom sheet. */
-function PickerModal({
+/** A list of options in Paseo's dialog or bottom sheet. */
+export function PickerModal({
   theme,
   title,
   open,
   value,
   options,
+  status,
   onClose,
   onChange,
 }: {
@@ -574,6 +650,8 @@ function PickerModal({
   open: boolean;
   value: string;
   options: readonly PickerOption[];
+  /** Shown under the options, such as while more of them load. */
+  status?: ReactNode;
   onClose: () => void;
   onChange: (value: string) => void;
 }) {
@@ -614,10 +692,10 @@ function PickerModal({
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>{option.label}</Text>
           {option.detail ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs }}>{option.detail}</Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{option.detail}</Text>
           ) : null}
         </View>
-        {selected ? <Icon name="Check" size={16} color={theme.colors.accent} /> : null}
+        {selected ? <Icon name="Check" size={16} color={theme.colors.foreground} /> : null}
       </Pressable>
     );
   };
@@ -652,24 +730,27 @@ function PickerModal({
                   <Muted theme={theme}>Nothing matches your search.</Muted>
                 </View>
               }
+              ListFooterComponent={status ? <View style={{ padding: 12 }}>{status}</View> : null}
               renderItem={({ item }) => row(item)}
             />
           </View>
         </Modal.Content>
       ) : (
-        <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>{options.map(row)}</Modal.Content>
+        <Modal.Content contentContainerStyle={{ padding: 8, gap: 0 }}>
+          {options.map(row)}
+          {status ? <View style={{ padding: 12 }}>{status}</View> : null}
+        </Modal.Content>
       )}
     </Modal>
   );
 }
 
-/** A filter chip that opens a list. It highlights and names its value when that differs from `defaultValue`. */
+/** A filter chip that names its value and opens a list. It stands out when the value differs from `defaultValue`. */
 export function FilterPicker({
   theme,
   title,
   value,
   defaultValue,
-  showDefault = false,
   options,
   onChange,
 }: {
@@ -677,20 +758,19 @@ export function FilterPicker({
   title: string;
   value: string;
   defaultValue: string;
-  /** Names the value even when it is the default. */
-  showDefault?: boolean;
   options: readonly PickerOption[];
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const current = options.find((option) => option.value === value);
-  const active = value !== defaultValue;
   return (
     <>
       <Chip
         theme={theme}
-        label={(active || showDefault) && current ? `${title}: ${current.label}` : title}
-        selected={active}
+        label={title}
+        // A saved value has no name until the options load, or when Linear no longer has it.
+        value={current?.label ?? "Selected"}
+        selected={value !== defaultValue}
         trailingIcon="ChevronDown"
         onPress={() => setOpen(true)}
       />
@@ -775,30 +855,37 @@ export function Badge({
   label,
   tone = "muted",
   leading,
+  accessibilityLabel,
 }: {
   theme: PluginTheme;
   label: string;
   tone?: Tone;
   leading?: ReactNode;
+  accessibilityLabel?: string;
 }) {
   return (
     <View
+      accessible={accessibilityLabel !== undefined}
+      accessibilityLabel={accessibilityLabel}
       style={{
         flexShrink: 1,
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
         borderWidth: 1,
-        borderColor: tone === "muted" ? theme.colors.border : toneColor(theme, tone),
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface2,
         borderRadius: 999,
+        overflow: "hidden",
         paddingHorizontal: 8,
         paddingVertical: 2,
       }}
     >
+      {tone === "muted" ? null : <Fill color={toneColor(theme, tone)} opacity={0.14} />}
       {leading}
       <Text
         numberOfLines={1}
-        style={{ flexShrink: 1, color: toneColor(theme, tone), fontSize: sizes(theme).xs, fontWeight: "500" }}
+        style={{ flexShrink: 1, color: toneColor(theme, tone), fontSize: sizes(theme).sm }}
       >
         {label}
       </Text>
@@ -833,15 +920,68 @@ export function StateDot({ color, type, size = 12 }: { color: string; type: Issu
   );
 }
 
-export function StatePill({
+/** A value that opens a list to change it, such as the status of an issue. */
+export function ValueButton({
   theme,
-  state,
+  name,
+  value,
+  leading,
+  saving,
+  onPress,
 }: {
   theme: PluginTheme;
-  state: { name: string; color: string; type: IssueStateType };
+  /** What the value is, for screen readers. */
+  name: string;
+  value: string;
+  leading: ReactNode;
+  saving: boolean;
+  onPress: () => void;
 }) {
+  const { hovered, handlers } = useHover();
   return (
-    <Badge theme={theme} label={state.name} leading={<StateDot color={state.color} type={state.type} size={10} />} />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${name}: ${value}`}
+      accessibilityHint={`Changes the ${name.toLowerCase()}`}
+      accessibilityState={{ disabled: saving, busy: saving }}
+      disabled={saving}
+      hitSlop={8}
+      onPress={onPress}
+      {...handlers}
+      style={({ pressed }) => ({
+        flexShrink: 1,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 28,
+        paddingLeft: 10,
+        paddingRight: 8,
+        paddingVertical: 4,
+        borderRadius: 999,
+        overflow: "hidden",
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface2,
+        opacity: pressed ? 0.75 : 1,
+      })}
+    >
+      {hovered && !saving ? <RaisedFill theme={theme} /> : null}
+      {/* The spinner takes the place of the leading node, so the pill keeps its width. */}
+      <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+        {saving ? (
+          <ActivityIndicator size="small" color={theme.colors.foregroundMuted} style={{ transform: [{ scale: 0.7 }] }} />
+        ) : (
+          leading
+        )}
+      </View>
+      <Text
+        numberOfLines={1}
+        style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: sizes(theme).sm, fontWeight: "500" }}
+      >
+        {value}
+      </Text>
+      <Icon name="ChevronDown" size={13} color={theme.colors.foregroundMuted} />
+    </Pressable>
   );
 }
 
@@ -852,16 +992,14 @@ export function PriorityBadge({
   theme,
   priority,
   label,
-  iconOnly = false,
 }: {
   theme: PluginTheme;
   priority: number;
   label: string;
-  iconOnly?: boolean;
 }) {
   if (priority === 0) return null;
   const urgent = priority === 1;
-  const color = urgent ? theme.colors.statusDanger : theme.colors.foregroundMuted;
+  const color = toneColor(theme, urgent ? "danger" : priority === 2 ? "warning" : "muted");
   const filled = PRIORITY_BARS[priority] ?? 0;
   return (
     <View accessible accessibilityLabel={`Priority: ${label}`} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
@@ -882,9 +1020,7 @@ export function PriorityBadge({
           ))}
         </View>
       )}
-      {iconOnly ? null : (
-        <Text style={{ color, fontSize: sizes(theme).xs, fontWeight: urgent ? "600" : "400" }}>{label}</Text>
-      )}
+      <Text style={{ color, fontSize: sizes(theme).sm, fontWeight: "500" }}>{label}</Text>
     </View>
   );
 }
@@ -914,34 +1050,6 @@ export function LabelPills({
   );
 }
 
-function MetaText({
-  theme,
-  icon,
-  text,
-  label,
-  tone = "muted",
-}: {
-  theme: PluginTheme;
-  icon?: string;
-  text: string;
-  label?: string;
-  tone?: Tone;
-}) {
-  const color = toneColor(theme, tone);
-  return (
-    <View
-      accessible
-      accessibilityLabel={label ?? text}
-      style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 4 }}
-    >
-      {icon === undefined ? null : <Icon name={icon} size={12} color={color} />}
-      <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: sizes(theme).xs }}>
-        {text}
-      </Text>
-    </View>
-  );
-}
-
 export function DueDate({
   theme,
   issue,
@@ -954,12 +1062,12 @@ export function DueDate({
   // A finished issue is no longer late.
   const tone = isClosedState(issue.state.type) ? "muted" : dueDateTone(issue.dueDate);
   return (
-    <MetaText
+    <Badge
       theme={theme}
-      icon="Calendar"
-      text={text}
-      label={tone === "danger" ? `Overdue, was due ${text}` : `Due ${text}`}
+      label={text}
       tone={tone}
+      leading={<Icon name="Calendar" size={12} color={toneColor(theme, tone)} />}
+      accessibilityLabel={tone === "danger" ? `Overdue, was due ${text}` : `Due ${text}`}
     />
   );
 }
@@ -980,39 +1088,54 @@ export function IssueCard({
   onPress: () => void;
 }) {
   const sz = sizes(theme);
+  const { hovered, handlers } = useHover();
   const prs = issue.linkedPrs;
   const prText = prs.length === 1 && prs[0].number !== null ? `#${prs[0].number}` : String(prs.length);
-  const hasTags = issue.cycle !== null || issue.labels.length > 0;
-  const tags = (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-      {issue.cycle ? <Badge theme={theme} label={cycleLabel(issue.cycle)} /> : null}
-      <LabelPills theme={theme} labels={issue.labels} max={3} />
-    </View>
-  );
+  const assignee = issue.assignee?.displayName ?? "Unassigned";
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${issue.identifier}, ${issue.title}, ${issue.state.name}`}
+      accessibilityLabel={`${issue.identifier}, ${issue.title}, ${issue.state.name}, ${assignee}`}
       accessibilityState={{ selected }}
       onPress={onPress}
+      {...handlers}
       style={({ pressed }) => ({
         gap: 8,
         paddingHorizontal: 14,
         paddingVertical: 12,
         borderRadius: 10,
+        overflow: "hidden",
         borderWidth: 1,
-        borderColor: selected ? theme.colors.accent : theme.colors.border,
-        backgroundColor: selected || pressed ? theme.colors.surface2 : theme.colors.surface1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+        opacity: pressed ? 0.8 : 1,
       })}
     >
+      {selected ? (
+        <>
+          <Fill color={theme.colors.accent} opacity={0.1} />
+          <View
+            style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: 3, backgroundColor: theme.colors.accent }}
+          />
+        </>
+      ) : hovered ? (
+        <Fill color={theme.colors.foreground} opacity={0.03} />
+      ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        {showState ? <StateDot color={issue.state.color} type={issue.state.type} /> : null}
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs, fontVariant: ["tabular-nums"] }}>
+        {showState ? <StateDot color={issue.state.color} type={issue.state.type} size={11} /> : null}
+        <Text
+          style={{
+            color: theme.colors.foregroundMuted,
+            fontSize: sz.sm,
+            fontWeight: "500",
+            fontVariant: ["tabular-nums"],
+          }}
+        >
           {issue.identifier}
         </Text>
-        <PriorityBadge theme={theme} priority={issue.priority} label={issue.priorityLabel} iconOnly={!showState} />
+        <PriorityBadge theme={theme} priority={issue.priority} label={issue.priorityLabel} />
         <View style={{ flex: 1 }} />
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.xs }}>
+        <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
           {formatRelativeTime(issue.updatedAt)}
         </Text>
       </View>
@@ -1022,27 +1145,31 @@ export function IssueCard({
       >
         {issue.title}
       </Text>
-      {/* The wide list has room for one line. Narrow board columns read better with tags above the people. */}
-      <View style={showState ? { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 6 } : { gap: 8 }}>
-        {hasTags && !showState ? tags : null}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 20 }}>
-          <MetaText
-            theme={theme}
-            icon="CircleUser"
-            text={issue.assignee?.displayName ?? "Unassigned"}
-            label={issue.assignee ? `Assigned to ${issue.assignee.displayName}` : "Unassigned"}
-          />
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 12 }}>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           {prs.length > 0 ? (
-            <MetaText
+            <Badge
               theme={theme}
-              icon="GitPullRequest"
-              text={prText}
-              label={`${prs.length} linked pull ${prs.length === 1 ? "request" : "requests"}`}
+              label={prText}
+              leading={<Icon name="GitPullRequest" size={12} color={theme.colors.foregroundMuted} />}
             />
           ) : null}
+          {issue.cycle ? (
+            <Badge
+              theme={theme}
+              label={cycleLabel(issue.cycle)}
+              leading={<Icon name="Repeat" size={12} color={theme.colors.foregroundMuted} />}
+            />
+          ) : null}
+          <LabelPills theme={theme} labels={issue.labels} max={3} />
           <DueDate theme={theme} issue={issue} />
         </View>
-        {hasTags && showState ? tags : null}
+        <Text
+          numberOfLines={1}
+          style={{ maxWidth: 130, color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: 22 }}
+        >
+          {assignee}
+        </Text>
       </View>
     </Pressable>
   );
