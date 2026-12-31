@@ -608,7 +608,7 @@ export function RadioRow({
           marginTop: 2,
           alignItems: "center",
           justifyContent: "center",
-          borderColor: selected ? theme.colors.accent : extraColors(theme).foregroundFaint,
+          borderColor: selected ? theme.colors.accent : theme.colors.foregroundMuted,
           backgroundColor: selected ? theme.colors.accent : "transparent",
         }}
       >
