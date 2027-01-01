@@ -1,7 +1,7 @@
 import { FlatList, Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type FlatList as NativeFlatList, PixelRatio, Pressable, Text, View } from "react-native";
-import type { DiffLine, LineSide } from "../shared/contracts.js";
+import type { DiffFile, DiffLine, LineSide } from "../shared/contracts.js";
 import { codeInset, DiffRow, type RowHandlers } from "./diff-row.js";
 import { diffLineAddress, findLineKey, type FindLineLookup, type LineFindRange } from "./models/find.js";
 import { createHeightIndex, type RowMetrics } from "./models/layout.js";
@@ -9,6 +9,7 @@ import { type DocumentRow, fileHeaderIndices } from "./models/rows.js";
 import type { Selection } from "./models/selection.js";
 import { FILE_STATUS, InlineNotice, LineStats, StatusBadge, useTouchTargets } from "./parts.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
+import { contextMenuProps } from "./web.js";
 
 export type JumpTarget = { path: string } | { threadId: string } | { path: string; side: LineSide; line: number };
 
@@ -23,8 +24,10 @@ export interface DiffViewerProps {
   theme: PluginTheme;
   footer: ReactNode;
   bottomInset: number;
+  contextMenuPath?: string | null;
   onJumped(): void;
   onToggleFile(path: string, collapsed: boolean): void;
+  onFileContextMenu?(file: DiffFile, point: { x: number; y: number }): void;
   renderComposer(): ReactNode;
   renderThread(threadId: string): ReactNode;
 }
@@ -92,8 +95,10 @@ export function DiffViewer({
   theme,
   footer,
   bottomInset,
+  contextMenuPath,
   onJumped,
   onToggleFile,
+  onFileContextMenu,
   renderComposer,
   renderThread,
 }: DiffViewerProps) {
@@ -164,7 +169,18 @@ export function DiffViewer({
   const renderRow = (row: DocumentRow): ReactNode => {
     switch (row.kind) {
       case "file-header":
-        return <FileHeader row={row} height={headerHeight} narrow={narrow} theme={theme} onToggle={toggleFile} />;
+        return (
+          <FileHeader
+            row={row}
+            height={headerHeight}
+            narrow={narrow}
+            touch={touch}
+            menuActive={row.file.path === contextMenuPath}
+            theme={theme}
+            onToggle={toggleFile}
+            onContextMenu={onFileContextMenu}
+          />
+        );
       case "file-notice":
         return (
           <View style={{ padding: 8 }}>
@@ -268,33 +284,45 @@ function FileHeader({
   row,
   height,
   narrow,
+  touch,
+  menuActive,
   theme,
   onToggle,
+  onContextMenu,
 }: {
   row: Extract<DocumentRow, { kind: "file-header" }>;
   height: number;
   narrow: boolean;
+  touch: boolean;
+  menuActive: boolean;
   theme: PluginTheme;
   onToggle(path: string, collapsed: boolean): void;
+  onContextMenu?(file: DiffFile, point: { x: number; y: number }): void;
 }) {
   const p = palette(theme);
   const { file, collapsed } = row;
   const status = FILE_STATUS[file.status];
   const slash = file.path.lastIndexOf("/");
   const from = file.oldPath === null ? "" : `  ← ${file.oldPath}`;
+  const webMenuProps = useMemo(
+    () => (onContextMenu ? contextMenuProps((point) => onContextMenu(file, point)) : {}),
+    [file, onContextMenu],
+  );
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${collapsed ? "Expand" : "Collapse"} ${file.path}`}
       accessibilityState={{ expanded: !collapsed }}
       onPress={() => onToggle(file.path, !collapsed)}
+      onLongPress={touch && onContextMenu ? () => onContextMenu(file, { x: 0, y: 0 }) : undefined}
+      {...webMenuProps}
       style={{
         minHeight: height,
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
         paddingHorizontal: 8,
-        backgroundColor: p.surface1,
+        backgroundColor: menuActive ? p.surface2 : p.surface1,
         borderBottomWidth: 1,
         borderBottomColor: p.border,
       }}

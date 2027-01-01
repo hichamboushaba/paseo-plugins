@@ -7,6 +7,7 @@ Versions match the npm package and the `changes-plus/v<version>` tags.
 ### Added
 
 - Resizable file sidebar on desktop and web (both docked and overlay modes, 180–640px, double-click or keyboard reset, persisted in tab state and `localStorage`), plus full-path hover tooltips on file and folder rows.
+- Right-click (desktop) and long-press (touch) file context menu on diff file headers and sidebar file rows with **Open file**, **Open to the side**, **Reveal in Files**, **Copy path**, and **Copy relative path** (matching Paseo's native Changes file menu).
 - Model and thinking-level chips (with provider icons) in the thread composer and headers, with new threads inheriting the selected main chat's thinking level.
 - Collapsible thinking traces for reasoning entries, grouped and expandable tool-call cards with detailed command/output/diff/error drawers, inline timeline error and notice cards, animated loading indicators, a **Copy** button on completed assistant replies, and a one-click **Full chat** header button.
 

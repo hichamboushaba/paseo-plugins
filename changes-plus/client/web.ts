@@ -6,6 +6,9 @@ interface WebEventLike {
   button?: number;
   buttons?: number;
   clientX?: number;
+  clientY?: number;
+  pageX?: number;
+  pageY?: number;
   pointerId?: number;
   shiftKey?: boolean;
   altKey?: boolean;
@@ -277,6 +280,36 @@ export function hoverProps(onEnter: () => void, onLeave: () => void): Record<str
       onEnter();
     },
     onPointerLeave: onLeave,
+  };
+}
+
+export function contextMenuProps(onOpen: (point: { x: number; y: number }) => void): Record<string, unknown> {
+  if (!IS_WEB) return {};
+  return {
+    onContextMenu: (event: WebEventLike) => {
+      const native = event.nativeEvent ?? event;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      native.preventDefault?.();
+      native.stopPropagation?.();
+      const x = native.clientX ?? event.clientX ?? native.pageX ?? event.pageX ?? 0;
+      const y = native.clientY ?? event.clientY ?? native.pageY ?? event.pageY ?? 0;
+      onOpen({ x, y });
+    },
+  };
+}
+
+export function contextMenuBackdropProps(onClose: () => void): Record<string, unknown> {
+  if (!IS_WEB) return {};
+  return {
+    onContextMenu: (event: WebEventLike) => {
+      const native = event.nativeEvent ?? event;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      native.preventDefault?.();
+      native.stopPropagation?.();
+      onClose();
+    },
   };
 }
 

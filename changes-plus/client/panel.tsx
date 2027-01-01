@@ -9,7 +9,7 @@ import {
   useWorkspace,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { Icon, Loading, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, Loading, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, type TextInput, View } from "react-native";
@@ -29,8 +29,10 @@ import { CommitBanner } from "./commit-message.js";
 import { Composer } from "./composer.js";
 import type { RowHandlers } from "./diff-row.js";
 import { DiffViewer, type JumpTarget } from "./diff-viewer.js";
+import { FileContextMenu, type FileContextMenuTarget } from "./file-context-menu.js";
 import { FileTree } from "./file-tree.js";
 import { FindBar } from "./find-bar.js";
+import { buildFileMenuItems, type FileMenuActionId, resolveDiffFilePaths } from "./models/file-actions.js";
 import { findDiffMatches, type FindMatch, groupMatchesByLine, withActiveFindMatch } from "./models/find.js";
 import { defaultCollapsedFiles, filterFilesByFolder } from "./models/format.js";
 import { resolveFallbackAgentModel } from "./models/model-label.js";
@@ -138,6 +140,7 @@ export function ChangesPlusPanel({
   const client = useQueryClient();
   const listThreads = useRpc(listThreadsRpc);
   const workspace = useWorkspace(workspaceId);
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
   const isFocusedTab = useWorkspaceLayout(workspaceId, (l) => l.focusedTabId === tab.id);
   const rootRef = useRef<View | null>(null);
 
@@ -168,6 +171,7 @@ export function ChangesPlusPanel({
   const [threadSheetId, setThreadSheetId] = useState<string | null>(null);
   const [fullChatId, setFullChatId] = useState<string | null>(null);
   const [sendTarget, setSendTarget] = useState<SendTarget | null>(null);
+  const [fileMenu, setFileMenu] = useState<FileContextMenuTarget | null>(null);
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [jump, setJump] = useState<{ target: JumpTarget; scopeKey: string } | null>(null);
   const focusRequest = useRef(false);
@@ -272,6 +276,124 @@ export function ChangesPlusPanel({
     const folded = state.collapsedFolders;
     patch({ collapsedFolders: folded.includes(path) ? folded.filter((item) => item !== path) : [...folded, path] });
   };
+
+  const openFileMenuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (openFileMenuTimerRef.current !== null) clearTimeout(openFileMenuTimerRef.current);
+    },
+    [],
+  );
+  useEffect(() => setFileMenu(null), [scopeKey]);
+
+  const openFileContextMenu = useCallback(
+    (file: DiffFile, point: { x: number; y: number }) => {
+      if (openFileMenuTimerRef.current !== null) {
+        clearTimeout(openFileMenuTimerRef.current);
+        openFileMenuTimerRef.current = null;
+      }
+      if (compact && filesOverlayOpen) {
+        setFilesOverlayOpen(false);
+        if (Platform.OS === "ios") {
+          openFileMenuTimerRef.current = setTimeout(() => {
+            openFileMenuTimerRef.current = null;
+            setFileMenu({ file, x: point.x, y: point.y });
+          }, 250);
+          return;
+        }
+      }
+      setFileMenu({ file, x: point.x, y: point.y });
+    },
+    [compact, filesOverlayOpen],
+  );
+
+  const fileMenuPaths = useMemo(
+    () =>
+      fileMenu === null
+        ? null
+        : resolveDiffFilePaths({
+            filePath: fileMenu.file.path,
+            repoRoot: diff.repoRoot,
+            workspaceDirectory: workspace?.directory ?? null,
+          }),
+    [fileMenu, diff.repoRoot, workspace?.directory],
+  );
+
+  const fileMenuItems = useMemo(
+    () =>
+      fileMenu === null || fileMenuPaths === null
+        ? []
+        : buildFileMenuItems({
+            file: fileMenu.file,
+            paths: fileMenuPaths,
+            canOpenToSide: !compact,
+          }),
+    [fileMenu, fileMenuPaths, compact],
+  );
+
+  const handleFileMenuAction = useCallback(
+    (action: FileMenuActionId) => {
+      const paths = fileMenuPaths;
+      setFileMenu(null);
+      if (paths === null) return;
+      switch (action) {
+        case "open-file": {
+          setFilesOverlayOpen(false);
+          try {
+            workspaceLayout.open({ panelId: "paseo/file", params: { path: paths.openPath } });
+          } catch (error) {
+            toast.error(`Could not open file: ${errorText(error)}`);
+          }
+          return;
+        }
+        case "open-to-side": {
+          setFilesOverlayOpen(false);
+          try {
+            const opened = workspaceLayout.open(
+              { panelId: "paseo/file", params: { path: paths.openPath } },
+              { placement: { type: "beside" } },
+            );
+            const selfPaneId = workspaceLayout.get().tabs.find((entry) => entry.id === tab.id)?.paneId ?? null;
+            if (selfPaneId !== null && opened.paneId === selfPaneId) {
+              workspaceLayout.move(opened.tabId, { type: "beside" });
+              workspaceLayout.focus(opened.tabId);
+            }
+          } catch (error) {
+            toast.error(`Could not open file to the side: ${errorText(error)}`);
+          }
+          return;
+        }
+        case "reveal-in-files": {
+          if (paths.revealPath === null) return;
+          setFilesOverlayOpen(false);
+          try {
+            workspaceLayout.open(
+              { panelId: "paseo/files", params: { reveal: paths.revealPath } },
+              { placement: { type: "explorer" } },
+            );
+            workspaceLayout.explorer.show();
+          } catch (error) {
+            toast.error(`Could not reveal file: ${errorText(error)}`);
+          }
+          return;
+        }
+        case "copy-path": {
+          if (paths.absolutePath === null) return;
+          void copyText(paths.absolutePath)
+            .then(() => toast.show("Path copied", { variant: "success" }))
+            .catch((error) => toast.error(`Could not copy path: ${errorText(error)}`));
+          return;
+        }
+        case "copy-relative-path": {
+          void copyText(paths.relativePath)
+            .then(() => toast.show("Relative path copied", { variant: "success" }))
+            .catch((error) => toast.error(`Could not copy path: ${errorText(error)}`));
+          return;
+        }
+      }
+    },
+    [fileMenuPaths, tab.id, toast, workspaceLayout],
+  );
 
   // Threads
   const placedThreads = useMemo(() => {
@@ -493,7 +615,8 @@ export function ChangesPlusPanel({
       commenting.sheetOpen ||
       threadSheetId !== null ||
       fullChatId !== null ||
-      sendTarget !== null,
+      sendTarget !== null ||
+      fileMenu !== null,
     open: openFind,
     step: stepFind,
     close: closeFind,
@@ -689,10 +812,12 @@ export function ChangesPlusPanel({
       folderFilter={folderFilter}
       collapsedFolders={state.collapsedFolders}
       flat={state.flatTree}
+      contextMenuPath={fileMenu?.file.path ?? null}
       onFlatChange={(flatTree) => patch({ flatTree })}
       onToggleFolder={toggleFolder}
       onFilterFolder={(path) => patch({ folderFilter: path })}
       onSelectFile={selectFile}
+      onFileContextMenu={openFileContextMenu}
       theme={theme}
     />
   );
@@ -736,6 +861,7 @@ export function ChangesPlusPanel({
         handlers={rowHandlers}
         theme={theme}
         bottomInset={selectionBarShown ? 80 : 24}
+        contextMenuPath={fileMenu?.file.path ?? null}
         footer={
           hiddenFileCount === 0 ? null : (
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, padding: 16 }}>
@@ -748,6 +874,7 @@ export function ChangesPlusPanel({
         }
         onJumped={() => setJump(null)}
         onToggleFile={(path, collapsed) => setFilesCollapsed([path], collapsed)}
+        onFileContextMenu={openFileContextMenu}
         renderComposer={() => renderComposer(false)}
         renderThread={renderThread}
       />
@@ -984,6 +1111,14 @@ export function ChangesPlusPanel({
           stopCommenting();
           setComposerDraft("");
         }}
+      />
+      <FileContextMenu
+        target={fileMenu}
+        items={fileMenuItems}
+        compact={compact}
+        theme={theme}
+        onSelect={handleFileMenuAction}
+        onClose={() => setFileMenu(null)}
       />
     </View>
   );

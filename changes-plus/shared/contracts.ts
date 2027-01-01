@@ -50,6 +50,7 @@ export type CommitSummary = z.infer<typeof commitSchema>;
 
 export const diffResultSchema = z.object({
   notice: z.string().nullable(),
+  repoRoot: z.string().nullable().optional(),
   branch: z.string().nullable(),
   baseBranch: z.string().nullable(),
   baseLabel: z.string().nullable(),

@@ -5,7 +5,7 @@ import type { DiffFile } from "../shared/contracts.js";
 import { buildTree, type FileNode, flattenTree, type FolderNode, type TreeRow } from "./models/tree.js";
 import { FILE_STATUS, IconButton, LineStats, toneColors, useTouchTargets } from "./parts.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
-import { setElementTitle } from "./web.js";
+import { contextMenuProps, setElementTitle } from "./web.js";
 
 const NONE_COLLAPSED: ReadonlySet<string> = new Set();
 const INDENT = 12;
@@ -16,10 +16,12 @@ export function FileTree({
   folderFilter,
   collapsedFolders,
   flat,
+  contextMenuPath,
   onFlatChange,
   onToggleFolder,
   onFilterFolder,
   onSelectFile,
+  onFileContextMenu,
   theme,
 }: {
   files: DiffFile[];
@@ -27,10 +29,12 @@ export function FileTree({
   folderFilter: string | null;
   collapsedFolders: readonly string[];
   flat: boolean;
+  contextMenuPath?: string | null;
   onFlatChange(flat: boolean): void;
   onToggleFolder(path: string): void;
   onFilterFolder(path: string | null): void;
   onSelectFile(path: string): void;
+  onFileContextMenu?(file: DiffFile, point: { x: number; y: number }): void;
   theme: PluginTheme;
 }) {
   const p = palette(theme);
@@ -72,9 +76,11 @@ export function FileTree({
         depth={item.depth}
         flat={flat}
         dimmed={hidden}
+        menuActive={item.node.path === contextMenuPath}
         touch={touch}
         theme={theme}
         onPress={() => onSelectFile(item.node.path)}
+        onContextMenu={onFileContextMenu}
       />
     );
   };
@@ -115,7 +121,7 @@ export function FileTree({
         style={{ flex: 1, minHeight: 0 }}
         contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 8 }}
         data={rows}
-        extraData={folderFilter}
+        extraData={`${folderFilter ?? ""}\0${contextMenuPath ?? ""}`}
         keyExtractor={(row: TreeRow) => row.key}
         renderItem={renderRow}
         keyboardShouldPersistTaps="handled"
@@ -207,17 +213,21 @@ function FileRow({
   depth,
   flat,
   dimmed,
+  menuActive,
   touch,
   theme,
   onPress,
+  onContextMenu,
 }: {
   node: FileNode;
   depth: number;
   flat: boolean;
   dimmed: boolean;
+  menuActive: boolean;
   touch: boolean;
   theme: PluginTheme;
   onPress(): void;
+  onContextMenu?(file: DiffFile, point: { x: number; y: number }): void;
 }) {
   const p = palette(theme);
   const { file } = node;
@@ -225,6 +235,10 @@ function FileRow({
   const baseName = node.path.slice(node.path.lastIndexOf("/") + 1);
   const tooltip = file.oldPath === null ? node.path : `${node.path} ← ${file.oldPath}`;
   const attachTitle = useCallback((el: View | null) => setElementTitle(el, tooltip), [tooltip]);
+  const webMenuProps = useMemo(
+    () => (onContextMenu ? contextMenuProps((point) => onContextMenu(file, point)) : {}),
+    [file, onContextMenu],
+  );
   return (
     <Pressable
       ref={attachTitle}
@@ -235,6 +249,8 @@ function FileRow({
           : `${node.path}, renamed from ${file.oldPath}`
       }
       onPress={onPress}
+      onLongPress={touch && onContextMenu ? () => onContextMenu(file, { x: 0, y: 0 }) : undefined}
+      {...webMenuProps}
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
@@ -243,7 +259,7 @@ function FileRow({
         paddingLeft: depth * INDENT + (flat ? 6 : touch ? 40 : 22),
         paddingRight: 8,
         borderRadius: 6,
-        backgroundColor: pressed ? p.surface2 : "transparent",
+        backgroundColor: menuActive || pressed ? p.surface2 : "transparent",
         opacity: dimmed ? 0.5 : 1,
       })}
     >

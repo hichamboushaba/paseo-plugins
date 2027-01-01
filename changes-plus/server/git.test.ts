@@ -225,6 +225,7 @@ describe("getDiff files", () => {
     const app = path.join(dir, "app");
     assert.equal((await findRepo(app))?.root, dir);
     const result = await getDiff(app, null, { kind: "uncommitted" });
+    assert.equal(result.repoRoot, dir);
     assert.deepEqual(result.files.map((file) => file.path), ["app/src.txt"]);
   });
 
