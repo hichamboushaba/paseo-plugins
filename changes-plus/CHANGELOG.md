@@ -2,6 +2,12 @@
 
 Versions match the npm package and the `changes-plus/v<version>` tags.
 
+## Unreleased
+
+### Fixed
+
+- Installing from the Paseo marketplace no longer fails with `Could not resolve type dependency "@getpaseo/client"`.
+
 ## 0.1.0 - 2026-12-31
 
 ### Added

@@ -1,6 +1,6 @@
-import type { PaseoApi } from "@getpaseo/client";
 import { defineAgentTool, type AgentToolDefinition } from "@getpaseo/plugin/server";
 import { z } from "zod";
+import type { PaseoApi } from "./paseo.js";
 import type { StoredThread } from "./store.js";
 
 export interface TextAttachment {

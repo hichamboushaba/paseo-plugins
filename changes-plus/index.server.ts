@@ -1,6 +1,6 @@
-import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { expandContext, fingerprint, getDiff } from "./server/git.js";
+import type { PaseoApi } from "./server/paseo.js";
 import { openStore } from "./server/store.js";
 import { registerThreads } from "./server/threads.js";
 import { createWatcher } from "./server/watch.js";

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { PaseoAgent, PaseoAgentListOptions, PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { formatLines, scopeLabel } from "../shared/anchor.js";
 import {
@@ -18,6 +17,7 @@ import { decidePermission, pickLaunch } from "./agent-config.js";
 import { countTurnsBehind, createSearchTool, readContext, readUpdates, type TextAttachment } from "./context.js";
 import { captureBaseline, finishEdit, undoBlocked, undoEdit, type Baseline, type EditRecord } from "./edits.js";
 import { findRepo } from "./git.js";
+import type { PaseoAgent, PaseoAgentListOptions, PaseoApi } from "./paseo.js";
 import type { Store, StoredThread } from "./store.js";
 import type { Watcher } from "./watch.js";
 
