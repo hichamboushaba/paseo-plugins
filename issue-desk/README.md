@@ -6,7 +6,7 @@ See the [changelog](https://github.com/hichamboushaba/paseo-plugins/blob/main/is
 
 Requires Paseo `>=0.23.0` and either a Linear API key or GitHub authentication (`gh` CLI login or personal access token).
 
-![Issue Desk in Paseo, with a filtered issue list beside the selected issue](images/browse-issues.png)
+![Issue Desk in Paseo with Linear selected in the Linear and GitHub switcher, and a filtered issue list beside the selected issue](images/browse-issues.png)
 
 ## Install
 
@@ -53,7 +53,7 @@ Manage connections and add extra GitHub repositories under **Settings → Plugin
 - **GitHub** automatically discovers repositories from your Paseo projects' `origin` remotes (following renames and routing forks with issues disabled to their parent) plus any extra repositories configured in settings. Filter by repository, milestone, and label, or search by `owner/repo#123`, `#123` (when a repository is selected), or a pasted GitHub issue URL.
 - The issue page shows the description, pull requests, parent, sub-issues, relations (including GitHub `Blocks` / `Blocked by`), and comments. You can change status, edit assignees (including multiple assignees on GitHub), and post comments.
 
-![The board on desktop, and the label filter on a phone](images/board-and-filters.png)
+![The Linear board on desktop, and GitHub issues from several repositories on a phone](images/board-and-filters.png)
 
 The Command Center also has **Open Issue Desk**.
 
@@ -61,14 +61,14 @@ The Command Center also has **Open Issue Desk**.
 
 **Implement** and **Review** open the same launch form.
 
-![The launch form, with the repository matched from the linked pull request](images/launch-agent.png)
+![The launch form for a GitHub issue, with the project matched from the issue's repository](images/launch-agent.png)
 
 **Repository.** Matching rules, instructions, the base branch, and the agent profile are configured per repository in **Settings → Plugins → Issue Desk → Repositories** and shared across Linear and GitHub:
 
 - **GitHub**: linked pull request → explicit GitHub repository rule → issue's repository (following renames/forks) → last project used → asks you to choose when nothing matches.
 - **Linear**: linked pull request → label rule → Linear project rule → team key rule → matching Paseo project name → last project used → first project.
 
-![The settings of one repository, with its instructions and matching rules](images/settings-repos.png)
+![The settings of one repository, with its instructions and its GitHub and Linear matching rules](images/settings-repos.png)
 
 **Workspace and branch.** For a new worktree, **Implement** checks out the issue's branch (or linked GitHub branch) when it already exists and otherwise creates it. **Review** checks out the linked pull request when there is one. You can also use an open workspace or the project folder.
 
