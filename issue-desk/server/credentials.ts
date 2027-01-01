@@ -30,12 +30,36 @@ function envWithCommonPaths(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, PATH: [...parts, ...missing].join(path.delimiter) };
 }
 
+function formatKeyHint(apiKey: string): string {
+  return apiKey.length > 8 ? `…${apiKey.slice(-4)}` : "…";
+}
+
+function resolveEnvToken(env: NodeJS.ProcessEnv, envVars: readonly string[]): ResolvedCredential | null {
+  for (const name of envVars) {
+    const fromEnv = env[name]?.trim();
+    if (fromEnv) return { apiKey: fromEnv, source: "environment" };
+  }
+  return null;
+}
+
+function createWriteQueue(): <T>(task: () => Promise<T>) => Promise<T> {
+  let queue: Promise<void> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const run = queue.then(task);
+    queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+}
+
 /** Keeps an API key on the daemon only. Saved keys win over configured env vars. */
 export class CredentialStore {
   private readonly file: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly envVars: readonly string[];
-  private queue: Promise<void> = Promise.resolve();
+  private readonly enqueue = createWriteQueue();
 
   constructor(options: { file: string; envVars?: readonly string[]; env?: NodeJS.ProcessEnv }) {
     this.env = options.env ?? process.env;
@@ -46,11 +70,7 @@ export class CredentialStore {
   async resolve(): Promise<ResolvedCredential | null> {
     const saved = await this.readSaved();
     if (saved) return { apiKey: saved, source: "saved" };
-    for (const name of this.envVars) {
-      const fromEnv = this.env[name]?.trim();
-      if (fromEnv) return { apiKey: fromEnv, source: "environment" };
-    }
-    return null;
+    return resolveEnvToken(this.env, this.envVars);
   }
 
   save(apiKey: string): Promise<void> {
@@ -65,7 +85,7 @@ export class CredentialStore {
   }
 
   keyHint(apiKey: string): string {
-    return apiKey.length > 8 ? `…${apiKey.slice(-4)}` : "…";
+    return formatKeyHint(apiKey);
   }
 
   private async readSaved(): Promise<string | null> {
@@ -73,15 +93,6 @@ export class CredentialStore {
     if (!json) return null;
     const parsed = storedSchema.safeParse(json);
     return parsed.success ? parsed.data.apiKey : null;
-  }
-
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(task);
-    this.queue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
   }
 }
 
@@ -106,7 +117,7 @@ export class GitHubCredentialStore {
   private readonly env: NodeJS.ProcessEnv;
   private readonly runGh: RunGhCommand;
   private readonly now: () => number;
-  private writeQueue: Promise<void> = Promise.resolve();
+  private readonly enqueueWrite = createWriteQueue();
   private ghInFlight: Promise<string | null> | null = null;
   private ghCache: { token: string; expiresAt: number } | null = null;
 
@@ -125,10 +136,8 @@ export class GitHubCredentialStore {
   async resolve(options: { bypassCliCache?: boolean } = {}): Promise<ResolvedCredential | null> {
     const stored = await this.readStored();
     if (stored?.apiKey) return { apiKey: stored.apiKey, source: "saved" };
-    for (const name of ["GH_TOKEN", "GITHUB_TOKEN"]) {
-      const fromEnv = this.env[name]?.trim();
-      if (fromEnv) return { apiKey: fromEnv, source: "environment" };
-    }
+    const fromEnv = resolveEnvToken(this.env, ["GH_TOKEN", "GITHUB_TOKEN"]);
+    if (fromEnv) return fromEnv;
     if (stored?.ghCliEnabled) {
       const token = await this.readGhToken(options.bypassCliCache ?? false);
       if (token) return { apiKey: token, source: "cli" };
@@ -190,7 +199,7 @@ export class GitHubCredentialStore {
   }
 
   keyHint(apiKey: string): string {
-    return apiKey.length > 8 ? `…${apiKey.slice(-4)}` : "…";
+    return formatKeyHint(apiKey);
   }
 
   private async readGhToken(bypassCache: boolean, timeout = GH_TOKEN_TIMEOUT_MS): Promise<string | null> {
@@ -226,15 +235,6 @@ export class GitHubCredentialStore {
     if (!json) return null;
     const parsed = githubStoredSchema.safeParse(json);
     return parsed.success ? parsed.data : null;
-  }
-
-  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.writeQueue.then(task);
-    this.writeQueue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
   }
 }
 

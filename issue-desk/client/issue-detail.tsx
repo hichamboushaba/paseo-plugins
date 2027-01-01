@@ -1,7 +1,7 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useContext, useMemo, useRef, useState } from "react";
 import { type DimensionValue, Text, View } from "react-native";
 import { PROVIDER_META } from "../shared/providers.js";
 import { addCommentRpc } from "../shared/rpc.js";
@@ -9,7 +9,6 @@ import {
   isClosedState,
   type IssueComment,
   type IssueDetail,
-  type IssuePerson,
   type IssueRef,
   type LaunchAction,
   type LinkedPr,
@@ -19,6 +18,7 @@ import {
   issueDetailKey,
   useCatalog,
   useContainerFacets,
+  useDebounced,
   useIssueDetail,
   useSearchMembers,
   useUpdateIssue,
@@ -28,6 +28,7 @@ import {
   errorMessage,
   formatAssigneesDetail,
   formatRelativeTime,
+  mergeById,
   relationLabel,
   type Tone,
   UNASSIGNED,
@@ -56,15 +57,6 @@ import {
   StateDot,
   ValueButton,
 } from "./ui.js";
-
-function useDebounced(value: string, delay: number): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return settled;
-}
 
 /** The rest of a picker whose options come from the issue's team or repository. */
 function FacetsStatus({
@@ -95,11 +87,12 @@ function StatusControl({
   provider: ProviderId;
   issue: IssueDetail;
 }) {
+  const staticStates = PROVIDER_META[provider].staticStates;
   const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
-  const facets = useContainerFacets(provider, issue.canChangeState ? issue.container.id : null);
+  const facets = useContainerFacets(provider, issue.canChangeState && !staticStates ? issue.container.id : null);
   const update = useUpdateIssue(provider);
-  const states = facets.data?.states ?? [issue.state];
+  const states = staticStates ?? facets.data?.states ?? [issue.state];
 
   if (!issue.canChangeState) {
     return (
@@ -134,7 +127,7 @@ function StatusControl({
           label: state.name,
           leading: <StateDot color={state.color} type={state.type} />,
         }))}
-        status={facets.data ? undefined : <FacetsStatus theme={theme} facets={facets} what="statuses" />}
+        status={staticStates || facets.data ? undefined : <FacetsStatus theme={theme} facets={facets} what="statuses" />}
         anchorRef={anchorRef}
         onClose={() => setOpen(false)}
         onChange={(stateId) => {
@@ -166,12 +159,10 @@ function AssigneeControl({
   const update = useUpdateIssue(provider);
 
   const currentIds = issue.assignees.map((person) => person.id);
-  const mergedMembers = useMemo(() => {
-    const byId = new Map<string, IssuePerson>();
-    for (const member of facets.data?.members ?? []) byId.set(member.id, member);
-    for (const member of searchedMembers.data ?? []) byId.set(member.id, member);
-    return [...byId.values()];
-  }, [facets.data?.members, searchedMembers.data]);
+  const mergedMembers = useMemo(
+    () => mergeById(facets.data?.members ?? [], searchedMembers.data ?? []),
+    [facets.data?.members, searchedMembers.data],
+  );
 
   const summary = formatAssigneesDetail(issue.assignees);
   const viewerAssigned = viewer !== null && currentIds.includes(viewer.id);
@@ -205,7 +196,7 @@ function AssigneeControl({
   };
 
   const pickerStatus = !facets.data ? (
-    <FacetsStatus theme={theme} facets={facets} what={provider === "github" ? "assignable users" : "team members"} />
+    <FacetsStatus theme={theme} facets={facets} what={meta.membersLabel} />
   ) : searchedMembers.isFetching ? (
     <InlineLoading theme={theme} label="Searching users" />
   ) : hasMoreMembers && memberQuery.trim() === "" ? (

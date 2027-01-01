@@ -1,6 +1,8 @@
 import { usePaseo, useProjects, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { type InfiniteData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { PROVIDER_META } from "../shared/providers.js";
 import {
   clearApiKeyRpc,
   connectionStatusRpc,
@@ -40,7 +42,6 @@ export function containerFacetsKey(provider: ProviderId, containerId: string | n
 }
 
 const DEFAULT_SETTINGS: IssueDeskSettings = issueDeskSettings.schema.parse({});
-const GITHUB_SEARCH_LAG_MS = 2_500;
 
 export interface IssueDeskSettingsHandle {
   loading: boolean;
@@ -218,8 +219,9 @@ export function useUpdateIssue(provider: ProviderId) {
       });
 
       const refreshLists = () => void queryClient.invalidateQueries({ queryKey: issuesKey(provider) });
-      if (provider === "github") {
-        setTimeout(refreshLists, GITHUB_SEARCH_LAG_MS);
+      const refreshDelayMs = PROVIDER_META[provider].listRefreshDelayMs;
+      if (refreshDelayMs > 0) {
+        setTimeout(refreshLists, refreshDelayMs);
       } else {
         refreshLists();
       }
@@ -256,4 +258,13 @@ export function useAgentProfiles() {
     queryKey: [ROOT_KEY, "agent-profiles"],
     queryFn: async () => (await paseo.config.get()).config.agentProfiles ?? [],
   });
+}
+
+export function useDebounced(value: string, delay: number): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
 }

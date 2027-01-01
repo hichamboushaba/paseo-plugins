@@ -17,7 +17,7 @@ import type {
 } from "../shared/types.js";
 import { CLOSED_STATE_TYPES, isClosedState, normalizeStateType, STATE_TYPE_ORDER } from "../shared/types.js";
 import { sortIssues } from "../shared/sort.js";
-import type { IssueListFilters, IssueUpdateInput, IssueUpdateResult } from "./providers/types.js";
+import { timeoutSignal, type IssueListFilters, type IssueUpdateInput, type IssueUpdateResult } from "./providers/types.js";
 
 const LINEAR_ENDPOINT = "https://api.linear.app/graphql";
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -27,10 +27,6 @@ const CATALOG_TEAM_PAGE_SIZE = 100;
 const CATALOG_TEAM_MAX_PAGES = 20;
 const CATALOG_LABEL_PAGE_SIZE = 250;
 const CATALOG_LABEL_MAX_PAGES = 12;
-
-// @types/node 22 does not declare AbortSignal.timeout under this tsconfig's lib, but Node 22 provides it.
-const timeoutSignal = (ms: number): AbortSignal =>
-  (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(ms);
 
 export interface LinearOptions {
   fetch?: typeof fetch;

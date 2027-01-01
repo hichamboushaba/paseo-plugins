@@ -13,6 +13,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import { PROVIDER_META } from "../shared/providers.js";
 import { type IssueLabel, type IssueStateType, type IssueSummary, isClosedState } from "../shared/types.js";
 import {
   dueDateTone,
@@ -1687,11 +1688,7 @@ export const IssueCard = memo(function IssueCard({
         >
           {prs.length > 0 ? <Fact theme={theme} icon="GitPullRequest" label={prText} /> : null}
           {issue.period ? (
-            <Fact
-              theme={theme}
-              icon={issue.provider === "github" ? "Milestone" : "Repeat"}
-              label={issue.period.label}
-            />
+            <Fact theme={theme} icon={PROVIDER_META[issue.provider].periodIcon} label={issue.period.label} />
           ) : null}
           <DueDate theme={theme} issue={issue} />
           <LabelPills theme={theme} labels={issue.labels} max={3} />

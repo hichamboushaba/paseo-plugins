@@ -69,3 +69,8 @@ export interface IssueProvider {
   updateIssue(input: IssueUpdateInput, ctx: ProviderRequestContext): Promise<IssueUpdateResult>;
   searchMembers?(containerId: string, query: string, ctx: ProviderRequestContext): Promise<IssuePerson[]>;
 }
+
+// @types/node 22 does not declare AbortSignal.timeout under this tsconfig's lib, but Node 22 provides it.
+export function timeoutSignal(ms: number): AbortSignal {
+  return (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(ms);
+}

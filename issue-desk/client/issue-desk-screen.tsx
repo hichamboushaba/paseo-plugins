@@ -28,12 +28,13 @@ import {
   useCatalog,
   useConnectionStatus,
   useContainerFacets,
+  useDebounced,
   useEnableGhCli,
   useIssueDeskSettings,
   type IssueDeskSettingsHandle,
   useSaveApiKey,
 } from "./data.js";
-import { dedupeCatalogLabels, errorMessage, filtersForContainer, pickActiveProvider } from "./helpers.js";
+import { dedupeCatalogLabels, errorMessage, filtersForContainer, mergeById, pickActiveProvider } from "./helpers.js";
 import { IssueDetailView } from "./issue-detail.js";
 import { LaunchView } from "./launch-view.js";
 import { IssueListView } from "./list-view.js";
@@ -84,15 +85,6 @@ const NO_FILTERS = {
   labelName: null,
   showClosed: false,
 } satisfies Partial<ProviderUiState>;
-
-function useDebounced(value: string, delay: number): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return settled;
-}
 
 /**
  * View preferences change at once here and are saved behind. Kept above the provider-keyed body
@@ -399,7 +391,7 @@ function Toolbar({
         theme={theme}
         value={search}
         onChangeText={onSearchChange}
-        placeholder={provider === "github" ? "Search issues or owner/repo#123" : "Search issues"}
+        placeholder={meta.searchPlaceholder}
         accessibilityLabel="Search issues"
         autoCapitalize="none"
         autoCorrect={false}
@@ -466,11 +458,6 @@ function Toolbar({
       {actions}
     </View>
   );
-}
-
-/** Joins lists and keeps one entry per id; a later list wins when ids repeat. */
-function mergeById<T extends { id: string }>(...lists: T[][]): T[] {
-  return [...new Map(lists.flat().map((item) => [item.id, item])).values()];
 }
 
 function FilterBar({
@@ -540,17 +527,13 @@ function FilterBar({
         clearable
         options={[
           { value: ANY, label: "Any" },
-          ...(catalog?.containers ?? []).map((container) => ({
-            value: container.id,
-            label: container.name,
-            detail: container.isPreferred
-              ? provider === "linear"
-                ? `${meta.containerPreferredLabel} · ${container.key}`
-                : meta.containerPreferredLabel
-              : provider === "linear"
-                ? container.key
-                : undefined,
-          })),
+          ...(catalog?.containers ?? []).map((container) => {
+            const keyDetail = container.key !== container.name ? container.key : null;
+            const detail =
+              [container.isPreferred ? meta.containerPreferredLabel : null, keyDetail].filter(Boolean).join(" · ") ||
+              undefined;
+            return { value: container.id, label: container.name, detail };
+          }),
         ]}
         onChange={(value) =>
           onUiChange(
@@ -572,9 +555,7 @@ function FilterBar({
         clearable
         status={
           facetsStatus ??
-          (provider === "github" && !containerId ? (
-            <Muted theme={theme}>Select a repository to pick a specific milestone.</Muted>
-          ) : undefined)
+          (!containerId && meta.unscopedPeriodHint ? <Muted theme={theme}>{meta.unscopedPeriodHint}</Muted> : undefined)
         }
         options={[
           ...meta.periodPresets,
@@ -893,7 +874,11 @@ function IssueDesk(
   const [uiSettings, changeUiSettings] = useViewPreferences(props.settings);
   const activeProvider = pickActiveProvider(props.connection, uiSettings.activeProvider);
   if (!activeProvider) {
-    return <Onboarding theme={props.theme} compact={props.layout.compact} github={props.connection.github} />;
+    return (
+      <View style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
+        <Onboarding theme={props.theme} compact={props.layout.compact} github={props.connection.github} />
+      </View>
+    );
   }
   const showProviderSwitcher = props.connection.linear.connected && props.connection.github.connected;
   const providerUi = readProviderUi(uiSettings, activeProvider);
@@ -929,15 +914,6 @@ export function IssueDeskScreen(props: IssueDeskScreenProps) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
         <Loading />
-      </View>
-    );
-  }
-  if (!connection.data.linear.connected && !connection.data.github.connected) {
-    return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
-        <LayoutProvider compact={props.layout.compact}>
-          <Onboarding theme={theme} compact={props.layout.compact} github={connection.data.github} />
-        </LayoutProvider>
       </View>
     );
   }

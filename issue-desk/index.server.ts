@@ -88,13 +88,18 @@ export function registerIssueDeskServer(server: PluginServerContext, deps: Issue
     key: string;
     repos: ResolvedGitHubRepo[];
     originToCanonical: Record<string, string>;
-    warning: string | null;
     expiresAt: number;
+  } | null = null;
+  let repoResolutionInFlight: {
+    key: string;
+    generation: number;
+    promise: Promise<RepoResolutionResult>;
   } | null = null;
 
   function clearRepoCache(): void {
     cacheGeneration += 1;
     repoResolutionCache = null;
+    repoResolutionInFlight = null;
   }
 
   async function readSettings(): Promise<IssueDeskSettings> {
@@ -105,8 +110,12 @@ export function registerIssueDeskServer(server: PluginServerContext, deps: Issue
   async function resolveGitHubScope(
     token: string,
     context: PluginHandlerContext,
+    preloadedProjects?: { id: string; rootPath: string }[],
   ): Promise<RepoResolutionResult> {
-    const [projects, settings] = await Promise.all([callerProjects(context), readSettings()]);
+    const [projects, settings] = await Promise.all([
+      preloadedProjects ? Promise.resolve(preloadedProjects) : callerProjects(context),
+      readSettings(),
+    ]);
     const discovered = await discoverReposFn(projects);
     const candidates = [
       ...discovered.map((entry) => ({ repo: entry.repo, isPaseoProject: true })),
@@ -121,21 +130,56 @@ export function registerIssueDeskServer(server: PluginServerContext, deps: Issue
       return {
         repos: repoResolutionCache.repos,
         originToCanonical: repoResolutionCache.originToCanonical,
-        warning: repoResolutionCache.warning,
+        warning: null,
       };
     }
 
     const generation = cacheGeneration;
-    const resolved = await resolveReposFn(token, candidates);
-    // Do not cache responses that carried a warning (such as transient failures), and ignore stale in-flight writes.
-    if (generation === cacheGeneration && !resolved.warning) {
-      repoResolutionCache = {
-        key: cacheKey,
-        ...resolved,
-        expiresAt: now + REPO_RESOLUTION_CACHE_TTL_MS,
-      };
+    if (
+      repoResolutionInFlight &&
+      repoResolutionInFlight.key === cacheKey &&
+      repoResolutionInFlight.generation === generation
+    ) {
+      return repoResolutionInFlight.promise;
     }
-    return resolved;
+
+    const promise = (async () => {
+      const resolved = await resolveReposFn(token, candidates);
+      // Do not cache responses that carried a warning (such as transient failures), and ignore stale in-flight writes.
+      if (generation === cacheGeneration && !resolved.warning) {
+        repoResolutionCache = {
+          key: cacheKey,
+          repos: resolved.repos,
+          originToCanonical: resolved.originToCanonical,
+          expiresAt: Date.now() + REPO_RESOLUTION_CACHE_TTL_MS,
+        };
+      }
+      return resolved;
+    })().finally(() => {
+      if (repoResolutionInFlight?.promise === promise) {
+        repoResolutionInFlight = null;
+      }
+    });
+
+    repoResolutionInFlight = { key: cacheKey, generation, promise };
+    return promise;
+  }
+
+  /** Retries a GitHub call once with a refreshed `gh auth token` when a CLI login returns 401. */
+  async function withGitHubCliRetry<T>(
+    resolved: { apiKey: string; source: "saved" | "environment" | "cli" },
+    run: (token: string) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await run(resolved.apiKey);
+    } catch (error) {
+      if (resolved.source === "cli" && error instanceof GitHubApiError && error.isAuthError) {
+        githubCredentials.invalidateCliCache();
+        const refreshed = await githubCredentials.resolve({ bypassCliCache: true });
+        if (refreshed) return run(refreshed.apiKey);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -155,32 +199,16 @@ export function registerIssueDeskServer(server: PluginServerContext, deps: Issue
       return run(provider, { token: resolved.apiKey });
     }
 
-    const invoke = async (bypassCliCache: boolean) => {
-      const resolved = await githubCredentials.resolve({ bypassCliCache });
-      if (!resolved) throw new Error("Connect GitHub first.");
-      const scope = options.needsRepos ? await resolveGitHubScope(resolved.apiKey, context) : null;
-      return {
-        source: resolved.source,
-        result: await run(provider, {
-          token: resolved.apiKey,
-          repos: scope?.repos,
-          discoveryWarning: scope?.warning ?? null,
-        }),
-      };
-    };
-
-    try {
-      return (await invoke(false)).result;
-    } catch (error) {
-      if (error instanceof GitHubApiError && error.isAuthError) {
-        const current = await githubCredentials.resolve();
-        if (current?.source === "cli") {
-          githubCredentials.invalidateCliCache();
-          return (await invoke(true)).result;
-        }
-      }
-      throw error;
-    }
+    const resolved = await githubCredentials.resolve();
+    if (!resolved) throw new Error("Connect GitHub first.");
+    return withGitHubCliRetry(resolved, async (token) => {
+      const scope = options.needsRepos ? await resolveGitHubScope(token, context) : null;
+      return run(provider, {
+        token,
+        repos: scope?.repos,
+        discoveryWarning: scope?.warning ?? null,
+      });
+    });
   }
 
   async function buildLinearStatus(): Promise<ConnectionStatus> {
@@ -228,21 +256,9 @@ export function registerIssueDeskServer(server: PluginServerContext, deps: Issue
         cliAvailable,
       };
     }
-    const viewerName = await providers.github.fetchViewer(resolved.apiKey).then(
+    const viewerName = await withGitHubCliRetry(resolved, (token) => providers.github.fetchViewer(token)).then(
       (viewer) => viewer.displayName,
-      async (error) => {
-        if (resolved.source === "cli" && error instanceof GitHubApiError && error.isAuthError) {
-          githubCredentials.invalidateCliCache();
-          const refreshed = await githubCredentials.resolve({ bypassCliCache: true });
-          if (refreshed) {
-            return providers.github.fetchViewer(refreshed.apiKey).then(
-              (viewer) => viewer.displayName,
-              () => null,
-            );
-          }
-        }
-        return null;
-      },
+      () => null,
     );
     return {
       provider: "github",
@@ -342,27 +358,36 @@ export function registerIssueDeskServer(server: PluginServerContext, deps: Issue
     ),
   );
 
-  server.handle(markInProgressRpc, async (input) => {
-    const resolved = await linearCredentials.resolve();
-    if (!resolved) throw new Error("Add a Linear API key first.");
-    return markLinearInProgressFn(resolved.apiKey, input.issueId);
-  });
+  server.handle(markInProgressRpc, async (input, context) =>
+    withProviderContext("linear", context, {}, (_provider, ctx) => markLinearInProgressFn(ctx.token, input.issueId)),
+  );
+
+  async function resolveOriginToCanonical(
+    context: PluginHandlerContext,
+    projects: { id: string; rootPath: string }[],
+    preResolvedGh?: Awaited<ReturnType<typeof githubCredentials.resolve>>,
+  ): Promise<Record<string, string>> {
+    const ghResolved = preResolvedGh !== undefined ? preResolvedGh : await githubCredentials.resolve();
+    if (!ghResolved) return {};
+    const scope = await resolveGitHubScope(ghResolved.apiKey, context, projects).catch(() => null);
+    return scope?.originToCanonical ?? {};
+  }
 
   server.handle(inspectProjectGitRpc, async (input, context) => {
-    const project = (await callerProjects(context)).find((entry) => entry.id === input.projectId);
+    const projects = await callerProjects(context);
+    const project = projects.find((entry) => entry.id === input.projectId);
     if (!project) throw new Error("Unknown project");
 
     // Look up canonical repo name for renamed/forked remotes so linked PR matching works consistently.
     let canonicalRepo: string | null = null;
-    const ghResolved = await githubCredentials.resolve();
-    if (ghResolved) {
-      const [discovered, scope] = await Promise.all([
+    if (input.linkedPrs.length > 0) {
+      const [discovered, originToCanonical] = await Promise.all([
         discoverReposFn([project]),
-        resolveGitHubScope(ghResolved.apiKey, context).catch(() => null),
+        resolveOriginToCanonical(context, projects),
       ]);
       const origin = discovered[0]?.repo.toLowerCase();
-      if (origin && scope?.originToCanonical[origin]) {
-        canonicalRepo = scope.originToCanonical[origin];
+      if (origin && originToCanonical[origin]) {
+        canonicalRepo = originToCanonical[origin];
       }
     }
 
@@ -375,13 +400,8 @@ export function registerIssueDeskServer(server: PluginServerContext, deps: Issue
   });
 
   server.handle(matchProjectsToReposRpc, async (input, context) => {
-    const projects = await callerProjects(context);
-    let originToCanonical: Record<string, string> = {};
-    const ghResolved = await githubCredentials.resolve();
-    if (ghResolved) {
-      const scope = await resolveGitHubScope(ghResolved.apiKey, context).catch(() => null);
-      if (scope) originToCanonical = scope.originToCanonical;
-    }
+    const [projects, ghResolved] = await Promise.all([callerProjects(context), githubCredentials.resolve()]);
+    const originToCanonical = await resolveOriginToCanonical(context, projects, ghResolved);
     return matchReposFn({
       prRepos: input.prRepos,
       issueRepo: input.issueRepo,

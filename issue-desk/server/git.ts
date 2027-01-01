@@ -6,6 +6,7 @@ const LS_REMOTE_TIMEOUT_MS = 4000;
 const ORIGIN_CACHE_TTL_MS = 60_000;
 
 const originCache = new Map<string, { repo: string | null; expiresAt: number }>();
+const originInFlight = new Map<string, Promise<string | null>>();
 
 /** Runs git with argv (never a shell). Returns trimmed stdout, or null when git fails. */
 async function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string | null> {
@@ -32,17 +33,26 @@ export function parseGitHubRepoFromRemote(remoteUrl: string): string | null {
 }
 
 async function readOriginRepo(rootPath: string, useCache = true): Promise<string | null> {
-  const now = Date.now();
   if (useCache) {
     const cached = originCache.get(rootPath);
-    if (cached && cached.expiresAt > now) return cached.repo;
+    if (cached && cached.expiresAt > Date.now()) return cached.repo;
+    const pending = originInFlight.get(rootPath);
+    if (pending) return pending;
   }
-  const originUrl = await git(rootPath, ["remote", "get-url", "origin"]);
-  const repo = originUrl ? parseGitHubRepoFromRemote(originUrl) : null;
-  if (useCache) {
-    originCache.set(rootPath, { repo, expiresAt: now + ORIGIN_CACHE_TTL_MS });
-  }
-  return repo;
+  const load = (async () => {
+    const originUrl = await git(rootPath, ["remote", "get-url", "origin"]);
+    const repo = originUrl ? parseGitHubRepoFromRemote(originUrl) : null;
+    if (useCache) {
+      originCache.set(rootPath, { repo, expiresAt: Date.now() + ORIGIN_CACHE_TTL_MS });
+    }
+    return repo;
+  })();
+  if (!useCache) return load;
+  const tracked = load.finally(() => {
+    if (originInFlight.get(rootPath) === tracked) originInFlight.delete(rootPath);
+  });
+  originInFlight.set(rootPath, tracked);
+  return tracked;
 }
 
 export async function discoverProjectGitHubRepos(
@@ -145,7 +155,7 @@ export async function matchProjectsToRepos(input: {
   const wantedIssue = input.issueRepo?.trim().toLowerCase() || null;
   const canonicalMap = input.originToCanonical ?? {};
 
-  const discovered = await discoverProjectGitHubRepos(input.projects, { useCache: false });
+  const discovered = await discoverProjectGitHubRepos(input.projects);
   const prMatchedProjectIds: string[] = [];
   const issueRepoMatchedProjectIds: string[] = [];
 

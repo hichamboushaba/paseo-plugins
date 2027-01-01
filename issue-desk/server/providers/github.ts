@@ -1,3 +1,10 @@
+import {
+  GITHUB_PICKER_STATES,
+  GITHUB_STATE_COMPLETED,
+  GITHUB_STATE_DUPLICATE,
+  GITHUB_STATE_NOT_PLANNED,
+  GITHUB_STATE_OPEN,
+} from "../../shared/providers.js";
 import type {
   CatalogLabel,
   CatalogPeriod,
@@ -14,24 +21,21 @@ import type {
   IssueSummary,
   LinkedPr,
 } from "../../shared/types.js";
-import type {
-  IssueListFilters,
-  IssuePage,
-  IssueProvider,
-  IssueUpdateInput,
-  IssueUpdateResult,
-  ProviderRequestContext,
-  ResolvedGitHubRepo,
+import {
+  timeoutSignal,
+  type IssueListFilters,
+  type IssuePage,
+  type IssueProvider,
+  type IssueUpdateInput,
+  type IssueUpdateResult,
+  type ProviderRequestContext,
+  type ResolvedGitHubRepo,
 } from "./types.js";
 
 const GITHUB_ENDPOINT = "https://api.github.com/graphql";
 const REQUEST_TIMEOUT_MS = 15_000;
 const PAGE_SIZE = 50;
 const REPO_LABELS_MAX_PAGES = 10;
-
-// @types/node 22 does not declare AbortSignal.timeout under this tsconfig's lib, but Node 22 provides it.
-const timeoutSignal = (ms: number): AbortSignal =>
-  (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(ms);
 
 export interface GitHubOptions {
   fetch?: typeof fetch;
@@ -50,44 +54,13 @@ export class GitHubApiError extends Error {
   }
 }
 
-export const GITHUB_STATE_OPEN: IssueState = {
-  id: "open",
-  name: "Open",
-  type: "unstarted",
-  color: "#3fb950",
-  position: 0,
-};
-
-export const GITHUB_STATE_COMPLETED: IssueState = {
-  id: "closed:completed",
-  name: "Closed",
-  type: "completed",
-  color: "#a371f7",
-  position: 1,
-};
-
-export const GITHUB_STATE_NOT_PLANNED: IssueState = {
-  id: "closed:not_planned",
-  name: "Not planned",
-  type: "canceled",
-  color: "#8b949e",
-  position: 2,
-};
-
-export const GITHUB_STATE_DUPLICATE: IssueState = {
-  id: "closed:duplicate",
-  name: "Duplicate",
-  type: "duplicate",
-  color: "#8b949e",
-  position: 3,
-};
-
-/** Selectable states in the status picker. Closing as Duplicate needs a target issue, so it is shown but not offered. */
-export const GITHUB_PICKER_STATES: readonly IssueState[] = [
-  GITHUB_STATE_OPEN,
+export {
+  GITHUB_PICKER_STATES,
   GITHUB_STATE_COMPLETED,
+  GITHUB_STATE_DUPLICATE,
   GITHUB_STATE_NOT_PLANNED,
-];
+  GITHUB_STATE_OPEN,
+};
 
 interface GraphQLErrorItem {
   type?: string;
@@ -304,13 +277,15 @@ const ADD_COMMENT_MUTATION = `
   }
 `;
 
+const MUTATED_ISSUE_FIELDS = `
+  id state stateReason(enableDuplicate: true)
+  assignedActors(first: 20) { nodes { ${ASSIGNEE_FIELDS} } }
+`;
+
 const CLOSE_ISSUE_MUTATION = `
   mutation IssueDeskGitHubCloseIssue($issueId: ID!, $stateReason: IssueClosedStateReason) {
     closeIssue(input: { issueId: $issueId, stateReason: $stateReason }) {
-      issue {
-        id state stateReason(enableDuplicate: true)
-        assignedActors(first: 20) { nodes { ${ASSIGNEE_FIELDS} } }
-      }
+      issue { ${MUTATED_ISSUE_FIELDS} }
     }
   }
 `;
@@ -318,10 +293,7 @@ const CLOSE_ISSUE_MUTATION = `
 const REOPEN_ISSUE_MUTATION = `
   mutation IssueDeskGitHubReopenIssue($issueId: ID!) {
     reopenIssue(input: { issueId: $issueId }) {
-      issue {
-        id state stateReason(enableDuplicate: true)
-        assignedActors(first: 20) { nodes { ${ASSIGNEE_FIELDS} } }
-      }
+      issue { ${MUTATED_ISSUE_FIELDS} }
     }
   }
 `;
@@ -330,10 +302,7 @@ const ADD_ASSIGNEES_MUTATION = `
   mutation IssueDeskGitHubAddAssignees($assignableId: ID!, $assigneeIds: [ID!]!) {
     addAssigneesToAssignable(input: { assignableId: $assignableId, assigneeIds: $assigneeIds }) {
       assignable {
-        ... on Issue {
-          id state stateReason(enableDuplicate: true)
-          assignedActors(first: 20) { nodes { ${ASSIGNEE_FIELDS} } }
-        }
+        ... on Issue { ${MUTATED_ISSUE_FIELDS} }
       }
     }
   }
@@ -343,10 +312,7 @@ const REMOVE_ASSIGNEES_MUTATION = `
   mutation IssueDeskGitHubRemoveAssignees($assignableId: ID!, $assigneeIds: [ID!]!) {
     removeAssigneesFromAssignable(input: { assignableId: $assignableId, assigneeIds: $assigneeIds }) {
       assignable {
-        ... on Issue {
-          id state stateReason(enableDuplicate: true)
-          assignedActors(first: 20) { nodes { ${ASSIGNEE_FIELDS} } }
-        }
+        ... on Issue { ${MUTATED_ISSUE_FIELDS} }
       }
     }
   }
@@ -679,6 +645,31 @@ export interface RepoResolutionResult {
   warning: string | null;
 }
 
+async function queryRepositoriesBatch<T>(
+  token: string,
+  operationName: string,
+  repos: readonly { owner: string; name: string }[],
+  selection: string,
+  options: GitHubOptions,
+): Promise<(T | null)[]> {
+  if (repos.length === 0) return [];
+  const varDefs = repos.map((_, i) => `$o${i}: String!, $n${i}: String!`).join(", ");
+  const fields = repos
+    .map((_, i) => `r${i}: repository(owner: $o${i}, name: $n${i}) { ${selection} }`)
+    .join("\n");
+  const query = `query ${operationName}(${varDefs}) {\n${fields}\n}`;
+  const variables: Record<string, unknown> = {};
+  for (let i = 0; i < repos.length; i += 1) {
+    variables[`o${i}`] = repos[i].owner;
+    variables[`n${i}`] = repos[i].name;
+  }
+  const { data } = await request<Record<string, T | null>>(token, query, variables, {
+    ...options,
+    allowPartial: true,
+  });
+  return repos.map((_, i) => data[`r${i}`] ?? null);
+}
+
 /**
  * Resolves discovered and configured repos through GitHub GraphQL `repository(owner, name)`:
  * - Follows renames (e.g. facebook/react -> react/react), since `search` silently returns 0 for old names.
@@ -719,24 +710,13 @@ export async function resolveGitHubRepos(
     };
   }
 
-  const varDefs = valid.map((_, i) => `$o${i}: String!, $n${i}: String!`).join(", ");
-  const fields = valid
-    .map(
-      (_, i) =>
-        `r${i}: repository(owner: $o${i}, name: $n${i}) { nameWithOwner hasIssuesEnabled isFork isArchived parent { nameWithOwner hasIssuesEnabled isArchived } }`,
-    )
-    .join("\n");
-  const query = `query IssueDeskResolveRepos(${varDefs}) {\n${fields}\n}`;
-  const variables: Record<string, unknown> = {};
-  for (let i = 0; i < valid.length; i += 1) {
-    variables[`o${i}`] = valid[i].owner;
-    variables[`n${i}`] = valid[i].name;
-  }
-
-  const { data } = await request<Record<string, RawResolvedRepoNode | null>>(token, query, variables, {
-    ...options,
-    allowPartial: true,
-  });
+  const nodes = await queryRepositoriesBatch<RawResolvedRepoNode>(
+    token,
+    "IssueDeskResolveRepos",
+    valid,
+    "nameWithOwner hasIssuesEnabled isFork isArchived parent { nameWithOwner hasIssuesEnabled isArchived }",
+    options,
+  );
 
   const byCanonical = new Map<string, ResolvedGitHubRepo>();
   const originToCanonical: Record<string, string> = {};
@@ -744,7 +724,7 @@ export async function resolveGitHubRepos(
 
   for (let i = 0; i < valid.length; i += 1) {
     const item = valid[i];
-    const node = data[`r${i}`];
+    const node = nodes[i];
     if (!node) {
       skipped.push(item.slug);
       continue;
@@ -783,36 +763,26 @@ async function fetchLabelsForRepos(
   options: GitHubOptions,
 ): Promise<{ labels: CatalogLabel[]; warning: string | null }> {
   const parsedRepos = repos
-    .map((entry) => ({ repo: entry.repo, parsed: splitRepoSlug(entry.repo) }))
-    .filter((entry): entry is { repo: string; parsed: { owner: string; name: string } } => entry.parsed !== null);
+    .map((entry) => {
+      const parsed = splitRepoSlug(entry.repo);
+      return parsed ? { repo: entry.repo, owner: parsed.owner, name: parsed.name } : null;
+    })
+    .filter((entry): entry is { repo: string; owner: string; name: string } => entry !== null);
 
   if (parsedRepos.length === 0) return { labels: [], warning: null };
 
-  const varDefs = parsedRepos.map((_, i) => `$o${i}: String!, $n${i}: String!`).join(", ");
-  const fields = parsedRepos
-    .map(
-      (_, i) =>
-        `r${i}: repository(owner: $o${i}, name: $n${i}) { labels(first: 100, orderBy: { field: NAME, direction: ASC }) { nodes { id name color } } }`,
-    )
-    .join("\n");
-  const query = `query IssueDeskGitHubCatalogLabels(${varDefs}) {\n${fields}\n}`;
-  const variables: Record<string, unknown> = {};
-  for (let i = 0; i < parsedRepos.length; i += 1) {
-    variables[`o${i}`] = parsedRepos[i].parsed.owner;
-    variables[`n${i}`] = parsedRepos[i].parsed.name;
-  }
-
-  const { data } = await request<Record<string, { labels: { nodes: (RawLabel | null)[] } } | null>>(
+  const nodes = await queryRepositoriesBatch<{ labels: { nodes: (RawLabel | null)[] } }>(
     token,
-    query,
-    variables,
-    { ...options, allowPartial: true },
+    "IssueDeskGitHubCatalogLabels",
+    parsedRepos,
+    "labels(first: 100, orderBy: { field: NAME, direction: ASC }) { nodes { id name color } }",
+    options,
   );
 
   const labels: CatalogLabel[] = [];
   const skipped: string[] = [];
   for (let i = 0; i < parsedRepos.length; i += 1) {
-    const repoNode = data[`r${i}`];
+    const repoNode = nodes[i];
     if (!repoNode) {
       skipped.push(parsedRepos[i].repo);
       continue;
@@ -846,11 +816,7 @@ export function createGitHubProvider(options: GitHubOptions = {}): IssueProvider
         {},
         options,
       );
-      return {
-        id: data.viewer.id,
-        name: data.viewer.name?.trim() || data.viewer.login,
-        displayName: data.viewer.login,
-      };
+      return toPerson(data.viewer) ?? { id: data.viewer.id, name: data.viewer.login, displayName: data.viewer.login };
     },
 
     async fetchCatalog(ctx: ProviderRequestContext): Promise<FilterCatalog> {
@@ -932,10 +898,7 @@ export function createGitHubProvider(options: GitHubOptions = {}): IssueProvider
           label: formatMilestoneLabel(m),
         }));
 
-      const members: IssuePerson[] = (repo.assignableUsers?.nodes ?? [])
-        .filter((u): u is { id: string; login: string; name: string | null } => u !== null)
-        .map((u) => ({ id: u.id, name: u.name?.trim() || u.login, displayName: u.login }))
-        .sort((a, b) => a.displayName.localeCompare(b.displayName));
+      const members = toAssignees(repo.assignableUsers).sort((a, b) => a.displayName.localeCompare(b.displayName));
 
       return {
         periods,
@@ -956,10 +919,7 @@ export function createGitHubProvider(options: GitHubOptions = {}): IssueProvider
       }>(ctx.token, SEARCH_ASSIGNABLE_USERS_QUERY, { owner: parsed.owner, name: parsed.name, query: query.trim() }, options);
 
       if (!data.repository) return [];
-      return (data.repository.assignableUsers?.nodes ?? [])
-        .filter((u): u is { id: string; login: string; name: string | null } => u !== null)
-        .map((u) => ({ id: u.id, name: u.name?.trim() || u.login, displayName: u.login }))
-        .sort((a, b) => a.displayName.localeCompare(b.displayName));
+      return toAssignees(data.repository.assignableUsers).sort((a, b) => a.displayName.localeCompare(b.displayName));
     },
 
     async fetchIssues(filters: IssueListFilters, ctx: ProviderRequestContext): Promise<IssuePage> {

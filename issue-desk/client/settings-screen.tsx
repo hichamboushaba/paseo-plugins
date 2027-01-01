@@ -24,7 +24,7 @@ import {
   type RepoConfig,
   upsertRepoConfig,
 } from "../shared/settings.js";
-import type { HostProject, LaunchAction } from "../shared/types.js";
+import type { ConnectionStatus, HostProject, LaunchAction, ProviderId } from "../shared/types.js";
 import {
   type IssueDeskSettingsHandle,
   ROOT_KEY,
@@ -113,87 +113,144 @@ function profileOptions(profiles: readonly AgentProfile[], emptyLabel: string, c
 
 // Connection
 
-function LinearConnectionSection({ theme }: { theme: PluginTheme }) {
+function ProviderConnectionSection({
+  theme,
+  provider,
+  title,
+  createLink,
+  viewerPrefix = "",
+  sourceText,
+  inputLabel,
+  inputHint,
+  inputPlaceholder,
+  saveLabel,
+  saveHint,
+  saveToast,
+  disconnectHint,
+  disconnectToast,
+  extraAction,
+}: {
+  theme: PluginTheme;
+  provider: ProviderId;
+  title: string;
+  createLink: { href: string; label: string };
+  viewerPrefix?: string;
+  sourceText: (connection: ConnectionStatus | undefined) => string;
+  inputLabel: string;
+  inputHint: string;
+  inputPlaceholder: string;
+  saveLabel: string;
+  saveHint: string;
+  saveToast: string;
+  disconnectHint: (connection: ConnectionStatus | undefined) => string | null;
+  disconnectToast: string;
+  extraAction?: (connection: ConnectionStatus | undefined) => ReactNode;
+}) {
   const toast = useToast();
   const status = useConnectionStatus();
   const save = useSaveApiKey();
   const clear = useClearApiKey();
   const input = useRef<SettingsInputHandle>(null);
   const [draft, setDraft] = useState("");
-  const connection = status.data?.linear;
+  const connection = status.data?.[provider];
 
-  const statusTone: Tone = connection?.connected ? "success" : status.isError ? "danger" : "muted";
+  const cliFailed = connection?.source === "cli" && !connection.connected;
+  const statusTone: Tone = connection?.connected ? "success" : status.isError || cliFailed ? "danger" : "muted";
   const statusText = !connection
     ? status.isError
       ? "Unavailable"
       : "Checking"
     : !connection.connected
-      ? "Not connected"
+      ? cliFailed
+        ? "GitHub CLI login failed"
+        : "Not connected"
       : connection.viewerName
-        ? `Connected as ${connection.viewerName}`
+        ? `Connected as ${viewerPrefix}${connection.viewerName}`
         : "Connected";
-  const sourceText = {
-    saved: "Uses the API key saved here",
-    environment: "Uses the LINEAR_API_KEY environment variable of the Paseo daemon",
-    cli: "Uses CLI authentication",
-    none: "Add an API key to connect",
-  }[connection?.source ?? "none"];
+  const disconnect = disconnectHint(connection);
 
   return (
     <SettingsSection
-      title="Linear"
-      trailing={<ExternalLink href="https://linear.app/settings/account/security">Create an API key</ExternalLink>}
+      title={title}
+      trailing={<ExternalLink href={createLink.href}>{createLink.label}</ExternalLink>}
     >
       <SettingsCard>
         <SettingsRow
           label="Status"
-          hint={connection ? [sourceText, connection.keyHint].filter(Boolean).join(": ") : undefined}
-          error={status.isError ? errorMessage(status.error) : null}
+          hint={connection ? [sourceText(connection), connection.keyHint].filter(Boolean).join(": ") : undefined}
+          error={status.isError ? errorMessage(status.error) : (connection?.error ?? null)}
         >
           <Badge theme={theme} label={statusText} tone={statusTone} />
         </SettingsRow>
+        {extraAction?.(connection)}
         <SettingsInput
           ref={input}
-          label="API key"
-          hint="A personal API key. It is stored on this Paseo host and is not shown again."
-          placeholder="lin_api_…"
+          label={inputLabel}
+          hint={inputHint}
+          placeholder={inputPlaceholder}
           secureTextEntry
           onChangeText={setDraft}
           error={save.isError ? errorMessage(save.error) : null}
           disabled={save.isPending}
         />
         <SettingsAction
-          label="Save the API key above"
-          hint="Linear checks the key first."
+          label={saveLabel}
+          hint={saveHint}
           actionLabel={save.isPending ? "Saving" : "Save"}
           disabled={save.isPending || draft.trim() === ""}
           onPress={() =>
             save.mutate(
-              { provider: "linear", apiKey: draft },
+              { provider, apiKey: draft },
               {
                 onSuccess: () => {
                   setDraft("");
                   input.current?.replaceText("");
-                  toast.show("Connected to Linear.", { variant: "success" });
+                  toast.show(saveToast, { variant: "success" });
                 },
               },
             )
           }
         />
-        {connection?.source === "saved" ? (
+        {disconnect ? (
           <SettingsAction
             label="Disconnect"
-            hint="Deletes the saved Linear API key from this host."
+            hint={disconnect}
             actionLabel="Disconnect"
             error={clear.isError ? errorMessage(clear.error) : null}
             disabled={clear.isPending}
-            onPress={() =>
-              clear.mutate("linear", { onSuccess: () => toast.show("Deleted the saved Linear API key.") })
-            }
+            onPress={() => clear.mutate(provider, { onSuccess: () => toast.show(disconnectToast) })}
           />
         ) : null}
       </SettingsCard>
     </SettingsSection>
+  );
+}
+
+function LinearConnectionSection({ theme }: { theme: PluginTheme }) {
+  return (
+    <ProviderConnectionSection
+      theme={theme}
+      provider="linear"
+      title="Linear"
+      createLink={{ href: "https://linear.app/settings/account/security", label: "Create an API key" }}
+      sourceText={(connection) =>
+        connection?.source === "saved"
+          ? "Uses the API key saved here"
+          : connection?.source === "environment"
+            ? "Uses the LINEAR_API_KEY environment variable of the Paseo daemon"
+            : "Add an API key to connect"
+      }
+      inputLabel="API key"
+      inputHint="A personal API key. It is stored on this Paseo host and is not shown again."
+      inputPlaceholder="lin_api_…"
+      saveLabel="Save the API key above"
+      saveHint="Linear checks the key first."
+      saveToast="Connected to Linear."
+      disconnectHint={(connection) =>
+        connection?.source === "saved" ? "Deletes the saved Linear API key from this host." : null
+      }
+      disconnectToast="Deleted the saved Linear API key."
+    />
   );
 }
 
@@ -206,39 +263,12 @@ function GitHubConnectionSection({
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const status = useConnectionStatus();
-  const save = useSaveApiKey();
   const enableGh = useEnableGhCli();
-  const clear = useClearApiKey();
-  const input = useRef<SettingsInputHandle>(null);
-  const [draft, setDraft] = useState("");
   const [extraReposDraft, setExtraReposDraft] = useState<string | null>(null);
-  const connection = status.data?.github;
-
-  const cliFailed = connection?.source === "cli" && !connection.connected;
-  const statusTone: Tone = connection?.connected ? "success" : status.isError || cliFailed ? "danger" : "muted";
 
   const savedExtraRepos = settings.values.github.extraRepos.join(", ");
   const extraReposText = extraReposDraft ?? savedExtraRepos;
   const extraReposDirty = extraReposText.trim() !== savedExtraRepos.trim();
-
-  const statusText = !connection
-    ? status.isError
-      ? "Unavailable"
-      : "Checking"
-    : !connection.connected
-      ? cliFailed
-        ? "GitHub CLI login failed"
-        : "Not connected"
-      : connection.viewerName
-        ? `Connected as @${connection.viewerName}`
-        : "Connected";
-  const sourceText = {
-    saved: "Uses the personal access token saved here",
-    environment: "Uses GH_TOKEN or GITHUB_TOKEN from the Paseo daemon",
-    cli: "Uses the GitHub CLI login of this host",
-    none: connection?.cliAvailable ? "GitHub CLI is installed on this host" : "Add a token or enable GitHub CLI",
-  }[connection?.source ?? "none"];
 
   const saveExtraRepos = async () => {
     const parsed = parseCsvList(extraReposText);
@@ -257,19 +287,38 @@ function GitHubConnectionSection({
 
   return (
     <>
-      <SettingsSection
+      <ProviderConnectionSection
+        theme={theme}
+        provider="github"
         title="GitHub"
-        trailing={<ExternalLink href="https://github.com/settings/tokens">Create a token</ExternalLink>}
-      >
-        <SettingsCard>
-          <SettingsRow
-            label="Status"
-            hint={connection ? [sourceText, connection.keyHint].filter(Boolean).join(": ") : undefined}
-            error={status.isError ? errorMessage(status.error) : (connection?.error ?? null)}
-          >
-            <Badge theme={theme} label={statusText} tone={statusTone} />
-          </SettingsRow>
-          {!connection?.connected && connection?.source !== "cli" && connection?.cliAvailable ? (
+        createLink={{ href: "https://github.com/settings/tokens", label: "Create a token" }}
+        viewerPrefix="@"
+        sourceText={(connection) =>
+          ({
+            saved: "Uses the personal access token saved here",
+            environment: "Uses GH_TOKEN or GITHUB_TOKEN from the Paseo daemon",
+            cli: "Uses the GitHub CLI login of this host",
+            none: connection?.cliAvailable
+              ? "GitHub CLI is installed on this host"
+              : "Add a token or enable GitHub CLI",
+          })[connection?.source ?? "none"]
+        }
+        inputLabel="Personal access token"
+        inputHint="Stored on this Paseo host. A classic token with the repo scope covers several organizations. A fine-grained token covers one owner."
+        inputPlaceholder="ghp_… or github_pat_…"
+        saveLabel="Save the token above"
+        saveHint="GitHub checks the token first."
+        saveToast="Connected to GitHub."
+        disconnectHint={(connection) =>
+          connection?.source === "cli"
+            ? "Stops using the host's GitHub CLI login."
+            : connection?.source === "saved"
+              ? "Deletes the saved GitHub token from this host."
+              : null
+        }
+        disconnectToast="Disconnected GitHub."
+        extraAction={(connection) =>
+          !connection?.connected && connection?.source !== "cli" && connection?.cliAvailable ? (
             <SettingsAction
               label="Use GitHub CLI login"
               hint="Connects with the account you are signed in to on this host. There is no token to paste."
@@ -282,51 +331,9 @@ function GitHubConnectionSection({
                 })
               }
             />
-          ) : null}
-          <SettingsInput
-            ref={input}
-            label="Personal access token"
-            hint="Stored on this Paseo host. A classic token with the repo scope covers several organizations. A fine-grained token covers one owner."
-            placeholder="ghp_… or github_pat_…"
-            secureTextEntry
-            onChangeText={setDraft}
-            error={save.isError ? errorMessage(save.error) : null}
-            disabled={save.isPending}
-          />
-          <SettingsAction
-            label="Save the token above"
-            hint="GitHub checks the token first."
-            actionLabel={save.isPending ? "Saving" : "Save"}
-            disabled={save.isPending || draft.trim() === ""}
-            onPress={() =>
-              save.mutate(
-                { provider: "github", apiKey: draft },
-                {
-                  onSuccess: () => {
-                    setDraft("");
-                    input.current?.replaceText("");
-                    toast.show("Connected to GitHub.", { variant: "success" });
-                  },
-                },
-              )
-            }
-          />
-          {connection?.source === "saved" || connection?.source === "cli" ? (
-            <SettingsAction
-              label="Disconnect"
-              hint={
-                connection.source === "cli"
-                  ? "Stops using the host's GitHub CLI login."
-                  : "Deletes the saved GitHub token from this host."
-              }
-              actionLabel="Disconnect"
-              error={clear.isError ? errorMessage(clear.error) : null}
-              disabled={clear.isPending}
-              onPress={() => clear.mutate("github", { onSuccess: () => toast.show("Disconnected GitHub.") })}
-            />
-          ) : null}
-        </SettingsCard>
-      </SettingsSection>
+          ) : null
+        }
+      />
       <SettingsSection title="Extra GitHub repositories">
         <SettingsCard>
           <CardBlock>

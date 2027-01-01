@@ -28,6 +28,11 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Joins lists and keeps one entry per id; a later list wins when ids repeat. */
+export function mergeById<T extends { id: string }>(...lists: (readonly T[])[]): T[] {
+  return [...new Map(lists.flat().map((item) => [item.id, item])).values()];
+}
+
 export function pickActiveProvider(
   connection: { linear: ConnectionStatus; github: ConnectionStatus },
   preferred: ProviderId,
