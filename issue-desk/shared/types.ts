@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const PROVIDER_IDS = ["linear", "github"] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+
 export const ISSUE_STATE_TYPES = [
   "triage",
   "backlog",
@@ -63,18 +66,19 @@ export const IssueStateSchema = z.object({
 });
 export type IssueState = z.infer<typeof IssueStateSchema>;
 
-export const IssueTeamSchema = z.object({
+export const IssueContainerSchema = z.object({
   id: z.string(),
   key: z.string(),
   name: z.string(),
-  isMember: z.boolean().optional(),
+  isPreferred: z.boolean().optional(),
 });
-export type IssueTeam = z.infer<typeof IssueTeamSchema>;
+export type IssueContainer = z.infer<typeof IssueContainerSchema>;
 
 export const IssuePersonSchema = z.object({
   id: z.string(),
   name: z.string(),
   displayName: z.string(),
+  isBot: z.boolean().optional(),
 });
 export type IssuePerson = z.infer<typeof IssuePersonSchema>;
 
@@ -91,12 +95,11 @@ export const IssueProjectSchema = z.object({
 });
 export type IssueProject = z.infer<typeof IssueProjectSchema>;
 
-export const IssueCycleSchema = z.object({
+export const IssuePeriodSchema = z.object({
   id: z.string(),
-  number: z.number(),
-  name: z.string().nullable(),
+  label: z.string(),
 });
-export type IssueCycle = z.infer<typeof IssueCycleSchema>;
+export type IssuePeriod = z.infer<typeof IssuePeriodSchema>;
 
 export const LinkedPrSchema = z.object({
   id: z.string(),
@@ -109,8 +112,10 @@ export const LinkedPrSchema = z.object({
 export type LinkedPr = z.infer<typeof LinkedPrSchema>;
 
 export const IssueSummarySchema = z.object({
+  provider: z.enum(PROVIDER_IDS),
   id: z.string(),
   identifier: z.string(),
+  cardIdentifier: z.string().optional(),
   title: z.string(),
   url: z.string(),
   branchName: z.string(),
@@ -120,12 +125,14 @@ export const IssueSummarySchema = z.object({
   updatedAt: z.string(),
   createdAt: z.string(),
   state: IssueStateSchema,
-  team: IssueTeamSchema,
-  assignee: IssuePersonSchema.nullable(),
+  container: IssueContainerSchema,
+  assignees: z.array(IssuePersonSchema),
   project: IssueProjectSchema.nullable(),
-  cycle: IssueCycleSchema.nullable(),
+  period: IssuePeriodSchema.nullable(),
   labels: z.array(IssueLabelSchema),
   linkedPrs: z.array(LinkedPrSchema),
+  canChangeState: z.boolean().default(true),
+  canAssign: z.boolean().default(true),
 });
 export type IssueSummary = z.infer<typeof IssueSummarySchema>;
 
@@ -153,6 +160,7 @@ export const IssueCommentSchema = z.object({
   body: z.string(),
   createdAt: z.string(),
   authorName: z.string(),
+  authorAssociation: z.string().nullable().optional(),
 });
 export type IssueComment = z.infer<typeof IssueCommentSchema>;
 
@@ -162,41 +170,54 @@ export const IssueDetailSchema = IssueSummarySchema.extend({
   children: z.array(IssueRefSchema),
   relations: z.array(IssueRelationSchema),
   comments: z.array(IssueCommentSchema),
+  warning: z.string().nullable().optional(),
 });
 export type IssueDetail = z.infer<typeof IssueDetailSchema>;
 
-export const CatalogCycleSchema = z.object({
+export const CatalogPeriodSchema = z.object({
   id: z.string(),
-  teamId: z.string(),
-  number: z.number(),
-  name: z.string().nullable(),
+  containerId: z.string(),
+  label: z.string(),
 });
-export type CatalogCycle = z.infer<typeof CatalogCycleSchema>;
+export type CatalogPeriod = z.infer<typeof CatalogPeriodSchema>;
 
 export const CatalogLabelSchema = z.object({
   id: z.string(),
   name: z.string(),
   color: z.string(),
-  teamId: z.string().nullable(),
+  containerId: z.string().nullable(),
   groupName: z.string().nullable().optional(),
 });
 export type CatalogLabel = z.infer<typeof CatalogLabelSchema>;
 
 export const FilterCatalogSchema = z.object({
   viewer: IssuePersonSchema.nullable(),
-  teams: z.array(IssueTeamSchema),
-  cycles: z.array(CatalogCycleSchema),
+  containers: z.array(IssueContainerSchema),
+  periods: z.array(CatalogPeriodSchema),
   labels: z.array(CatalogLabelSchema),
+  warning: z.string().nullable().optional(),
 });
 export type FilterCatalog = z.infer<typeof FilterCatalogSchema>;
 
-export const TeamFacetsSchema = z.object({
-  cycles: z.array(CatalogCycleSchema),
+export const ContainerFacetsSchema = z.object({
+  periods: z.array(CatalogPeriodSchema),
   labels: z.array(CatalogLabelSchema),
   states: z.array(IssueStateSchema),
   members: z.array(IssuePersonSchema),
+  hasMoreMembers: z.boolean().optional(),
 });
-export type TeamFacets = z.infer<typeof TeamFacetsSchema>;
+export type ContainerFacets = z.infer<typeof ContainerFacetsSchema>;
+
+export const ConnectionStatusSchema = z.object({
+  provider: z.enum(PROVIDER_IDS),
+  connected: z.boolean(),
+  source: z.enum(["saved", "environment", "cli", "none"]),
+  keyHint: z.string().nullable(),
+  viewerName: z.string().nullable(),
+  cliAvailable: z.boolean().optional(),
+  error: z.string().nullable().optional(),
+});
+export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 
 /** A Paseo project on this host, as the plugin lists it. */
 export interface HostProject {

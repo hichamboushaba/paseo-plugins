@@ -1,12 +1,12 @@
 # paseo-issue-desk
 
-Browse Linear issues in Paseo as a list or a board, read them with their comments and pull requests, and start agents that implement or review them with per-repository instructions.
+Browse Linear and GitHub issues in Paseo, read them with their comments, sub-issues, relations, and pull requests, and start agents that implement or review them with per-repository instructions.
 
 See the [changelog](https://github.com/hichamboushaba/paseo-plugins/blob/main/issue-desk/CHANGELOG.md) for release notes and [OVERVIEW.md](OVERVIEW.md) for the plugin registry page.
 
-Requires Paseo `>=0.23.0` and a Linear personal API key.
+Requires Paseo `>=0.23.0` and either a Linear API key or GitHub authentication (`gh` CLI login or personal access token).
 
-![The Linear screen in Paseo, with a filtered issue list beside the selected issue](images/browse-issues.png)
+![Issue Desk in Paseo, with a filtered issue list beside the selected issue](images/browse-issues.png)
 
 ## Install
 
@@ -37,21 +37,25 @@ paseo plugin reload issue-desk
 
 Paseo plugins are trusted code. The client contribution runs in the app; the server contribution runs on the daemon host with access to that machine.
 
-## Connect Linear
+## Connect Linear and GitHub
 
-Open **Linear** in the sidebar and paste a personal API key, which you can create in Linear under **Settings → Security & access**. You can also set `LINEAR_API_KEY` in the daemon's environment. **Settings → Plugins → Issue Desk for Linear → Connection** shows which key is in use and can delete a saved one.
+Open **Issues** in the sidebar to connect either or both providers:
+
+- **Linear**: paste a personal API key (created under Linear **Settings → Security & access**), or set `LINEAR_API_KEY` in the daemon's environment.
+- **GitHub**: click **Use GitHub CLI login** if `gh` is logged in on the Paseo host, paste a personal access token (use a classic token with `repo` or `gh` CLI for multi-org access; fine-grained tokens only cover one owner), or set `GH_TOKEN` / `GITHUB_TOKEN` in the daemon's environment.
+
+Manage connections and add extra GitHub repositories under **Settings → Plugins → Issue Desk → Connection**.
 
 ## Browse issues
 
-- **List** has a tab for each status, with counts. In a wide window the selected issue opens beside the list.
-- **Board** has a column for each status, in workflow order. In a narrow window the columns stack and can be collapsed.
-- Filter by assignee, team, cycle, and label, sort by updated, priority, due, or created, and turn on **Show closed** for finished issues. The view and every filter except the search text are saved on the host, so they are still applied when you come back. Press the × on a team, cycle, or label filter to clear only that one. **Clear** resets the search, team, cycle, label, and closed filters.
-- The issue page shows the description, pull requests, parent, sub-issues, relations, and comments. You can post a comment from it.
-- Select the status or the assignee on the issue page to change it in Linear. **Assign to me** takes the issue in one step. This needs an API key with write access.
+- When both Linear and GitHub are connected, switch between them from the toolbar. Each source remembers its own filters separately.
+- **Linear** supports both **List** and **Board** views, filtering by team, cycle, and label, and sorting by updated, priority, due, or created.
+- **GitHub** automatically discovers repositories from your Paseo projects' `origin` remotes (following renames and routing forks with issues disabled to their parent) plus any extra repositories configured in settings. Filter by repository, milestone, and label, or search by `owner/repo#123`, `#123` (when a repository is selected), or a pasted GitHub issue URL.
+- The issue page shows the description, pull requests, parent, sub-issues, relations (including GitHub `Blocks` / `Blocked by`), and comments. You can change status, edit assignees (including multiple assignees on GitHub), and post comments.
 
 ![The board on desktop, and the label filter on a phone](images/board-and-filters.png)
 
-The Command Center also has **Open Linear**.
+The Command Center also has **Open Issue Desk**.
 
 ## Start an agent
 
@@ -59,40 +63,34 @@ The Command Center also has **Open Linear**.
 
 ![The launch form, with the repository matched from the linked pull request](images/launch-agent.png)
 
-**Repository.** The first match wins:
+**Repository.** Matching rules, instructions, the base branch, and the agent profile are configured per repository in **Settings → Plugins → Issue Desk → Repositories** and shared across Linear and GitHub:
 
-1. A linked pull request whose GitHub repository is the project's `origin`.
-2. A label rule from the Repositories settings.
-3. A Linear project rule.
-4. A team key rule.
-5. A Linear project with the same name as the Paseo project.
-6. The last project used for the issue's team.
-7. The first project.
-
-Matching rules, instructions, the base branch, and the agent profile are set per repository in **Settings → Plugins → Issue Desk for Linear → Repositories**:
+- **GitHub**: linked pull request → explicit GitHub repository rule → issue's repository (following renames/forks) → last project used → asks you to choose when nothing matches.
+- **Linear**: linked pull request → label rule → Linear project rule → team key rule → matching Paseo project name → last project used → first project.
 
 ![The settings of one repository, with its instructions and matching rules](images/settings-repos.png)
 
-**Workspace and branch.** For a new worktree, **Implement** checks out the issue's branch when it already exists and otherwise creates it. **Review** checks out the linked pull request when there is one. You can also use an open workspace or the project folder.
+**Workspace and branch.** For a new worktree, **Implement** checks out the issue's branch (or linked GitHub branch) when it already exists and otherwise creates it. **Review** checks out the linked pull request when there is one. You can also use an open workspace or the project folder.
 
-**Agent.** Pick a Paseo agent profile, or set the provider, model, mode, and thinking level yourself. The profile comes from the repository's default, then the last one used, then the default in the Connection settings, then the first profile. A profile without a model uses its provider's default model.
+**Agent.** Pick a Paseo agent profile, or set the provider, model, mode, and thinking level yourself.
 
 **Prompt.** Templates are edited under **Prompts**. These placeholders are available:
 
 | Placeholder | Value |
 | --- | --- |
-| `{{identifier}}` | Issue key, such as `ENG-123` |
+| `{{provider}}` | Issue provider name (`Linear` or `GitHub`) |
+| `{{identifier}}` | Issue key, such as `ENG-123` or `owner/repo#42` |
 | `{{title}}` | Issue title |
-| `{{url}}` | Linear issue URL |
+| `{{url}}` | Issue URL |
 | `{{branch}}` | Branch name |
 | `{{description}}` | Issue description |
 | `{{issue}}` | Full issue: details, description, relations, pull requests, comments |
 | `{{project_instructions}}` | Instructions for the selected repository |
 | `{{instructions}}` | Extra notes from the launch form |
 
-If the agent fails to start after its workspace was created, the form switches to that workspace, so a second try does not create another one. The issue moves to In Progress only after the agent has started.
+For GitHub issues, HTML comments are stripped, commenter associations are shown, `<ticket>` content is framed as untrusted data, and Implement prompts include a `Closes owner/repo#N` reminder.
 
-Agents and the workspaces created for them carry the metadata key `issue-desk.issue` with the issue's `id`, `identifier`, `title`, and `url`.
+Agents and the workspaces created for them carry the metadata key `issue-desk.issue` with `provider`, `id`, `identifier`, `title`, and `url`.
 
 ## Development
 

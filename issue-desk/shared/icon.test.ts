@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { LINEAR_ICON } from "./icon.js";
+import { ISSUE_DESK_ICON } from "./icon.js";
 
-describe("LINEAR_ICON", () => {
+describe("ISSUE_DESK_ICON", () => {
   it("passes Paseo SVG icon validation", () => {
-    assert.equal(findSvgIconProblem(LINEAR_ICON.svg), null);
+    assert.equal(findSvgIconProblem(ISSUE_DESK_ICON.svg), null);
   });
 });

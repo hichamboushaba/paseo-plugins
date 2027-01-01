@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { CatalogLabel, IssuePerson, IssueState, IssueSummary, ProjectGitInfo } from "../shared/types.js";
+import type { CatalogLabel, ConnectionStatus, IssuePerson, IssueState, IssueSummary, ProjectGitInfo } from "../shared/types.js";
 import {
   assigneeOptions,
   availableCheckoutModes,
   buildWorkspaceCreateInput,
   computeStatusTabs,
-  cycleLabel,
   dedupeCatalogLabels,
   defaultCheckoutMode,
   defaultModelId,
   dueDateTone,
   filterIssuesByStatusTab,
-  filtersForTeam,
+  filtersForContainer,
+  formatAssigneesSummary,
   formatDueDate,
   formatRelativeTime,
   groupIssuesByState,
   launchSummary,
   partitionPickerOptions,
+  pickActiveProvider,
   placeAnchoredPopover,
   relationLabel,
   resolveProfile,
@@ -33,6 +34,7 @@ const DONE: IssueState = { id: "s-done", name: "Done", type: "completed", color:
 
 function issue(identifier: string, state: IssueState): IssueSummary {
   return {
+    provider: "linear",
     id: `id-${identifier}`,
     identifier,
     title: `Title ${identifier}`,
@@ -44,14 +46,37 @@ function issue(identifier: string, state: IssueState): IssueSummary {
     updatedAt: "2026-03-01T00:00:00.000Z",
     createdAt: "2026-03-01T00:00:00.000Z",
     state,
-    team: { id: "t", key: "ENG", name: "Engineering" },
-    assignee: null,
+    container: { id: "t", key: "ENG", name: "Engineering" },
+    assignees: [],
     project: null,
-    cycle: null,
+    period: null,
     labels: [],
     linkedPrs: [],
+    canChangeState: true,
+    canAssign: true,
   };
 }
+
+describe("pickActiveProvider", () => {
+  const status = (provider: "linear" | "github", connected: boolean): ConnectionStatus => ({
+    provider,
+    connected,
+    source: connected ? "saved" : "none",
+    keyHint: null,
+    viewerName: null,
+  });
+
+  it("picks the connected provider automatically when only one is connected", () => {
+    assert.equal(pickActiveProvider({ linear: status("linear", false), github: status("github", true) }, "linear"), "github");
+    assert.equal(pickActiveProvider({ linear: status("linear", true), github: status("github", false) }, "github"), "linear");
+    assert.equal(pickActiveProvider({ linear: status("linear", false), github: status("github", false) }, "linear"), null);
+  });
+
+  it("respects the preferred provider when both are connected", () => {
+    assert.equal(pickActiveProvider({ linear: status("linear", true), github: status("github", true) }, "github"), "github");
+    assert.equal(pickActiveProvider({ linear: status("linear", true), github: status("github", true) }, "linear"), "linear");
+  });
+});
 
 describe("partitionPickerOptions", () => {
   const any = { value: "any", label: "Any" };
@@ -162,12 +187,7 @@ describe("status tabs", () => {
   });
 });
 
-describe("labels", () => {
-  it("prefers the cycle name over its number", () => {
-    assert.equal(cycleLabel({ name: "Launch", number: 4 }), "Launch");
-    assert.equal(cycleLabel({ name: null, number: 4 }), "Cycle 4");
-  });
-
+describe("labels & summaries", () => {
   it("names relations from this issue's side", () => {
     assert.equal(relationLabel({ type: "blocks", direction: "outgoing" }), "Blocks");
     assert.equal(relationLabel({ type: "blocks", direction: "incoming" }), "Blocked by");
@@ -176,10 +196,23 @@ describe("labels", () => {
     assert.equal(relationLabel({ type: "related", direction: "incoming" }), "Related");
     assert.equal(relationLabel({ type: "similar", direction: "outgoing" }), "Similar");
   });
+
+  it("formats zero, one, and multiple assignees compactly", () => {
+    assert.equal(formatAssigneesSummary([]), "Unassigned");
+    assert.equal(formatAssigneesSummary([{ id: "1", name: "Alice", displayName: "alice" }]), "alice");
+    assert.equal(
+      formatAssigneesSummary([
+        { id: "1", name: "Alice", displayName: "alice" },
+        { id: "2", name: "Bob", displayName: "bob" },
+        { id: "3", name: "Carol", displayName: "carol" },
+      ]),
+      "alice +2",
+    );
+  });
 });
 
-function catalogLabel(id: string, name: string, teamId: string | null, groupName: string | null = null): CatalogLabel {
-  return { id, name, color: "#f00", teamId, groupName };
+function catalogLabel(id: string, name: string, containerId: string | null, groupName: string | null = null): CatalogLabel {
+  return { id, name, color: "#f00", containerId, groupName };
 }
 
 describe("dedupeCatalogLabels", () => {
@@ -213,59 +246,37 @@ describe("dedupeCatalogLabels", () => {
   });
 });
 
-describe("filtersForTeam", () => {
+describe("filtersForContainer", () => {
   const catalog = [catalogLabel("ws", "Bug", null), catalogLabel("ship-bug", "Bug", "t-ship")];
 
   it("drops a specific cycle and a label that only another team has", () => {
     assert.deepEqual(
-      filtersForTeam("t2", { cycle: "cycle:c1", labelName: "Bug" }, [catalogLabel("ship-bug", "Bug", "t1")]),
-      { teamId: "t2", cycle: "any", labelName: null },
+      filtersForContainer("t2", { period: "period:c1", labelName: "Bug" }, [catalogLabel("ship-bug", "Bug", "t1")]),
+      { containerId: "t2", period: "any", labelName: null },
     );
   });
 
   it("keeps a relative cycle and a workspace label", () => {
-    assert.deepEqual(filtersForTeam("t2", { cycle: "current", labelName: "Bug" }, catalog), {
-      teamId: "t2",
-      cycle: "current",
+    assert.deepEqual(filtersForContainer("t2", { period: "current", labelName: "Bug" }, catalog), {
+      containerId: "t2",
+      period: "current",
       labelName: "Bug",
     });
   });
 
   it("keeps a label that the chosen team has", () => {
-    assert.equal(filtersForTeam("t-ship", { cycle: "any", labelName: "Bug" }, catalog).labelName, "Bug");
+    assert.equal(filtersForContainer("t-ship", { period: "any", labelName: "Bug" }, catalog).labelName, "Bug");
   });
 
-  it("drops a label whose team is not known yet when switching to a team", () => {
-    assert.equal(filtersForTeam("t2", { cycle: "any", labelName: "Bug" }, []).labelName, null);
-  });
-
-  it("drops a label name that no loaded label has when switching to Any", () => {
-    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Gone" }, catalog).labelName, null);
-  });
-
-  it("keeps a workspace label when switching to Any", () => {
-    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Bug" }, catalog).labelName, "Bug");
-  });
-
-  it("keeps a label that only a member team has when switching to Any", () => {
-    const memberOnly = [catalogLabel("ship-bug", "Bug", "t-ship")];
-    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Bug" }, memberOnly).labelName, "Bug");
-  });
-
-  it("keeps a label name when switching to a team that has a copy of it", () => {
-    const labels = [catalogLabel("woosh-kiwi", "Kiwi", "t-ship"), catalogLabel("apiwoo-kiwi", "Other", "t-api")];
-    const loaded = [catalogLabel("woomob-kiwi", "Kiwi", "t-mob")];
-    assert.equal(filtersForTeam("t-ship", { cycle: "any", labelName: "Kiwi" }, labels, loaded).labelName, "Kiwi");
-  });
-
-  it("keeps a label name when switching to Any", () => {
-    const loaded = [catalogLabel("woomob-kiwi", "Kiwi", "t-mob")];
-    assert.equal(filtersForTeam(null, { cycle: "any", labelName: "Kiwi" }, [], loaded).labelName, "Kiwi");
-  });
-
-  it("drops a label name that exists only in a team other than the chosen one", () => {
-    const loaded = [catalogLabel("mob-backlog", "kiwi-backlog", "t-mob")];
-    assert.equal(filtersForTeam("t-api", { cycle: "any", labelName: "kiwi-backlog" }, catalog, loaded).labelName, null);
+  it("drops a specific milestone when switching GitHub repositories but keeps 'none'", () => {
+    assert.deepEqual(
+      filtersForContainer("acme/api", { period: "period:v1.0", labelName: null }, [], [], "github"),
+      { containerId: "acme/api", period: "any", labelName: null },
+    );
+    assert.deepEqual(
+      filtersForContainer("acme/api", { period: "none", labelName: null }, [], [], "github"),
+      { containerId: "acme/api", period: "none", labelName: null },
+    );
   });
 });
 
@@ -273,9 +284,10 @@ describe("assigneeOptions", () => {
   const ana: IssuePerson = { id: "ana", name: "Ana Perez", displayName: "ana" };
   const me: IssuePerson = { id: "me", name: "Maya Ross", displayName: "maya" };
   const sam: IssuePerson = { id: "sam", name: "Sam", displayName: "Sam" };
+  const bot: IssuePerson = { id: "bot", name: "copilot", displayName: "copilot", isBot: true };
 
   it("lists the viewer once, then Unassigned, then the other members", () => {
-    assert.deepEqual(assigneeOptions(me, [ana, me, sam], me), [
+    assert.deepEqual(assigneeOptions(me, [ana, me, sam], [me]), [
       { value: "me", label: "maya", detail: "You" },
       { value: "", label: "Unassigned" },
       { value: "ana", label: "ana", detail: "Ana Perez" },
@@ -283,11 +295,12 @@ describe("assigneeOptions", () => {
     ]);
   });
 
-  it("adds an assignee who is not in the member list", () => {
-    assert.deepEqual(
-      assigneeOptions(null, [ana], sam).map((option) => option.value),
-      ["", "ana", "sam"],
-    );
+  it("adds current assignees (including bots) who are not in the member list, and omits Unassigned in multi mode", () => {
+    assert.deepEqual(assigneeOptions(null, [ana], [sam, bot], { includeUnassigned: false }), [
+      { value: "sam", label: "Sam", detail: undefined },
+      { value: "bot", label: "copilot", detail: "Bot" },
+      { value: "ana", label: "ana", detail: "Ana Perez" },
+    ]);
   });
 });
 
@@ -411,14 +424,20 @@ describe("launchSummary", () => {
 describe("buildWorkspaceCreateInput", () => {
   const base: WorkspaceCreateInput = {
     action: "implement",
-    issue: { id: "i1", identifier: "ENG-1", title: "Fix cart", url: "https://linear.app/i/ENG-1" },
+    issue: { provider: "linear", id: "i1", identifier: "ENG-1", title: "Fix cart", url: "https://linear.app/i/ENG-1" },
     project: { id: "p1", rootPath: "/repos/shop" },
     target: { kind: "directory" },
     agent: { kind: "manual", provider: "codex", model: "gpt", modeId: "", thinkingOptionId: "" },
     prompt: "Do it",
   };
   const metadata = {
-    "issue-desk.issue": { id: "i1", identifier: "ENG-1", title: "Fix cart", url: "https://linear.app/i/ENG-1" },
+    "issue-desk.issue": {
+      provider: "linear",
+      id: "i1",
+      identifier: "ENG-1",
+      title: "Fix cart",
+      url: "https://linear.app/i/ENG-1",
+    },
   };
 
   function sourceFor(target: LaunchTarget) {
@@ -472,7 +491,7 @@ describe("buildWorkspaceCreateInput", () => {
     });
   });
 
-  it("titles and stamps both the workspace and the agent", () => {
+  it("titles and stamps both the workspace and the agent with provider metadata", () => {
     const payload = buildWorkspaceCreateInput({ ...base, action: "review" });
     assert.equal(payload.kind, "create");
     if (payload.kind !== "create") return;

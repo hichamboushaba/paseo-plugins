@@ -13,8 +13,8 @@ import {
 } from "react-native";
 import { type IssueLabel, type IssueStateType, type IssueSummary, isClosedState } from "../shared/types.js";
 import {
-  cycleLabel,
   dueDateTone,
+  formatAssigneesSummary,
   formatDueDate,
   formatRelativeTime,
   partitionPickerOptions,
@@ -778,21 +778,30 @@ export function PickerModal({
   theme,
   title,
   open,
-  value,
+  value = "",
+  selectedValues,
+  multi = false,
   options,
   status,
   clearValue,
   clearLabel = "Clear",
-  pinSelected = clearValue !== undefined || options.length >= SEARCHABLE_FROM,
+  pinSelected = !multi && (clearValue !== undefined || options.length >= SEARCHABLE_FROM),
+  searchable,
   anchorRef,
   popoverWidth = 300,
   onClose,
   onChange,
+  onToggle,
+  onClearAll,
+  onQueryChange,
 }: {
   theme: PluginTheme;
   title: string;
   open: boolean;
-  value: string;
+  value?: string;
+  selectedValues?: readonly string[];
+  /** Multi-select mode keeps the popover open and toggles checkmarks per row. */
+  multi?: boolean;
   options: readonly PickerOption[];
   /** Shown under the options, such as while more of them load. */
   status?: ReactNode;
@@ -801,22 +810,32 @@ export function PickerModal({
   clearLabel?: string;
   /** Shows the selected option above the others. */
   pinSelected?: boolean;
+  /** Force showing the search box (for example, when server-side search is enabled). */
+  searchable?: boolean;
   /** The trigger that the popover attaches to on wide screens. */
   anchorRef: RefObject<View | null>;
   /** The popover grows past this to match a wider trigger. */
   popoverWidth?: number;
   onClose: () => void;
-  onChange: (value: string) => void;
+  onChange?: (value: string) => void;
+  onToggle?: (value: string) => void;
+  onClearAll?: () => void;
+  onQueryChange?: (query: string) => void;
 }) {
   const sz = sizes(theme);
   const compact = useContext(LayoutContext);
   const [query, setQuery] = useState("");
+  const updateQuery = (next: string) => {
+    setQuery(next);
+    onQueryChange?.(next);
+  };
+  const selectedSet = new Set(multi ? (selectedValues ?? []) : [value]);
   // A closed picker has nothing to list, so it skips the work of sorting and filtering its options.
   const { pinned, items } = open
-    ? partitionPickerOptions(options, value, { pinSelected, clearValue, query })
+    ? partitionPickerOptions(options, value, { pinSelected: !multi && pinSelected, clearValue, query })
     : { pinned: null, items: [] };
   const close = () => {
-    setQuery("");
+    updateQuery("");
     onClose();
   };
   const rowStyle = {
@@ -838,16 +857,20 @@ export function PickerModal({
     </View>
   );
   const optionRow = (option: PickerOption) => {
-    const selected = option.value === value;
+    const selected = selectedSet.has(option.value);
     return (
       <Pressable
         key={option.value}
-        accessibilityRole="radio"
+        accessibilityRole={multi ? "checkbox" : "radio"}
         accessibilityLabel={option.label}
         accessibilityState={{ checked: selected }}
         onPress={() => {
-          onChange(option.value);
-          close();
+          if (multi) {
+            onToggle?.(option.value);
+          } else {
+            onChange?.(option.value);
+            close();
+          }
         }}
         style={({ pressed }) => ({
           ...rowStyle,
@@ -874,7 +897,7 @@ export function PickerModal({
           accessibilityLabel={`${clearLabel} ${option.label}`}
           hitSlop={8}
           onPress={() => {
-            onChange(clearValue);
+            onChange?.(clearValue);
             close();
           }}
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, opacity: pressed ? 0.6 : 1 })}
@@ -885,7 +908,31 @@ export function PickerModal({
       )}
     </View>
   );
-  const pinnedSection = pinned ? (
+  const multiClearSection =
+    multi && onClearAll && (selectedValues?.length ?? 0) > 0 && query.trim() === "" ? (
+      <View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={clearLabel}
+          onPress={() => {
+            onClearAll();
+            close();
+          }}
+          style={({ pressed }) => ({
+            ...rowStyle,
+            borderRadius: 8,
+            backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+          })}
+        >
+          <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.base }}>{clearLabel}</Text>
+        </Pressable>
+        {items.length > 0 ? (
+          <View style={{ height: 1, marginVertical: 6, backgroundColor: theme.colors.border }} />
+        ) : null}
+      </View>
+    ) : null;
+  const pinnedSection = multiClearSection ?? (pinned ? (
     <View>
       <View style={{ paddingHorizontal: 12, paddingTop: 4 }}>
         <FieldLabel theme={theme}>Selected</FieldLabel>
@@ -895,14 +942,14 @@ export function PickerModal({
         <View style={{ height: 1, marginVertical: 8, backgroundColor: theme.colors.border }} />
       ) : null}
     </View>
-  ) : null;
-  const long = options.length >= SEARCHABLE_FROM;
+  ) : null);
+  const long = searchable || options.length >= SEARCHABLE_FROM;
   const footer = status ? <View style={{ padding: 12 }}>{status}</View> : null;
   const searchField = (placeholder: string, autoFocus: boolean) => (
     <View style={{ justifyContent: "center" }}>
       <TextInput
         value={query}
-        onChangeText={setQuery}
+        onChangeText={updateQuery}
         autoFocus={autoFocus}
         placeholder={placeholder}
         placeholderTextColor={theme.colors.foregroundMuted}
@@ -911,7 +958,7 @@ export function PickerModal({
         autoCorrect={false}
         style={{ ...fieldStyle(theme), paddingRight: 36 }}
       />
-      {query.length > 0 ? <FieldClearButton theme={theme} onPress={() => setQuery("")} /> : null}
+      {query.length > 0 ? <FieldClearButton theme={theme} onPress={() => updateQuery("")} /> : null}
     </View>
   );
   const list = (style: ViewStyle) => (
@@ -920,13 +967,13 @@ export function PickerModal({
       contentContainerStyle={{ padding: 8 }}
       keyboardShouldPersistTaps="handled"
       data={items}
-      extraData={value}
+      extraData={multi ? selectedValues : value}
       keyExtractor={(option) => option.value}
       ListHeaderComponent={pinnedSection}
       ListEmptyComponent={
         <View style={{ alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 32 }}>
           <Muted theme={theme}>No matches</Muted>
-          <Button theme={theme} inline variant="subtle" size="sm" label="Clear search" onPress={() => setQuery("")} />
+          <Button theme={theme} inline variant="subtle" size="sm" label="Clear search" onPress={() => updateQuery("")} />
         </View>
       }
       ListFooterComponent={footer}
@@ -1351,11 +1398,12 @@ export const IssueCard = memo(function IssueCard({
   const { hovered, reset, handlers } = useHover();
   const prs = issue.linkedPrs;
   const prText = prs.length === 1 && prs[0].number !== null ? `#${prs[0].number}` : String(prs.length);
-  const assignee = issue.assignee?.displayName ?? "Unassigned";
+  const assignee = formatAssigneesSummary(issue.assignees);
+  const cardId = issue.cardIdentifier ?? issue.identifier;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${issue.identifier}, ${issue.title}, ${issue.state.name}, ${assignee}`}
+      accessibilityLabel={`${cardId}, ${issue.title}, ${issue.state.name}, ${assignee}`}
       accessibilityState={{ selected }}
       onPress={() => {
         reset();
@@ -1387,14 +1435,16 @@ export const IssueCard = memo(function IssueCard({
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {showState ? <StateDot color={issue.state.color} type={issue.state.type} size={11} /> : null}
         <Text
+          numberOfLines={1}
           style={{
+            flexShrink: 1,
             color: theme.colors.foregroundMuted,
             fontSize: sz.sm,
             fontWeight: "500",
             fontVariant: ["tabular-nums"],
           }}
         >
-          {issue.identifier}
+          {cardId}
         </Text>
         <PriorityBadge theme={theme} priority={issue.priority} label={issue.priorityLabel} />
         <View style={{ flex: 1 }} />
@@ -1417,10 +1467,10 @@ export const IssueCard = memo(function IssueCard({
               leading={<Icon name="GitPullRequest" size={12} color={theme.colors.foregroundMuted} />}
             />
           ) : null}
-          {issue.cycle ? (
+          {issue.period ? (
             <Badge
               theme={theme}
-              label={cycleLabel(issue.cycle)}
+              label={issue.period.label}
               leading={<Icon name="Repeat" size={12} color={theme.colors.foregroundMuted} />}
             />
           ) : null}

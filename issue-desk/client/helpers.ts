@@ -1,14 +1,17 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
 import { defaultAgentTitle } from "../shared/prompts.js";
+import { ANY, PROVIDER_META } from "../shared/providers.js";
 import {
   compareStates,
   type CatalogLabel,
+  type ConnectionStatus,
   type IssuePerson,
   type IssueRelation,
   type IssueState,
   type IssueSummary,
   type LaunchAction,
   type ProjectGitInfo,
+  type ProviderId,
 } from "../shared/types.js";
 
 export type Tone = "muted" | "accent" | "success" | "warning" | "danger";
@@ -23,6 +26,16 @@ export type AgentProfile = NonNullable<DaemonConfig["agentProfiles"]>[number];
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export function pickActiveProvider(
+  connection: { linear: ConnectionStatus; github: ConnectionStatus },
+  preferred: ProviderId,
+): ProviderId | null {
+  if (connection.linear.connected && connection.github.connected) return preferred;
+  if (connection.linear.connected) return "linear";
+  if (connection.github.connected) return "github";
+  return null;
 }
 
 // Issue grouping
@@ -75,10 +88,6 @@ export function filterIssuesByStatusTab(
   return issues.filter((issue) => activeStateName === null || issue.state.name === activeStateName);
 }
 
-export function cycleLabel(cycle: { name: string | null; number: number }): string {
-  return cycle.name?.trim() || `Cycle ${cycle.number}`;
-}
-
 export function relationLabel(relation: Pick<IssueRelation, "type" | "direction">): string {
   const incoming = relation.direction === "incoming";
   switch (relation.type) {
@@ -93,60 +102,65 @@ export function relationLabel(relation: Pick<IssueRelation, "type" | "direction"
   }
 }
 
+export function formatAssigneesSummary(assignees: readonly IssuePerson[]): string {
+  if (assignees.length === 0) return "Unassigned";
+  if (assignees.length === 1) return assignees[0].displayName;
+  return `${assignees[0].displayName} +${assignees.length - 1}`;
+}
+
+export function formatAssigneesDetail(assignees: readonly IssuePerson[]): string {
+  if (assignees.length === 0) return "Unassigned";
+  return assignees.map((person) => person.displayName).join(", ");
+}
+
 // Filters
 
-export const ANY = "any";
-
-export const RELATIVE_CYCLES: readonly { value: string; label: string }[] = [
-  { value: ANY, label: "Any" },
-  { value: "current", label: "Current" },
-  { value: "next", label: "Next" },
-  { value: "previous", label: "Previous" },
-  { value: "none", label: "No cycle" },
-];
+export { ANY };
 
 /**
- * One entry per label name, as Linear's own picker shows it. With a team chosen, that team's copy of a label is shown
- * instead of a workspace label of the same name. Team labels come first, then workspace labels, each group alphabetical.
+ * One entry per label name. With a container chosen, that container's copy of a label is shown
+ * instead of a workspace label of the same name. Container labels come first, then global labels, each group alphabetical.
  */
-export function dedupeCatalogLabels(labels: readonly CatalogLabel[], teamId: string | null): CatalogLabel[] {
+export function dedupeCatalogLabels(labels: readonly CatalogLabel[], containerId: string | null): CatalogLabel[] {
   const representatives = new Map<string, CatalogLabel>();
   for (const label of labels) {
-    if (teamId && label.teamId && label.teamId !== teamId) continue;
+    if (containerId && label.containerId && label.containerId !== containerId) continue;
     const key = label.name.trim().toLowerCase();
     const current = representatives.get(key);
-    if (!current || labelRank(label, teamId) > labelRank(current, teamId)) representatives.set(key, label);
+    if (!current || labelRank(label, containerId) > labelRank(current, containerId)) representatives.set(key, label);
   }
   return [...representatives.values()].sort(
-    (a, b) => (a.teamId === null ? 1 : 0) - (b.teamId === null ? 1 : 0) || a.name.localeCompare(b.name),
+    (a, b) => (a.containerId === null ? 1 : 0) - (b.containerId === null ? 1 : 0) || a.name.localeCompare(b.name),
   );
 }
 
-/** The chosen team's own copy ranks highest, then a copy that has a group name. */
-function labelRank(label: CatalogLabel, teamId: string | null): number {
-  return (teamId !== null && label.teamId === teamId ? 2 : 0) + (label.groupName ? 1 : 0);
+/** The chosen container's own copy ranks highest, then a copy that has a group name. */
+function labelRank(label: CatalogLabel, containerId: string | null): number {
+  return (containerId !== null && label.containerId === containerId ? 2 : 0) + (label.groupName ? 1 : 0);
 }
 
 /**
- * Filters after the Team picker changes. A label name stays selected when a workspace label or the chosen team's copy
- * has it. With Any, every team's copy counts. The catalog and the facets of the team that was selected before are the
- * labels the picker knows about.
+ * Filters after the Team / Repository picker changes. A label name stays selected when a workspace label
+ * or the chosen container's copy has it. With Any, every container's copy counts.
  */
-export function filtersForTeam(
-  teamId: string | null,
-  current: { cycle: string; labelName: string | null },
+export function filtersForContainer(
+  containerId: string | null,
+  current: { period: string; labelName: string | null },
   catalogLabels: readonly CatalogLabel[],
   loadedLabels: readonly CatalogLabel[] = [],
-): { teamId: string | null; cycle: string; labelName: string | null } {
+  provider: ProviderId = "linear",
+): { containerId: string | null; period: string; labelName: string | null } {
+  const presets = PROVIDER_META[provider].periodPresets;
   const keepLabel =
     current.labelName !== null &&
     [...catalogLabels, ...loadedLabels].some(
       (label) =>
-        label.name === current.labelName && (teamId === null || label.teamId === null || label.teamId === teamId),
+        label.name === current.labelName &&
+        (containerId === null || label.containerId === null || label.containerId === containerId),
     );
   return {
-    teamId,
-    cycle: RELATIVE_CYCLES.some((cycle) => cycle.value === current.cycle) ? current.cycle : ANY,
+    containerId,
+    period: presets.some((preset) => preset.value === current.period) ? current.period : ANY,
     labelName: keepLabel ? current.labelName : null,
   };
 }
@@ -219,24 +233,39 @@ export function placeAnchoredPopover(
 
 export const UNASSIGNED = "";
 
-/** The viewer first, then "Unassigned", then the rest of the team. */
+/** The viewer first, then optional "Unassigned", then the rest of the members (plus any current assignees not in the list). */
 export function assigneeOptions(
   viewer: IssuePerson | null,
   members: readonly IssuePerson[],
-  current: IssuePerson | null,
+  current: readonly IssuePerson[],
+  options: { includeUnassigned?: boolean } = {},
 ): { value: string; label: string; detail?: string }[] {
-  const others = members.filter((member) => member.id !== viewer?.id);
-  // The assignee may have left the team, or its members may still be loading.
-  if (current && current.id !== viewer?.id && !others.some((member) => member.id === current.id)) others.push(current);
-  return [
-    ...(viewer ? [{ value: viewer.id, label: viewer.displayName, detail: "You" }] : []),
-    { value: UNASSIGNED, label: "Unassigned" },
-    ...others.map(({ id, name, displayName }) => ({
-      value: id,
-      label: displayName,
-      detail: name === displayName ? undefined : name,
-    })),
-  ];
+  const includeUnassigned = options.includeUnassigned ?? true;
+  const seen = new Set<string>();
+  const out: { value: string; label: string; detail?: string }[] = [];
+
+  if (viewer) {
+    seen.add(viewer.id);
+    out.push({ value: viewer.id, label: viewer.displayName, detail: "You" });
+  }
+  if (includeUnassigned) {
+    out.push({ value: UNASSIGNED, label: "Unassigned" });
+  }
+
+  const pushPerson = (person: IssuePerson) => {
+    if (seen.has(person.id)) return;
+    seen.add(person.id);
+    const detail = person.isBot
+      ? "Bot"
+      : person.name === person.displayName
+        ? undefined
+        : person.name;
+    out.push({ value: person.id, label: person.displayName, detail });
+  };
+
+  for (const person of current) pushPerson(person);
+  for (const member of members) pushPerson(member);
+  return out;
 }
 
 // Dates
@@ -262,7 +291,7 @@ export function formatRelativeTime(iso: string, now: Date = new Date()): string 
   return shortDate(date, now);
 }
 
-/** Linear due dates are calendar days ("2026-03-04"), so they are read in the viewer's time zone. */
+/** Due dates are calendar days ("2026-03-04"), so they are read in the viewer's time zone. */
 function parseDueDate(dueDate: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dueDate);
   return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
@@ -365,7 +394,7 @@ export function launchSummary(input: {
 
 export interface WorkspaceCreateInput {
   action: LaunchAction;
-  issue: Pick<IssueSummary, "id" | "identifier" | "title" | "url">;
+  issue: Pick<IssueSummary, "provider" | "id" | "identifier" | "title" | "url">;
   project: { id: string; rootPath: string };
   target: LaunchTarget;
   agent: AgentChoice;
@@ -431,7 +460,13 @@ export function buildWorkspaceCreateInput(input: WorkspaceCreateInput): LaunchPa
   const { issue, target } = input;
   const title = defaultAgentTitle(input.action, issue);
   const metadata = {
-    "issue-desk.issue": { id: issue.id, identifier: issue.identifier, title: issue.title, url: issue.url },
+    "issue-desk.issue": {
+      provider: issue.provider,
+      id: issue.id,
+      identifier: issue.identifier,
+      title: issue.title,
+      url: issue.url,
+    },
   };
   const agent = { config: buildAgentConfig(input.agent), title, prompt: input.prompt, metadata };
   if (target.kind === "workspace") {

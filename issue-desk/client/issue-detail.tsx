@@ -1,15 +1,23 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type DimensionValue, Pressable, Text, View } from "react-native";
+import { PROVIDER_META } from "../shared/providers.js";
 import { addCommentRpc } from "../shared/rpc.js";
-import type { IssueDetail, IssueRef, LaunchAction, LinkedPr } from "../shared/types.js";
-import { issueDetailKey, useCatalog, useIssueDetail, useTeamFacets, useUpdateIssue } from "./data.js";
+import type { IssueDetail, IssuePerson, IssueRef, LaunchAction, LinkedPr, ProviderId } from "../shared/types.js";
+import {
+  issueDetailKey,
+  useCatalog,
+  useContainerFacets,
+  useIssueDetail,
+  useSearchMembers,
+  useUpdateIssue,
+} from "./data.js";
 import {
   assigneeOptions,
-  cycleLabel,
   errorMessage,
+  formatAssigneesDetail,
   formatRelativeTime,
   relationLabel,
   type Tone,
@@ -34,14 +42,23 @@ import {
   ValueButton,
 } from "./ui.js";
 
-/** The rest of a picker whose options come from the issue's team. */
+function useDebounced(value: string, delay: number): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
+
+/** The rest of a picker whose options come from the issue's team or repository. */
 function FacetsStatus({
   theme,
   facets,
   what,
 }: {
   theme: PluginTheme;
-  facets: ReturnType<typeof useTeamFacets>;
+  facets: ReturnType<typeof useContainerFacets>;
   what: string;
 }) {
   if (facets.isPending) return <InlineLoading theme={theme} label={`Loading ${what}`} />;
@@ -54,12 +71,31 @@ function FacetsStatus({
   );
 }
 
-function StatusControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetail }) {
+function StatusControl({
+  theme,
+  provider,
+  issue,
+}: {
+  theme: PluginTheme;
+  provider: ProviderId;
+  issue: IssueDetail;
+}) {
   const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
-  const facets = useTeamFacets(issue.team.id);
-  const update = useUpdateIssue();
+  const facets = useContainerFacets(provider, issue.canChangeState ? issue.container.id : null);
+  const update = useUpdateIssue(provider);
   const states = facets.data?.states ?? [issue.state];
+
+  if (!issue.canChangeState) {
+    return (
+      <Badge
+        theme={theme}
+        label={issue.state.name}
+        leading={<StateDot color={issue.state.color} type={issue.state.type} size={10} />}
+      />
+    );
+  }
+
   return (
     <>
       <View ref={anchorRef} collapsable={false} style={{ flexShrink: 1 }}>
@@ -94,29 +130,86 @@ function StatusControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetai
   );
 }
 
-function AssigneeControl({ theme, issue }: { theme: PluginTheme; issue: IssueDetail }) {
+function AssigneeControl({
+  theme,
+  provider,
+  issue,
+}: {
+  theme: PluginTheme;
+  provider: ProviderId;
+  issue: IssueDetail;
+}) {
+  const meta = PROVIDER_META[provider];
   const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
-  const facets = useTeamFacets(issue.team.id);
-  const viewer = useCatalog().data?.viewer ?? null;
-  const update = useUpdateIssue();
-  const current = issue.assignee?.id ?? UNASSIGNED;
-  const assign = (id: string) => {
-    if (id !== current) update.mutate({ issueId: issue.id, assigneeId: id === UNASSIGNED ? null : id });
+  const [memberQuery, setMemberQuery] = useState("");
+  const debouncedQuery = useDebounced(memberQuery, 250);
+  const facets = useContainerFacets(provider, issue.canAssign ? issue.container.id : null);
+  const hasMoreMembers = Boolean(facets.data?.hasMoreMembers);
+  const searchedMembers = useSearchMembers(provider, issue.container.id, debouncedQuery, hasMoreMembers && open);
+  const viewer = useCatalog(provider).data?.viewer ?? null;
+  const update = useUpdateIssue(provider);
+
+  const currentIds = issue.assignees.map((person) => person.id);
+  const mergedMembers = useMemo(() => {
+    const byId = new Map<string, IssuePerson>();
+    for (const member of facets.data?.members ?? []) byId.set(member.id, member);
+    for (const member of searchedMembers.data ?? []) byId.set(member.id, member);
+    return [...byId.values()];
+  }, [facets.data?.members, searchedMembers.data]);
+
+  const summary = formatAssigneesDetail(issue.assignees);
+  const viewerAssigned = viewer !== null && currentIds.includes(viewer.id);
+
+  if (!issue.canAssign) {
+    return (
+      <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: sizes(theme).base }}>{summary}</Text>
+    );
+  }
+
+  const options = assigneeOptions(viewer, mergedMembers, issue.assignees, {
+    includeUnassigned: !meta.multiAssignee,
+  });
+
+  const assignSingle = (id: string) => {
+    const current = currentIds[0] ?? UNASSIGNED;
+    if (id === current) return;
+    if (id === UNASSIGNED) {
+      if (currentIds.length > 0) update.mutate({ issueId: issue.id, removeAssigneeIds: currentIds });
+    } else {
+      update.mutate({ issueId: issue.id, addAssigneeIds: [id] });
+    }
   };
+
+  const toggleMulti = (id: string) => {
+    if (currentIds.includes(id)) {
+      update.mutate({ issueId: issue.id, removeAssigneeIds: [id] });
+    } else {
+      update.mutate({ issueId: issue.id, addAssigneeIds: [id] });
+    }
+  };
+
+  const pickerStatus = !facets.data ? (
+    <FacetsStatus theme={theme} facets={facets} what={provider === "github" ? "assignable users" : "team members"} />
+  ) : searchedMembers.isFetching ? (
+    <InlineLoading theme={theme} label="Searching users" />
+  ) : hasMoreMembers && memberQuery.trim() === "" ? (
+    <Muted theme={theme}>Type a username to search all assignable users.</Muted>
+  ) : undefined;
+
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
       <View ref={anchorRef} collapsable={false} style={{ flexShrink: 1 }}>
         <ValueButton
           theme={theme}
           name="Assignee"
-          value={issue.assignee?.displayName ?? "Unassigned"}
+          value={summary}
           leading={<Icon name="CircleUser" size={14} color={theme.colors.foregroundMuted} />}
           saving={update.isPending}
           onPress={() => setOpen(true)}
         />
       </View>
-      {viewer && viewer.id !== current ? (
+      {viewer && !viewerAssigned ? (
         <Button
           theme={theme}
           inline
@@ -125,21 +218,36 @@ function AssigneeControl({ theme, issue }: { theme: PluginTheme; issue: IssueDet
           icon="UserPlus"
           label="Assign to me"
           disabled={update.isPending}
-          onPress={() => assign(viewer.id)}
+          onPress={() => update.mutate({ issueId: issue.id, addAssigneeIds: [viewer.id] })}
         />
       ) : null}
       <PickerModal
         theme={theme}
-        title="Assignee"
+        title={meta.multiAssignee ? "Assignees" : "Assignee"}
         open={open}
-        value={current}
-        clearValue={UNASSIGNED}
-        clearLabel="Unassign"
-        options={assigneeOptions(viewer, facets.data?.members ?? [], issue.assignee)}
-        status={facets.data ? undefined : <FacetsStatus theme={theme} facets={facets} what="team members" />}
+        multi={meta.multiAssignee}
+        value={currentIds[0] ?? UNASSIGNED}
+        selectedValues={currentIds}
+        searchable={hasMoreMembers}
+        clearValue={meta.multiAssignee ? undefined : UNASSIGNED}
+        clearLabel={meta.multiAssignee ? "Unassign all" : "Unassign"}
+        options={options}
+        status={pickerStatus}
         anchorRef={anchorRef}
-        onClose={() => setOpen(false)}
-        onChange={assign}
+        onClose={() => {
+          setOpen(false);
+          setMemberQuery("");
+        }}
+        onQueryChange={hasMoreMembers ? setMemberQuery : undefined}
+        onChange={meta.multiAssignee ? undefined : assignSingle}
+        onToggle={meta.multiAssignee ? toggleMulti : undefined}
+        onClearAll={
+          meta.multiAssignee
+            ? () => {
+                if (currentIds.length > 0) update.mutate({ issueId: issue.id, removeAssigneeIds: currentIds });
+              }
+            : undefined
+        }
       />
     </View>
   );
@@ -172,26 +280,37 @@ function MetaItem({
   );
 }
 
-function MetadataCard({ theme, compact, issue }: { theme: PluginTheme; compact: boolean; issue: IssueDetail }) {
+function MetadataCard({
+  theme,
+  compact,
+  provider,
+  issue,
+}: {
+  theme: PluginTheme;
+  compact: boolean;
+  provider: ProviderId;
+  issue: IssueDetail;
+}) {
+  const meta = PROVIDER_META[provider];
   const column = compact ? "50%" : "33.33%";
   return (
     <Card theme={theme}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 10 }}>
         {/* Two columns wide, to fit "Assign to me" beside the name. */}
-        <MetaItem theme={theme} label="Assignee" width={compact ? "100%" : "66.66%"}>
-          <AssigneeControl theme={theme} issue={issue} />
+        <MetaItem theme={theme} label={meta.multiAssignee ? "Assignees" : "Assignee"} width={compact ? "100%" : "66.66%"}>
+          <AssigneeControl theme={theme} provider={provider} issue={issue} />
         </MetaItem>
-        <MetaItem theme={theme} label="Team" width={column}>
-          {issue.team.name}
+        <MetaItem theme={theme} label={meta.containerLabel} width={column}>
+          {issue.container.name}
         </MetaItem>
         {issue.project ? (
           <MetaItem theme={theme} label="Project" width={column}>
             {issue.project.name}
           </MetaItem>
         ) : null}
-        {issue.cycle ? (
-          <MetaItem theme={theme} label="Cycle" width={column}>
-            {cycleLabel(issue.cycle)}
+        {issue.period ? (
+          <MetaItem theme={theme} label={meta.periodLabel} width={column}>
+            {issue.period.label}
           </MetaItem>
         ) : null}
         {issue.dueDate ? (
@@ -282,38 +401,56 @@ function IssueRefRow({
   );
 }
 
-function CommentsCard({ theme, issue }: { theme: PluginTheme; issue: IssueDetail }) {
+function formatAssociation(raw: string | null | undefined): string | null {
+  if (!raw || raw.toUpperCase() === "NONE") return null;
+  return raw.toLowerCase().replace(/_/g, " ");
+}
+
+function CommentsCard({
+  theme,
+  provider,
+  issue,
+}: {
+  theme: PluginTheme;
+  provider: ProviderId;
+  issue: IssueDetail;
+}) {
   const sz = sizes(theme);
+  const meta = PROVIDER_META[provider];
   const addComment = useRpc(addCommentRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState("");
   const post = useMutation({
-    mutationFn: () => addComment({ issueId: issue.id, body: draft.trim() }),
+    mutationFn: () => addComment({ provider, issueId: issue.id, body: draft.trim() }),
     onSuccess: () => {
       setDraft("");
-      toast.show("Comment posted to Linear.", { variant: "success" });
-      return queryClient.invalidateQueries({ queryKey: issueDetailKey(issue.id) });
+      toast.show(`Comment posted to ${meta.label}.`, { variant: "success" });
+      return queryClient.invalidateQueries({ queryKey: issueDetailKey(provider, issue.id) });
     },
   });
   return (
     <Card theme={theme} title={issue.comments.length > 0 ? `Comments (${issue.comments.length})` : "Comments"}>
-      {issue.comments.map((comment) => (
-        <View
-          key={comment.id}
-          style={{ gap: 4, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
-              {comment.authorName}
-            </Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
-              {formatRelativeTime(comment.createdAt)}
-            </Text>
+      {issue.comments.map((comment) => {
+        const assoc = formatAssociation(comment.authorAssociation);
+        return (
+          <View
+            key={comment.id}
+            style={{ gap: 4, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}
+          >
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
+                {comment.authorName}
+              </Text>
+              {assoc ? <Badge theme={theme} label={assoc} /> : null}
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
+                {formatRelativeTime(comment.createdAt)}
+              </Text>
+            </View>
+            <Markdown>{comment.body}</Markdown>
           </View>
-          <Markdown>{comment.body}</Markdown>
-        </View>
-      ))}
+        );
+      })}
       <TextInput
         multiline
         value={draft}
@@ -341,18 +478,20 @@ function CommentsCard({ theme, issue }: { theme: PluginTheme; issue: IssueDetail
 function IssueBody({
   theme,
   compact,
+  provider,
   issue,
   onOpenIssue,
 }: {
   theme: PluginTheme;
   compact: boolean;
+  provider: ProviderId;
   issue: IssueDetail;
   onOpenIssue: (id: string) => void;
 }) {
   const description = issue.description?.trim();
   return (
     <>
-      <MetadataCard theme={theme} compact={compact} issue={issue} />
+      <MetadataCard theme={theme} compact={compact} provider={provider} issue={issue} />
       <Card theme={theme} title="Description">
         {description ? <Markdown>{description}</Markdown> : <Muted theme={theme}>No description.</Muted>}
       </Card>
@@ -392,7 +531,7 @@ function IssueBody({
           </View>
         </Card>
       ) : null}
-      <CommentsCard theme={theme} issue={issue} />
+      <CommentsCard theme={theme} provider={provider} issue={issue} />
     </>
   );
 }
@@ -400,6 +539,7 @@ function IssueBody({
 export function IssueDetailView({
   theme,
   compact,
+  provider,
   issueId,
   onBack,
   onOpenIssue,
@@ -407,6 +547,7 @@ export function IssueDetailView({
 }: {
   theme: PluginTheme;
   compact: boolean;
+  provider: ProviderId;
   issueId: string;
   /** Absent in the split view, where the list stays visible. */
   onBack?: () => void;
@@ -414,7 +555,8 @@ export function IssueDetailView({
   onLaunch: (action: LaunchAction) => void;
 }) {
   const sz = sizes(theme);
-  const detail = useIssueDetail(issueId);
+  const meta = PROVIDER_META[provider];
+  const detail = useIssueDetail(provider, issueId);
   const issue = detail.data;
 
   const size = compact ? "lg" : "md";
@@ -467,11 +609,11 @@ export function IssueDetailView({
               <Text
                 selectable
                 numberOfLines={1}
-                style={{ color: theme.colors.foregroundMuted, fontSize: sz.base, fontWeight: "500" }}
+                style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: sz.base, fontWeight: "500" }}
               >
                 {issue.identifier}
               </Text>
-              <StatusControl key={issue.id} theme={theme} issue={issue} />
+              <StatusControl key={issue.id} theme={theme} provider={provider} issue={issue} />
               <PriorityBadge theme={theme} priority={issue.priority} label={issue.priorityLabel} />
             </>
           ) : null}
@@ -480,7 +622,7 @@ export function IssueDetailView({
           <IconButton
             theme={theme}
             icon="ExternalLink"
-            label="Open in Linear"
+            label={`Open in ${meta.label}`}
             compact={compact}
             onPress={() => void openExternalUrl(issue.url)}
           />
@@ -517,7 +659,8 @@ export function IssueDetailView({
               onRetry={() => void detail.refetch()}
             />
           ) : null}
-          <IssueBody theme={theme} compact={compact} issue={issue} onOpenIssue={onOpenIssue} />
+          {issue.warning ? <ErrorBanner theme={theme} tone="warning" message={issue.warning} /> : null}
+          <IssueBody theme={theme} compact={compact} provider={provider} issue={issue} onOpenIssue={onOpenIssue} />
         </ScrollView>
       ) : detail.isError ? (
         <View style={{ flex: 1, padding: 16 }}>

@@ -5,17 +5,23 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { resolveMappedProject } from "../shared/mapping.js";
 import { composeLaunchPrompt } from "../shared/prompts.js";
-import { inspectProjectGitRpc, markInProgressRpc, matchProjectsToPrsRpc } from "../shared/rpc.js";
+import {
+  inspectProjectGitRpc,
+  markInProgressRpc,
+  matchProjectsToReposRpc,
+} from "../shared/rpc.js";
 import type { AgentMode, IssueDeskSettings, ProviderChoice, RepoConfig } from "../shared/settings.js";
-import type { HostProject, IssueDetail, LaunchAction, ProjectGitInfo } from "../shared/types.js";
+import type { HostProject, IssueDetail, LaunchAction, ProjectGitInfo, ProviderId } from "../shared/types.js";
 import {
   issueDetailKey,
+  issuesKey,
   type IssueDeskSettingsHandle,
-  ISSUES_KEY,
   ROOT_KEY,
   useAgentProfiles,
+  useCatalog,
   useHostProjects,
   useIssueDetail,
+  useUpdateIssue,
 } from "./data.js";
 import {
   type AgentChoice,
@@ -60,6 +66,7 @@ interface LaunchViewProps {
   compact: boolean;
   hostId: string;
   navigation: PluginScreenProps["navigation"];
+  provider: ProviderId;
   issueId: string;
   action: LaunchAction;
   onActionChange: (action: LaunchAction) => void;
@@ -104,6 +111,7 @@ function RepositoryCard({
           label="Project"
           value={selected?.id ?? ""}
           pinSelected
+          placeholder="Choose a repository"
           options={projects.map((project) => ({
             value: project.id,
             label: project.name,
@@ -551,7 +559,7 @@ function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }
 /** The choices of this launch, saved as the defaults for the next one. */
 function rememberLaunch(
   settings: IssueDeskSettings,
-  teamKey: string,
+  containerKey: string,
   projectId: string,
   agent: AgentChoice,
 ): IssueDeskSettings {
@@ -560,7 +568,7 @@ function rememberLaunch(
     ...settings,
     remembered: {
       ...remembered,
-      lastProjectByTeam: { ...remembered.lastProjectByTeam, [teamKey]: projectId },
+      lastProjectByTeam: { ...remembered.lastProjectByTeam, [containerKey]: projectId },
       agentMode: agent.kind,
       ...(agent.kind === "profile"
         ? { profileId: agent.profile.id }
@@ -584,6 +592,7 @@ function LaunchForm({
   compact,
   hostId,
   navigation,
+  provider,
   action,
   settings,
   openSettings,
@@ -592,9 +601,11 @@ function LaunchForm({
   const paseo = usePaseo();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const matchProjects = useRpc(matchProjectsToPrsRpc);
+  const matchProjects = useRpc(matchProjectsToReposRpc);
   const inspectGit = useRpc(inspectProjectGitRpc);
   const markInProgress = useRpc(markInProgressRpc);
+  const updateGitHubIssue = useUpdateIssue("github");
+  const viewer = useCatalog(provider).data?.viewer ?? null;
   const { defaults, remembered, repos } = settings.values;
 
   // Each choice is null until the user makes it, so the defaults can still follow loaded data.
@@ -609,6 +620,7 @@ function LaunchForm({
   const [providerChoice, setProviderChoice] = useState<string | null>(null);
   const [manualChoices, setManualChoices] = useState<Record<string, Partial<ProviderChoice>>>({});
   const [markChoice, setMarkChoice] = useState<boolean | null>(null);
+  const [assignChoice, setAssignChoice] = useState<boolean | null>(null);
   const [commentsChoice, setCommentsChoice] = useState<boolean | null>(null);
   const [notes, setNotes] = useState("");
 
@@ -616,20 +628,22 @@ function LaunchForm({
   const projectsQuery = useHostProjects();
   const projects = projectsQuery.data ?? [];
   const prRepos = [...new Set(issue.linkedPrs.flatMap((pr) => (pr.repo ? [pr.repo] : [])))];
-  const canMatchPrs = prRepos.length > 0 && projects.length > 0;
-  const prMatch = useQuery({
-    queryKey: [ROOT_KEY, "pr-projects", prRepos, projects.map((entry) => entry.id)],
-    enabled: canMatchPrs,
+  const issueRepo = issue.provider === "github" ? issue.container.key : null;
+  const canMatchRepos = (prRepos.length > 0 || issueRepo !== null) && projects.length > 0;
+  const repoMatch = useQuery({
+    queryKey: [ROOT_KEY, "repo-projects", prRepos, issueRepo, projects.map((entry) => entry.id)],
+    enabled: canMatchRepos,
     staleTime: 60_000,
-    queryFn: () => matchProjects({ prRepos }),
+    queryFn: () => matchProjects({ prRepos, issueRepo }),
   });
-  const matching = projectsQuery.isPending || (canMatchPrs && prMatch.isPending);
+  const matching = projectsQuery.isPending || (canMatchRepos && repoMatch.isPending);
   const match = resolveMappedProject({
     issue,
     projects,
     repos,
     lastProjectByTeam: remembered.lastProjectByTeam,
-    prMatchedProjectIds: prMatch.data?.matchedProjectIds,
+    prMatchedProjectIds: repoMatch.data?.prMatchedProjectIds,
+    issueRepoMatchedProjectIds: repoMatch.data?.issueRepoMatchedProjectIds,
   });
   const projectId = projectChoice ?? (matching ? null : match.projectId);
   const project = projects.find((entry) => entry.id === projectId) ?? null;
@@ -742,7 +756,8 @@ function LaunchForm({
   let agent: AgentChoice | null = null;
   if (agentMode === "manual") {
     // Wait for the modes too, or a remembered mode would be dropped without a word.
-    if (manualProvider && manualChoice.model && !options.modes.isPending) agent = { kind: "manual", provider: manualProvider, ...manualChoice };
+    if (manualProvider && manualChoice.model && !options.modes.isPending)
+      agent = { kind: "manual", provider: manualProvider, ...manualChoice };
   } else if (profile && (profile.model || models.length > 0)) {
     agent = { kind: "profile", profile, defaultModel: defaultModelId(models) };
   }
@@ -753,8 +768,15 @@ function LaunchForm({
       !providerMissing &&
       (options.models.isPending || (agentMode === "manual" && options.modes.isPending)));
 
-  // Prompt
-  const markIssue = action === "implement" && (markChoice ?? defaults.markInProgress);
+  // Prompt and post-launch actions
+  const markIssue = provider === "linear" && action === "implement" && (markChoice ?? defaults.markInProgress);
+  const canOfferGitHubAssign =
+    provider === "github" &&
+    action === "implement" &&
+    issue.canAssign &&
+    viewer !== null &&
+    !issue.assignees.some((assignee) => assignee.id === viewer.id);
+  const assignOnGitHub = canOfferGitHubAssign && (assignChoice ?? defaults.assignOnLaunch);
   const includeComments = commentsChoice ?? defaults.includeComments;
   const targetBranch =
     target?.kind === "new-branch"
@@ -777,8 +799,8 @@ function LaunchForm({
     else void openExternalUrl(`paseo://h/${encodeURIComponent(hostId)}/agent/${encodeURIComponent(agentId)}`);
   };
 
-  /** Runs after the agent has started, so a failed launch never moves the issue in Linear. */
-  const moveIssue = async () => {
+  /** Runs after the agent has started, so a failed launch never mutates the tracker. */
+  const moveLinearIssue = async () => {
     try {
       const result = await markInProgress({ issueId: issue.id });
       if (result.warning) toast.show(result.warning, { variant: "warning", durationMs: 5_000 });
@@ -788,8 +810,16 @@ function LaunchForm({
         durationMs: 5_000,
       });
     }
-    void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
-    void queryClient.invalidateQueries({ queryKey: issueDetailKey(issue.id) });
+    void queryClient.invalidateQueries({ queryKey: issuesKey("linear") });
+    void queryClient.invalidateQueries({ queryKey: issueDetailKey("linear", issue.id) });
+  };
+
+  const assignGitHubIssue = async (viewerId: string) => {
+    try {
+      await updateGitHubIssue.mutateAsync({ issueId: issue.id, addAssigneeIds: [viewerId] });
+    } catch {
+      // useUpdateIssue already displays an error toast and keeps launch non-blocking.
+    }
   };
 
   const launch = useMutation({
@@ -798,6 +828,7 @@ function LaunchForm({
       target: LaunchTarget;
       agent: AgentChoice;
       markIssue: boolean;
+      assignViewerId: string | null;
     }) => {
       const payload = buildWorkspaceCreateInput({ action, issue, prompt, ...input });
       if (payload.kind === "existing") {
@@ -817,11 +848,12 @@ function LaunchForm({
       }
     },
     onSuccess: (created, input) => {
-      if (input.markIssue) void moveIssue();
+      if (input.markIssue) void moveLinearIssue();
+      if (input.assignViewerId) void assignGitHubIssue(input.assignViewerId);
       // "Start another" offers the same branch and workspace choices, so they must show what this launch created.
       void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "git"] });
       void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "workspaces"] });
-      void settings.update((current) => rememberLaunch(current, issue.team.key, input.project.id, input.agent));
+      void settings.update((current) => rememberLaunch(current, issue.container.key, input.project.id, input.agent));
       if (navigation) openAgent(created.id);
     },
   });
@@ -846,7 +878,6 @@ function LaunchForm({
   if (projectsQuery.isPending) return <Loading />;
 
   const sz = sizes(theme);
-  // Side by side when both fit. A wide layout with little room puts the second column below the first.
   const column = compact ? { gap: 12 } : { flexGrow: 1, flexShrink: 1, flexBasis: 380, minWidth: 0, gap: 12 };
   const footerSize = compact ? "lg" : "md";
   return (
@@ -956,7 +987,6 @@ function LaunchForm({
                 ) : null}
               </Card>
             ) : null}
-
           </View>
           <View style={column}>
             <Card
@@ -1024,13 +1054,22 @@ function LaunchForm({
             </Card>
 
             <Card theme={theme} step="04" title="Prompt and options">
-              {action === "implement" ? (
+              {provider === "linear" && action === "implement" ? (
                 <ToggleRow
                   theme={theme}
                   label="Mark In Progress in Linear"
                   hint="Runs once the agent has started."
                   value={markIssue}
                   onChange={setMarkChoice}
+                />
+              ) : null}
+              {canOfferGitHubAssign ? (
+                <ToggleRow
+                  theme={theme}
+                  label="Assign to me on GitHub"
+                  hint="Adds you as an assignee once the agent has started."
+                  value={assignOnGitHub}
+                  onChange={setAssignChoice}
                 />
               ) : null}
               <ToggleRow
@@ -1118,7 +1157,15 @@ function LaunchForm({
                 disabled={blocker !== null}
                 loading={launch.isPending}
                 onPress={() => {
-                  if (project && target && agent) launch.mutate({ project, target, agent, markIssue });
+                  if (project && target && agent) {
+                    launch.mutate({
+                      project,
+                      target,
+                      agent,
+                      markIssue,
+                      assignViewerId: assignOnGitHub && viewer ? viewer.id : null,
+                    });
+                  }
                 }}
               />
             )}
@@ -1129,9 +1176,9 @@ function LaunchForm({
   );
 }
 
-export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchViewProps) {
+export function LaunchView({ provider, issueId, onActionChange, onBack, ...form }: LaunchViewProps) {
   const { theme, compact, action } = form;
-  const detail = useIssueDetail(issueId);
+  const detail = useIssueDetail(provider, issueId);
   const issue = detail.data;
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
@@ -1186,7 +1233,7 @@ export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchV
         />
       </View>
       {issue ? (
-        <LaunchForm {...form} issue={issue} />
+        <LaunchForm {...form} provider={provider} issue={issue} />
       ) : detail.isError ? (
         <View style={{ padding: 16 }}>
           <ErrorBanner

@@ -1,7 +1,7 @@
 {
   "id": "issue-desk",
-  "name": "Issue Desk for Linear",
-  "description": "Browse Linear issues in a list or board, inspect details and comments, and launch Paseo agents with per-repo instructions.",
+  "name": "Issue Desk",
+  "description": "Browse Linear and GitHub issues, inspect details and comments, and launch Paseo agents with per-repo instructions.",
   "icon": "assets/icon.png",
   "media": [
     "images/browse-issues.png",

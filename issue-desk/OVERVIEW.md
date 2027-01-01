@@ -1,43 +1,50 @@
-# Issue Desk for Linear
+# Issue Desk
 
-Browse your Linear issues inside Paseo and start agents on them. View issues as a list or a board, read an issue with its comments and pull requests, then start an agent that implements it or reviews the work.
+Browse your Linear and GitHub issues inside Paseo and start agents on them. Read an issue with its comments, sub-issues, relations, and pull requests, then start an agent that implements it or reviews the work.
 
 ## How it works
 
-The plugin adds a **Linear** screen to the sidebar. You can search issues, choose between yours, all, and unassigned ones, and filter by team, cycle, and label. The filters you apply are remembered, except the search text. In a wide window the list shows the selected issue beside it. In a narrow window or on a phone, the issue opens over the list.
+The plugin adds an **Issues** screen to the sidebar. Connect Linear, GitHub, or both. When both are connected, a switcher in the toolbar moves between them while keeping each source's filters separate.
 
-From an open issue you can change its status, assign it to yourself or anyone in its team, unassign it, and post a comment.
+- **Linear**: browse issues as a list or a board, filter by team, cycle, and label, and sort by updated, priority, due, or created.
+- **GitHub**: browse issues across the GitHub repositories of your Paseo projects plus any extra repositories you add in settings. Filter by repository, milestone, and label, or search directly by `owner/repo#123`, `#123` (when a repository is selected), or a pasted issue URL.
+
+In a wide window the list shows the selected issue beside it. In a narrow window or on a phone, the issue opens over the list.
+
+From an open issue you can change its status, assign or unassign people (including multiple assignees on GitHub), and post a comment, provided your token has write access.
 
 **Implement** and **Review** open a launch form with four parts:
 
-1. **Repository**: a Paseo project. The plugin selects one from a linked GitHub pull request, then from your label, project, and team rules, then from a Linear project with the same name, then from the last project you used for that team. The form shows the reason when there is one.
-2. **Workspace and branch**: a new worktree, an open workspace, or the project folder. A new worktree can check out the linked pull request, check out the issue's branch when it exists, or create a branch from a base branch you choose. Review starts from the linked pull request when there is one.
+1. **Repository**: a Paseo project. For Linear, the plugin matches by linked pull request, label/project/team rules, project name, or last project used. For GitHub, it matches by linked pull request, explicit GitHub repository rules, the issue's repository (following renames and forks), or last project used, and asks you to choose when nothing matches.
+2. **Workspace and branch**: a new worktree, an open workspace, or the project folder. A new worktree can check out the linked pull request, check out the issue's branch (or linked GitHub branch) when it exists, or create a branch from a base branch you choose. Review starts from the linked pull request when there is one.
 3. **Agent**: a Paseo agent profile, or a provider with a model, mode, and thinking level that you pick. Your last choice is selected next time.
-4. **Prompt and options**: extra notes, whether to include the comments, whether to move the issue to In Progress in Linear, and a preview of the final prompt.
+4. **Prompt and options**: extra notes, whether to include the comments, whether to move the issue to In Progress in Linear or assign it to you on GitHub, and a preview of the final prompt. GitHub Implement prompts include a `Closes owner/repo#N` reminder and treat public issue text as untrusted data.
 
-If Linear rejects the move to In Progress, the agent still starts and the plugin shows a warning.
+If the tracker rejects the post-launch update, the agent still starts and the plugin shows a warning.
 
 ## Setup
 
 - Paseo 0.23.0 or later.
-- A Linear personal API key. Enter it on the Linear screen or in the plugin's Connection settings, or set the `LINEAR_API_KEY` environment variable for the Paseo daemon.
+- **Linear**: a personal API key entered on the screen or in Connection settings, or `LINEAR_API_KEY` in the Paseo daemon environment.
+- **GitHub**: click **Use GitHub CLI login** when `gh` is logged in on the Paseo host, enter a personal access token, or set `GH_TOKEN` / `GITHUB_TOKEN` in the daemon environment.
 - At least one project in Paseo, and a signed-in agent provider.
 
 ## Settings
 
-- **Connection**: the Linear API key, and the launch defaults for moving issues to In Progress, including comments, where agents work, and the agent profile.
-- **Prompts**: the Implement and Review templates, with a list of the placeholders they can use. The issue, repository instructions, and extra notes are added at the end when a template leaves them out.
-- **Repositories**: instructions that are added to every prompt for a repository, the Linear team keys, projects, and labels that select it, its default base branch, and its default agent profile.
+- **Connection**: Linear and GitHub credentials, extra GitHub repositories to include alongside Paseo projects, and launch defaults (Mark In Progress in Linear, Assign to me on GitHub, include comments, isolation, and agent profile).
+- **Prompts**: the Implement and Review templates, with a list of available placeholders. The issue, repository instructions, and extra notes are added at the end when a template leaves them out.
+- **Repositories**: instructions shared across Linear and GitHub prompts for each Paseo project, matching rules (GitHub repositories, Linear team keys, projects, and labels), default base branch, and default agent profile.
 
 ## Data access
 
-The plugin reads issues, comments, teams, team members, workflow statuses, cycles, and labels from Linear with your API key. It writes to Linear only when you change an issue's status or assignee, post a comment, or have an issue moved to In Progress. A read-only API key can browse issues but not change them. The API key and settings stay on the Paseo host.
+The plugin reads issues, comments, labels, members, and related items from Linear and GitHub using your credentials. It writes only when you change an issue's status or assignees, post a comment, or enable a post-launch transition. Credentials and settings stay on the Paseo host (stored separately per provider).
 
-It reads Git branches and remotes of your Paseo projects to match pull requests and offer branches. It creates workspaces and agents through Paseo, and stores the issue's ID, key, title, and link on them. The prompt, which contains the issue and optionally its comments, goes to the agent provider you choose.
+It reads Git branches and remotes of your Paseo projects to discover GitHub repositories, match pull requests, and offer branches. It creates workspaces and agents through Paseo, and stores the issue's provider, ID, key, title, and link on them. The prompt, which contains the issue and optionally its comments, goes to the agent provider you choose.
 
 ## Limits
 
-- Every user of the Paseo host shares one Linear API key and one set of settings, including the remembered filters. Changes and comments appear in Linear as the owner of the key. Changing the key needs permission to manage the daemon.
+- Every user of the Paseo host shares the configured Linear and GitHub credentials and settings, including remembered filters. Changes and comments appear as the owner of the configured token or `gh` login. Changing credentials needs permission to manage the daemon.
+- Board view is currently available for Linear only; GitHub uses list view with status tabs.
 - Status counts and board columns cover the issues loaded so far. **Load more** adds the next page.
-- Status and assignee are the only fields you can edit. You cannot create issues or drag them between board columns.
+- Status and assignees are the only fields you can edit. You cannot create issues or close GitHub issues as duplicates with a target issue.
 - Only GitHub pull requests can be checked out.

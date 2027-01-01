@@ -10,9 +10,9 @@ import {
   parseGitHubPrUrl,
   transitionToInProgress,
   updateIssue,
-  type IssueListFilters,
   type LinearOptions,
 } from "./linear.js";
+import type { IssueListFilters } from "./providers/types.js";
 
 interface Call {
   query: string;
@@ -46,8 +46,8 @@ function filters(overrides: Partial<IssueListFilters> = {}): IssueListFilters {
   return {
     assigneeScope: "all",
     search: "",
-    teamId: null,
-    cycleFilter: "any",
+    containerId: null,
+    periodFilter: "any",
     labelName: null,
     includeClosed: true,
     sortField: "updated",
@@ -137,16 +137,17 @@ describe("fetchIssues filter construction", () => {
   });
 
   it("maps current, next, previous, none, and specific cycles", async () => {
-    assert.deepEqual((await filterFor({ cycleFilter: "current" })).cycle, { isActive: { eq: true } });
-    assert.deepEqual((await filterFor({ cycleFilter: "next" })).cycle, { isNext: { eq: true } });
-    assert.deepEqual((await filterFor({ cycleFilter: "previous" })).cycle, { isPrevious: { eq: true } });
-    assert.deepEqual((await filterFor({ cycleFilter: "none" })).cycle, { null: true });
-    assert.deepEqual((await filterFor({ cycleFilter: "cycle:cyc-42" })).cycle, { id: { eq: "cyc-42" } });
-    assert.equal("cycle" in (await filterFor({ cycleFilter: "any" })), false);
+    assert.deepEqual((await filterFor({ periodFilter: "current" })).cycle, { isActive: { eq: true } });
+    assert.deepEqual((await filterFor({ periodFilter: "next" })).cycle, { isNext: { eq: true } });
+    assert.deepEqual((await filterFor({ periodFilter: "previous" })).cycle, { isPrevious: { eq: true } });
+    assert.deepEqual((await filterFor({ periodFilter: "none" })).cycle, { null: true });
+    assert.deepEqual((await filterFor({ periodFilter: "period:cyc-42" })).cycle, { id: { eq: "cyc-42" } });
+    assert.deepEqual((await filterFor({ periodFilter: "cycle:cyc-42" })).cycle, { id: { eq: "cyc-42" } });
+    assert.equal("cycle" in (await filterFor({ periodFilter: "any" })), false);
   });
 
   it("filters by team and label name, so the label matches in every team", async () => {
-    const filter = await filterFor({ teamId: "team-woo", labelName: "Kiwi" });
+    const filter = await filterFor({ containerId: "team-woo", labelName: "Kiwi" });
     assert.deepEqual(filter.team, { id: { eq: "team-woo" } });
     assert.deepEqual(filter.labels, { some: { name: { eq: "Kiwi" } } });
   });
@@ -164,7 +165,7 @@ describe("fetchIssues filter construction", () => {
       search: "woo-1234",
       assigneeScope: "mine",
       includeClosed: false,
-      teamId: "team-eng",
+      containerId: "team-eng",
     });
     assert.deepEqual(filter, {
       or: [
@@ -542,7 +543,7 @@ describe("fetchCatalog", () => {
     const catalog = await fetchCatalog("lin_test_key", options);
 
     assert.deepEqual(
-      catalog.teams.map((team) => [team.name, team.isMember]),
+      catalog.containers.map((team) => [team.name, team.isPreferred]),
       [
         ["Alpha", true],
         ["Beta", true],
@@ -554,7 +555,7 @@ describe("fetchCatalog", () => {
       callsFor(calls, "IssueDeskCatalogTeams").map((call) => call.variables.after),
       [null, "p2"],
     );
-    assert.deepEqual(catalog.cycles, [{ ...catalogCycle("c-b", 2), teamId: "t-b" }]);
+    assert.deepEqual(catalog.periods, [{ id: "c-b", containerId: "t-b", label: "Cycle 2" }]);
     assert.deepEqual(catalog.viewer, { id: "u-1", name: "hicham", displayName: "Hicham" });
   });
 
@@ -572,7 +573,7 @@ describe("fetchCatalog", () => {
     const catalog = await fetchCatalog("lin_test_key", options);
 
     assert.deepEqual(
-      catalog.teams.map((team) => [team.name, team.isMember]),
+      catalog.containers.map((team) => [team.name, team.isPreferred]),
       [
         ["Delta", true],
         ["Zeta", false],
@@ -594,7 +595,7 @@ describe("fetchCatalog", () => {
 
     assert.equal(callsFor(calls, "IssueDeskLabels").length, 12);
     assert.equal(catalog.labels.length, 12);
-    assert.ok(catalog.labels.every((label) => label.teamId === null));
+    assert.ok(catalog.labels.every((label) => label.containerId === null));
   });
 
   it("reads workspace labels and member-team labels, each once, with team and group context", async () => {
@@ -644,10 +645,10 @@ describe("fetchCatalog", () => {
       assert.deepEqual(call.variables.filter.isGroup, { eq: false }, "label queries should leave out label groups");
     }
     assert.deepEqual(catalog.labels, [
-      { id: "l-api", name: "API", color: "#ff0", teamId: "t-a", groupName: null },
-      { id: "l-bug", name: "Bug", color: "#f00", teamId: null, groupName: null },
-      { id: "l-feat", name: "Feature", color: "#0f0", teamId: null, groupName: "Product" },
-      { id: "l-kiwi", name: "Kiwi", color: "#00f", teamId: "t-b", groupName: "Mobile" },
+      { id: "l-api", name: "API", color: "#ff0", containerId: "t-a", groupName: null },
+      { id: "l-bug", name: "Bug", color: "#f00", containerId: null, groupName: null },
+      { id: "l-feat", name: "Feature", color: "#0f0", containerId: null, groupName: "Product" },
+      { id: "l-kiwi", name: "Kiwi", color: "#00f", containerId: "t-b", groupName: "Mobile" },
     ]);
   });
 
@@ -729,10 +730,10 @@ describe("fetchTeamFacets", () => {
     for (const labelCall of [firstLabelPage, secondLabelPage]) {
       assert.ok(labelCall.query.includes("IssueDeskLabels"));
     }
-    assert.deepEqual(facets.cycles, [{ ...catalogCycle("c-1", 3), teamId: "t-c" }]);
+    assert.deepEqual(facets.periods, [{ id: "c-1", containerId: "t-c", label: "Cycle 3" }]);
     assert.deepEqual(facets.labels, [
-      { id: "l-1", name: "API", color: "#0f0", teamId: "t-c", groupName: "Mobile" },
-      { id: "l-2", name: "Bug", color: "#f00", teamId: "t-c", groupName: null },
+      { id: "l-1", name: "API", color: "#0f0", containerId: "t-c", groupName: "Mobile" },
+      { id: "l-2", name: "Bug", color: "#f00", containerId: "t-c", groupName: null },
     ]);
   });
 
@@ -810,31 +811,31 @@ describe("updateIssue", () => {
     const result = await updateIssue("lin_test_key", { issueId: "issue-1", stateId: "s-prog" }, options);
 
     assert.deepEqual(calls[0].variables, { id: "issue-1", input: { stateId: "s-prog" } });
-    assert.deepEqual(result, { id: "issue-1", state: progressState, assignee: null });
+    assert.deepEqual(result, { id: "issue-1", state: progressState, assignees: [] });
   });
 
   it("assigns the issue to a user", async () => {
     const { options, calls } = updateLinear({ id: "issue-1", state: progressState, assignee: ana });
 
-    const result = await updateIssue("lin_test_key", { issueId: "issue-1", assigneeId: "u-a" }, options);
+    const result = await updateIssue("lin_test_key", { issueId: "issue-1", addAssigneeIds: ["u-a"] }, options);
 
     assert.deepEqual(calls[0].variables.input, { assigneeId: "u-a" });
-    assert.deepEqual(result.assignee, ana);
+    assert.deepEqual(result.assignees, [ana]);
   });
 
-  it("unassigns the issue when the assignee is null", async () => {
+  it("unassigns the issue when removeAssigneeIds is given without addAssigneeIds", async () => {
     const { options, calls } = updateLinear({ id: "issue-1", state: progressState, assignee: null });
 
-    const result = await updateIssue("lin_test_key", { issueId: "issue-1", assigneeId: null }, options);
+    const result = await updateIssue("lin_test_key", { issueId: "issue-1", removeAssigneeIds: ["u-a"] }, options);
 
     assert.deepEqual(calls[0].variables.input, { assigneeId: null });
-    assert.equal(result.assignee, null);
+    assert.deepEqual(result.assignees, []);
   });
 
   it("sends the state and assignee together when both are given", async () => {
     const { options, calls } = updateLinear({ id: "issue-1", state: progressState, assignee: ana });
 
-    await updateIssue("lin_test_key", { issueId: "issue-1", stateId: "s-prog", assigneeId: "u-a" }, options);
+    await updateIssue("lin_test_key", { issueId: "issue-1", stateId: "s-prog", addAssigneeIds: ["u-a"] }, options);
 
     assert.deepEqual(calls[0].variables.input, { stateId: "s-prog", assigneeId: "u-a" });
   });
@@ -862,7 +863,7 @@ describe("updateIssue", () => {
 
   it("throws a LinearApiError when Linear rejects the key with 403", async () => {
     await assert.rejects(
-      updateIssue("lin_test_key", { issueId: "issue-1", assigneeId: null }, statusLinear(403)),
+      updateIssue("lin_test_key", { issueId: "issue-1", removeAssigneeIds: ["u-a"] }, statusLinear(403)),
       (error: unknown) => error instanceof LinearApiError && error.status === 403,
     );
   });

@@ -13,6 +13,7 @@ import {
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { DEFAULT_TEMPLATES, PROMPT_PLACEHOLDERS, resolveTemplate } from "../shared/prompts.js";
@@ -27,9 +28,11 @@ import {
 import type { HostProject, LaunchAction } from "../shared/types.js";
 import {
   type IssueDeskSettingsHandle,
+  ROOT_KEY,
   useAgentProfiles,
   useClearApiKey,
   useConnectionStatus,
+  useEnableGhCli,
   useHostProjects,
   useIssueDeskSettings,
   useSaveApiKey,
@@ -93,14 +96,14 @@ function profileOptions(profiles: readonly AgentProfile[], emptyLabel: string, c
 
 // Connection
 
-function ConnectionSection({ theme }: { theme: PluginTheme }) {
+function LinearConnectionSection({ theme }: { theme: PluginTheme }) {
   const toast = useToast();
   const status = useConnectionStatus();
   const save = useSaveApiKey();
   const clear = useClearApiKey();
   const input = useRef<SettingsInputHandle>(null);
   const [draft, setDraft] = useState("");
-  const connection = status.data;
+  const connection = status.data?.linear;
 
   const statusText = !connection
     ? status.isError
@@ -114,6 +117,7 @@ function ConnectionSection({ theme }: { theme: PluginTheme }) {
   const sourceText = {
     saved: "Uses the API key saved here",
     environment: "Uses the LINEAR_API_KEY environment variable of the Paseo daemon",
+    cli: "Uses CLI authentication",
     none: "Add an API key to connect",
   }[connection?.source ?? "none"];
 
@@ -143,27 +147,185 @@ function ConnectionSection({ theme }: { theme: PluginTheme }) {
           actionLabel={save.isPending ? "Saving" : "Save"}
           disabled={save.isPending || draft.trim() === ""}
           onPress={() =>
-            save.mutate(draft, {
-              onSuccess: () => {
-                setDraft("");
-                input.current?.replaceText("");
-                toast.show("Connected to Linear.", { variant: "success" });
+            save.mutate(
+              { provider: "linear", apiKey: draft },
+              {
+                onSuccess: () => {
+                  setDraft("");
+                  input.current?.replaceText("");
+                  toast.show("Connected to Linear.", { variant: "success" });
+                },
               },
-            })
+            )
           }
         />
         {connection?.source === "saved" ? (
           <SettingsAction
             label="Disconnect"
-            hint="Deletes the saved API key from this host."
+            hint="Deletes the saved Linear API key from this host."
             actionLabel="Disconnect"
             error={clear.isError ? errorMessage(clear.error) : null}
             disabled={clear.isPending}
-            onPress={() => clear.mutate(undefined, { onSuccess: () => toast.show("Deleted the saved API key.") })}
+            onPress={() =>
+              clear.mutate("linear", { onSuccess: () => toast.show("Deleted the saved Linear API key.") })
+            }
           />
         ) : null}
         <CardBlock>
           <ExternalLink href="https://linear.app/settings/account/security">Create an API key in Linear</ExternalLink>
+        </CardBlock>
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+function GitHubConnectionSection({
+  theme,
+  settings,
+}: {
+  theme: PluginTheme;
+  settings: IssueDeskSettingsHandle;
+}) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const status = useConnectionStatus();
+  const save = useSaveApiKey();
+  const enableGh = useEnableGhCli();
+  const clear = useClearApiKey();
+  const input = useRef<SettingsInputHandle>(null);
+  const [draft, setDraft] = useState("");
+  const [extraReposDraft, setExtraReposDraft] = useState<string | null>(null);
+  const connection = status.data?.github;
+
+  const savedExtraRepos = settings.values.github.extraRepos.join(", ");
+  const extraReposText = extraReposDraft ?? savedExtraRepos;
+  const extraReposDirty = extraReposText.trim() !== savedExtraRepos.trim();
+
+  const statusText = !connection
+    ? status.isError
+      ? "Unavailable"
+      : "Checking"
+    : !connection.connected
+      ? connection.source === "cli"
+        ? "GitHub CLI login failed"
+        : "Not connected"
+      : connection.viewerName
+        ? `Connected as @${connection.viewerName}`
+        : "Connected";
+  const sourceText = {
+    saved: "Uses the personal access token saved here",
+    environment: "Uses GH_TOKEN or GITHUB_TOKEN from the Paseo daemon",
+    cli: "Uses GitHub CLI (`gh auth token`) on this host",
+    none: connection?.cliAvailable ? "GitHub CLI is installed on this host" : "Add a token or enable GitHub CLI",
+  }[connection?.source ?? "none"];
+
+  const saveExtraRepos = async () => {
+    const parsed = parseCsvList(extraReposText);
+    const ok = await settings.update((current) => ({
+      ...current,
+      github: { ...current.github, extraRepos: parsed },
+    }));
+    if (!ok) {
+      toast.error("Could not save extra GitHub repositories.");
+      return;
+    }
+    setExtraReposDraft(null);
+    void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "github"] });
+    toast.show("Saved GitHub repositories.", { variant: "success" });
+  };
+
+  return (
+    <SettingsSection title="GitHub">
+      <SettingsCard>
+        <SettingsRow
+          label="Status"
+          hint={connection ? [sourceText, connection.keyHint].filter(Boolean).join(": ") : undefined}
+          error={status.isError ? errorMessage(status.error) : (connection?.error ?? null)}
+        >
+          <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm }}>{statusText}</Text>
+        </SettingsRow>
+        {!connection?.connected && connection?.source !== "cli" && connection?.cliAvailable ? (
+          <SettingsAction
+            label="Use GitHub CLI login"
+            hint="Uses `gh auth token` on this host without pasting a token."
+            actionLabel={enableGh.isPending ? "Connecting" : "Connect"}
+            error={enableGh.isError ? errorMessage(enableGh.error) : null}
+            disabled={enableGh.isPending}
+            onPress={() =>
+              enableGh.mutate(undefined, {
+                onSuccess: () => toast.show("Connected to GitHub via gh CLI.", { variant: "success" }),
+              })
+            }
+          />
+        ) : null}
+        <SettingsInput
+          ref={input}
+          label="Personal access token"
+          hint="Stored on this Paseo host. Use a classic token (`repo`) or `gh` CLI for multi-org access; fine-grained tokens only cover one owner."
+          placeholder="ghp_… or github_pat_…"
+          secureTextEntry
+          onChangeText={setDraft}
+          error={save.isError ? errorMessage(save.error) : null}
+          disabled={save.isPending}
+        />
+        <SettingsAction
+          label="Save the token above"
+          hint="GitHub checks the token first."
+          actionLabel={save.isPending ? "Saving" : "Save"}
+          disabled={save.isPending || draft.trim() === ""}
+          onPress={() =>
+            save.mutate(
+              { provider: "github", apiKey: draft },
+              {
+                onSuccess: () => {
+                  setDraft("");
+                  input.current?.replaceText("");
+                  toast.show("Connected to GitHub.", { variant: "success" });
+                },
+              },
+            )
+          }
+        />
+        {connection?.source === "saved" || connection?.source === "cli" ? (
+          <SettingsAction
+            label="Disconnect"
+            hint={
+              connection.source === "cli"
+                ? "Stops using the host's GitHub CLI login."
+                : "Deletes the saved GitHub token from this host."
+            }
+            actionLabel="Disconnect"
+            error={clear.isError ? errorMessage(clear.error) : null}
+            disabled={clear.isPending}
+            onPress={() => clear.mutate("github", { onSuccess: () => toast.show("Disconnected GitHub.") })}
+          />
+        ) : null}
+        <CardBlock>
+          <RepoField
+            theme={theme}
+            label="Extra GitHub repositories"
+            hint="Paseo projects with GitHub remotes are discovered automatically. Add extra `owner/repo` entries here (comma-separated) for uncloned trackers."
+            placeholder="owner/repo, org/tracker"
+            value={extraReposText}
+            onChange={setExtraReposDraft}
+          />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              theme={theme}
+              variant="primary"
+              label="Save repositories"
+              disabled={!extraReposDirty || !settings.canSave}
+              onPress={() => void saveExtraRepos()}
+            />
+            <Button
+              theme={theme}
+              variant="subtle"
+              label="Discard"
+              disabled={!extraReposDirty}
+              onPress={() => setExtraReposDraft(null)}
+            />
+          </View>
+          <ExternalLink href="https://github.com/settings/tokens">Create a token on GitHub</ExternalLink>
         </CardBlock>
       </SettingsCard>
     </SettingsSection>
@@ -184,14 +346,22 @@ export function ConnectionSettingsScreen({ theme, layout }: PluginSurfaceProps) 
     void settings.update((current) => ({ ...current, defaults: { ...current.defaults, ...patch } }));
   return (
     <SettingsPage theme={theme} compact={layout.compact} settings={settings}>
-      <ConnectionSection theme={theme} />
+      <LinearConnectionSection theme={theme} />
+      <GitHubConnectionSection theme={theme} settings={settings} />
       <SettingsSection title="Launch defaults">
         <SettingsCard>
           <SettingsSwitch
             label="Mark In Progress in Linear"
-            hint="Moves the issue after an Implement agent has started. You can change it for each launch."
+            hint="Moves Linear issues after an Implement agent has started. You can change it for each launch."
             value={defaults.markInProgress}
             onValueChange={(markInProgress) => change({ markInProgress })}
+            disabled={disabled}
+          />
+          <SettingsSwitch
+            label="Assign to me on GitHub"
+            hint="Adds you as an assignee after a GitHub Implement agent has started when you have permission."
+            value={defaults.assignOnLaunch}
+            onValueChange={(assignOnLaunch) => change({ assignOnLaunch })}
             disabled={disabled}
           />
           <SettingsSwitch
@@ -326,7 +496,7 @@ export function PromptsSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           ))}
           <CardBlock>
             <Muted theme={theme}>
-              The issue, the repository instructions and your extra notes are added at the end when the template leaves them out.
+              The issue, the repository instructions and your extra notes are added at the end when the template leaves them out. GitHub Implement prompts also add a `Closes owner/repo#N` reminder.
             </Muted>
           </CardBlock>
         </SettingsCard>
@@ -342,6 +512,7 @@ interface RepoDraft {
   teamKeys: string;
   linearProjects: string;
   labels: string;
+  githubRepos: string;
   defaultBaseBranch: string;
   defaultProfileId: string | null;
 }
@@ -352,6 +523,7 @@ function toDraft(config: RepoConfig): RepoDraft {
     teamKeys: config.teamKeys.join(", "),
     linearProjects: config.linearProjects.join(", "),
     labels: config.labels.join(", "),
+    githubRepos: config.githubRepos.join(", "),
     defaultBaseBranch: config.defaultBaseBranch,
     defaultProfileId: config.defaultProfileId,
   };
@@ -431,6 +603,7 @@ function RepoEditor({
       teamKeys: parseCsvList(draft.teamKeys),
       linearProjects: parseCsvList(draft.linearProjects),
       labels: parseCsvList(draft.labels),
+      githubRepos: parseCsvList(draft.githubRepos),
       defaultBaseBranch: draft.defaultBaseBranch.trim(),
       defaultProfileId: draft.defaultProfileId,
     };
@@ -450,7 +623,7 @@ function RepoEditor({
           theme={theme}
           multiline
           label="Repository instructions"
-          hint="Added to every prompt for this repository."
+          hint="Added to every prompt for this repository (both Linear and GitHub)."
           placeholder="Run the unit tests before you finish."
           value={draft.instructions}
           onChange={(instructions) => edit({ instructions })}
@@ -460,6 +633,14 @@ function RepoEditor({
         <Muted theme={theme}>
           Issues that match one of these open with this repository selected. Separate several values with commas.
         </Muted>
+        <RepoField
+          theme={theme}
+          label="GitHub repositories"
+          hint="Map external GitHub tracker repositories (`owner/repo`) to this local project. Matching origin remotes already map automatically."
+          placeholder="org/tracker"
+          value={draft.githubRepos}
+          onChange={(githubRepos) => edit({ githubRepos })}
+        />
         <RepoField
           theme={theme}
           label="Linear team keys"
@@ -527,7 +708,7 @@ function configSummary(config: RepoConfig | undefined): string {
   if (!config) return "Not configured";
   const parts = [
     config.instructions ? "Instructions" : null,
-    ...[config.teamKeys, config.linearProjects, config.labels].map((values) => values.join(", ")),
+    ...[config.githubRepos, config.teamKeys, config.linearProjects, config.labels].map((values) => values.join(", ")),
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "No instructions or matching rules";
 }

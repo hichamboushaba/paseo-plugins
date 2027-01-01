@@ -5,6 +5,7 @@ import type { IssueSummary } from "./types.js";
 
 function issue(overrides: Partial<IssueSummary>): IssueSummary {
   return {
+    provider: "linear",
     id: "id",
     identifier: "ENG-1",
     title: "Title",
@@ -16,12 +17,14 @@ function issue(overrides: Partial<IssueSummary>): IssueSummary {
     updatedAt: "2026-03-01T00:00:00.000Z",
     createdAt: "2026-03-01T00:00:00.000Z",
     state: { id: "s", name: "Todo", type: "unstarted", color: "", position: 1 },
-    team: { id: "t", key: "ENG", name: "Engineering" },
-    assignee: null,
+    container: { id: "t", key: "ENG", name: "Engineering" },
+    assignees: [],
     project: null,
-    cycle: null,
+    period: null,
     labels: [],
     linkedPrs: [],
+    canChangeState: true,
+    canAssign: true,
     ...overrides,
   };
 }
