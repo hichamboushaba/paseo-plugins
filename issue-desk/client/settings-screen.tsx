@@ -10,7 +10,6 @@ import {
   SettingsSection,
   SettingsSelect,
   SettingsSwitch,
-  TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -37,13 +36,14 @@ import {
   useIssueDeskSettings,
   useSaveApiKey,
 } from "./data.js";
-import { type AgentProfile, errorMessage } from "./helpers.js";
+import { type AgentProfile, errorMessage, type Tone } from "./helpers.js";
 import { HostProjectIcon } from "./project-icon.js";
 import {
+  Badge,
   Button,
   ErrorBanner,
+  Field,
   FieldLabel,
-  fieldStyle,
   InlineLoading,
   LayoutProvider,
   MONO,
@@ -67,9 +67,12 @@ function SettingsPage({
 }) {
   return (
     <LayoutProvider compact={compact}>
-      <View style={{ gap: compact ? 16 : 20 }}>
+      {/* Each SettingsSection brings its own space below. */}
+      <View>
         {settings.error ? (
-          <ErrorBanner theme={theme} message={`Could not read the saved settings: ${settings.error}`} />
+          <View style={{ marginBottom: 16 }}>
+            <ErrorBanner theme={theme} message={`Could not read the saved settings: ${settings.error}`} />
+          </View>
         ) : null}
         {children}
         {settings.saveError ? <ErrorBanner theme={theme} message={`Could not save: ${settings.saveError}`} /> : null}
@@ -80,7 +83,21 @@ function SettingsPage({
 
 /** `SettingsRow` puts its content beside the label. Long editors need the card's full width. */
 function CardBlock({ children }: { children: ReactNode }) {
-  return <View style={{ gap: 14, paddingHorizontal: 16, paddingVertical: 14 }}>{children}</View>;
+  return <View style={{ gap: 12, paddingHorizontal: 16, paddingVertical: 14 }}>{children}</View>;
+}
+
+/** `SettingsCard` draws lines between its direct children only. */
+function Divided({ theme, children }: { theme: PluginTheme; children: ReactNode }) {
+  return <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>{children}</View>;
+}
+
+function BlockTitle({ theme, title, hint }: { theme: PluginTheme; title: string; hint?: string }) {
+  return (
+    <View style={{ gap: 2 }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).base, fontWeight: "500" }}>{title}</Text>
+      {hint ? <Muted theme={theme}>{hint}</Muted> : null}
+    </View>
+  );
 }
 
 function profileOptions(profiles: readonly AgentProfile[], emptyLabel: string, current: string | null) {
@@ -105,6 +122,7 @@ function LinearConnectionSection({ theme }: { theme: PluginTheme }) {
   const [draft, setDraft] = useState("");
   const connection = status.data?.linear;
 
+  const statusTone: Tone = connection?.connected ? "success" : status.isError ? "danger" : "muted";
   const statusText = !connection
     ? status.isError
       ? "Unavailable"
@@ -122,19 +140,22 @@ function LinearConnectionSection({ theme }: { theme: PluginTheme }) {
   }[connection?.source ?? "none"];
 
   return (
-    <SettingsSection title="Linear">
+    <SettingsSection
+      title="Linear"
+      trailing={<ExternalLink href="https://linear.app/settings/account/security">Create an API key</ExternalLink>}
+    >
       <SettingsCard>
         <SettingsRow
           label="Status"
           hint={connection ? [sourceText, connection.keyHint].filter(Boolean).join(": ") : undefined}
           error={status.isError ? errorMessage(status.error) : null}
         >
-          <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm }}>{statusText}</Text>
+          <Badge theme={theme} label={statusText} tone={statusTone} />
         </SettingsRow>
         <SettingsInput
           ref={input}
           label="API key"
-          hint="A Linear personal API key. It is stored on this Paseo host and is not shown again."
+          hint="A personal API key. It is stored on this Paseo host and is not shown again."
           placeholder="lin_api_…"
           secureTextEntry
           onChangeText={setDraft}
@@ -171,9 +192,6 @@ function LinearConnectionSection({ theme }: { theme: PluginTheme }) {
             }
           />
         ) : null}
-        <CardBlock>
-          <ExternalLink href="https://linear.app/settings/account/security">Create an API key in Linear</ExternalLink>
-        </CardBlock>
       </SettingsCard>
     </SettingsSection>
   );
@@ -197,6 +215,9 @@ function GitHubConnectionSection({
   const [extraReposDraft, setExtraReposDraft] = useState<string | null>(null);
   const connection = status.data?.github;
 
+  const cliFailed = connection?.source === "cli" && !connection.connected;
+  const statusTone: Tone = connection?.connected ? "success" : status.isError || cliFailed ? "danger" : "muted";
+
   const savedExtraRepos = settings.values.github.extraRepos.join(", ");
   const extraReposText = extraReposDraft ?? savedExtraRepos;
   const extraReposDirty = extraReposText.trim() !== savedExtraRepos.trim();
@@ -206,7 +227,7 @@ function GitHubConnectionSection({
       ? "Unavailable"
       : "Checking"
     : !connection.connected
-      ? connection.source === "cli"
+      ? cliFailed
         ? "GitHub CLI login failed"
         : "Not connected"
       : connection.viewerName
@@ -215,7 +236,7 @@ function GitHubConnectionSection({
   const sourceText = {
     saved: "Uses the personal access token saved here",
     environment: "Uses GH_TOKEN or GITHUB_TOKEN from the Paseo daemon",
-    cli: "Uses GitHub CLI (`gh auth token`) on this host",
+    cli: "Uses the GitHub CLI login of this host",
     none: connection?.cliAvailable ? "GitHub CLI is installed on this host" : "Add a token or enable GitHub CLI",
   }[connection?.source ?? "none"];
 
@@ -235,100 +256,112 @@ function GitHubConnectionSection({
   };
 
   return (
-    <SettingsSection title="GitHub">
-      <SettingsCard>
-        <SettingsRow
-          label="Status"
-          hint={connection ? [sourceText, connection.keyHint].filter(Boolean).join(": ") : undefined}
-          error={status.isError ? errorMessage(status.error) : (connection?.error ?? null)}
-        >
-          <Text style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm }}>{statusText}</Text>
-        </SettingsRow>
-        {!connection?.connected && connection?.source !== "cli" && connection?.cliAvailable ? (
+    <>
+      <SettingsSection
+        title="GitHub"
+        trailing={<ExternalLink href="https://github.com/settings/tokens">Create a token</ExternalLink>}
+      >
+        <SettingsCard>
+          <SettingsRow
+            label="Status"
+            hint={connection ? [sourceText, connection.keyHint].filter(Boolean).join(": ") : undefined}
+            error={status.isError ? errorMessage(status.error) : (connection?.error ?? null)}
+          >
+            <Badge theme={theme} label={statusText} tone={statusTone} />
+          </SettingsRow>
+          {!connection?.connected && connection?.source !== "cli" && connection?.cliAvailable ? (
+            <SettingsAction
+              label="Use GitHub CLI login"
+              hint="Connects with the account you are signed in to on this host. There is no token to paste."
+              actionLabel={enableGh.isPending ? "Connecting" : "Connect"}
+              error={enableGh.isError ? errorMessage(enableGh.error) : null}
+              disabled={enableGh.isPending}
+              onPress={() =>
+                enableGh.mutate(undefined, {
+                  onSuccess: () => toast.show("Connected to GitHub via gh CLI.", { variant: "success" }),
+                })
+              }
+            />
+          ) : null}
+          <SettingsInput
+            ref={input}
+            label="Personal access token"
+            hint="Stored on this Paseo host. A classic token with the repo scope covers several organizations. A fine-grained token covers one owner."
+            placeholder="ghp_… or github_pat_…"
+            secureTextEntry
+            onChangeText={setDraft}
+            error={save.isError ? errorMessage(save.error) : null}
+            disabled={save.isPending}
+          />
           <SettingsAction
-            label="Use GitHub CLI login"
-            hint="Uses `gh auth token` on this host without pasting a token."
-            actionLabel={enableGh.isPending ? "Connecting" : "Connect"}
-            error={enableGh.isError ? errorMessage(enableGh.error) : null}
-            disabled={enableGh.isPending}
+            label="Save the token above"
+            hint="GitHub checks the token first."
+            actionLabel={save.isPending ? "Saving" : "Save"}
+            disabled={save.isPending || draft.trim() === ""}
             onPress={() =>
-              enableGh.mutate(undefined, {
-                onSuccess: () => toast.show("Connected to GitHub via gh CLI.", { variant: "success" }),
-              })
-            }
-          />
-        ) : null}
-        <SettingsInput
-          ref={input}
-          label="Personal access token"
-          hint="Stored on this Paseo host. Use a classic token (`repo`) or `gh` CLI for multi-org access; fine-grained tokens only cover one owner."
-          placeholder="ghp_… or github_pat_…"
-          secureTextEntry
-          onChangeText={setDraft}
-          error={save.isError ? errorMessage(save.error) : null}
-          disabled={save.isPending}
-        />
-        <SettingsAction
-          label="Save the token above"
-          hint="GitHub checks the token first."
-          actionLabel={save.isPending ? "Saving" : "Save"}
-          disabled={save.isPending || draft.trim() === ""}
-          onPress={() =>
-            save.mutate(
-              { provider: "github", apiKey: draft },
-              {
-                onSuccess: () => {
-                  setDraft("");
-                  input.current?.replaceText("");
-                  toast.show("Connected to GitHub.", { variant: "success" });
+              save.mutate(
+                { provider: "github", apiKey: draft },
+                {
+                  onSuccess: () => {
+                    setDraft("");
+                    input.current?.replaceText("");
+                    toast.show("Connected to GitHub.", { variant: "success" });
+                  },
                 },
-              },
-            )
-          }
-        />
-        {connection?.source === "saved" || connection?.source === "cli" ? (
-          <SettingsAction
-            label="Disconnect"
-            hint={
-              connection.source === "cli"
-                ? "Stops using the host's GitHub CLI login."
-                : "Deletes the saved GitHub token from this host."
+              )
             }
-            actionLabel="Disconnect"
-            error={clear.isError ? errorMessage(clear.error) : null}
-            disabled={clear.isPending}
-            onPress={() => clear.mutate("github", { onSuccess: () => toast.show("Disconnected GitHub.") })}
           />
-        ) : null}
-        <CardBlock>
-          <RepoField
-            theme={theme}
-            label="Extra GitHub repositories"
-            hint="Paseo projects with GitHub remotes are discovered automatically. Add extra `owner/repo` entries here (comma-separated) for uncloned trackers."
-            placeholder="owner/repo, org/tracker"
-            value={extraReposText}
-            onChange={setExtraReposDraft}
-          />
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Button
-              theme={theme}
-              variant="primary"
-              label="Save repositories"
-              disabled={!extraReposDirty || !settings.canSave}
-              onPress={() => void saveExtraRepos()}
+          {connection?.source === "saved" || connection?.source === "cli" ? (
+            <SettingsAction
+              label="Disconnect"
+              hint={
+                connection.source === "cli"
+                  ? "Stops using the host's GitHub CLI login."
+                  : "Deletes the saved GitHub token from this host."
+              }
+              actionLabel="Disconnect"
+              error={clear.isError ? errorMessage(clear.error) : null}
+              disabled={clear.isPending}
+              onPress={() => clear.mutate("github", { onSuccess: () => toast.show("Disconnected GitHub.") })}
             />
-            <Button
+          ) : null}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Extra GitHub repositories">
+        <SettingsCard>
+          <CardBlock>
+            <Muted theme={theme}>
+              Paseo projects with a GitHub remote are found automatically. Add other `owner/repo` trackers here, separated by commas.
+            </Muted>
+            <Field
               theme={theme}
-              variant="subtle"
-              label="Discard"
-              disabled={!extraReposDirty}
-              onPress={() => setExtraReposDraft(null)}
+              value={extraReposText}
+              onChangeText={setExtraReposDraft}
+              placeholder="owner/repo, org/tracker"
+              accessibilityLabel="Extra GitHub repositories"
+              autoCapitalize="none"
+              autoCorrect={false}
             />
-          </View>
-          <ExternalLink href="https://github.com/settings/tokens">Create a token on GitHub</ExternalLink>
-        </CardBlock>
-      </SettingsCard>
-    </SettingsSection>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Button
+                theme={theme}
+                variant="primary"
+                label="Save repositories"
+                disabled={!extraReposDirty || !settings.canSave}
+                onPress={() => void saveExtraRepos()}
+              />
+              <Button
+                theme={theme}
+                variant="subtle"
+                label="Discard"
+                disabled={!extraReposDirty}
+                onPress={() => setExtraReposDraft(null)}
+              />
+            </View>
+          </CardBlock>
+        </SettingsCard>
+      </SettingsSection>
+    </>
   );
 }
 
@@ -411,6 +444,7 @@ function TemplateSection({
   const [draft, setDraft] = useState<string | null>(null);
   const saved = resolveTemplate(settings.values, action);
   const text = draft ?? saved;
+  const unsaved = text !== saved;
   const store = async (template: string, message: string) => {
     // An empty value means "use the built-in template", so later improvements to it still apply.
     const value = template.trim() === DEFAULT_TEMPLATES[action] ? "" : template;
@@ -426,10 +460,20 @@ function TemplateSection({
     toast.show(message, { variant: "success" });
   };
   return (
-    <SettingsSection title={title}>
+    <SettingsSection
+      title={title}
+      trailing={
+        <Badge
+          theme={theme}
+          label={unsaved ? "Unsaved" : saved === DEFAULT_TEMPLATES[action] ? "Built-in" : "Customized"}
+          tone={unsaved ? "warning" : "muted"}
+        />
+      }
+    >
       <SettingsCard>
         <CardBlock>
-          <TextInput
+          <Field
+            theme={theme}
             multiline
             value={text}
             onChangeText={setDraft}
@@ -437,12 +481,11 @@ function TemplateSection({
             accessibilityLabel={title}
             autoCapitalize="none"
             style={{
-              ...fieldStyle(theme),
               minHeight: 240,
+              paddingVertical: 10,
               fontFamily: MONO,
               fontSize: sizes(theme).code,
               lineHeight: sizes(theme).code * 1.5,
-              textAlignVertical: "top",
             }}
           />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -450,11 +493,12 @@ function TemplateSection({
               theme={theme}
               variant="primary"
               label="Save"
-              disabled={!settings.canSave || text === saved || text.trim() === ""}
+              disabled={!settings.canSave || !unsaved || text.trim() === ""}
               onPress={() => void store(text, "Template saved.")}
             />
             <Button
               theme={theme}
+              variant="subtle"
               label="Reset to built-in"
               disabled={!settings.canSave || text === DEFAULT_TEMPLATES[action]}
               onPress={() => void store("", "Template reset.")}
@@ -475,25 +519,24 @@ export function PromptsSettingsScreen({ theme, layout }: PluginSurfaceProps) {
       <TemplateSection theme={theme} title="Review template" action="review" settings={settings} />
       <SettingsSection title="Placeholders">
         <SettingsCard>
-          {PROMPT_PLACEHOLDERS.map(({ token, description }) => (
-            <View
-              key={token}
-              style={{
-                flexDirection: layout.compact ? "column" : "row",
-                gap: layout.compact ? 2 : 16,
-                paddingHorizontal: 16,
-                paddingVertical: 10,
-              }}
-            >
-              <Text
-                selectable
-                style={{ width: 210, color: theme.colors.foreground, fontFamily: MONO, fontSize: sz.code }}
+          <CardBlock>
+            {PROMPT_PLACEHOLDERS.map(({ token, description }) => (
+              <View
+                key={token}
+                style={{ flexDirection: layout.compact ? "column" : "row", gap: layout.compact ? 2 : 16 }}
               >
-                {token}
-              </Text>
-              <Text style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{description}</Text>
-            </View>
-          ))}
+                <Text
+                  selectable
+                  style={{ width: 210, color: theme.colors.foreground, fontFamily: MONO, fontSize: sz.code }}
+                >
+                  {token}
+                </Text>
+                <Text style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
+                  {description}
+                </Text>
+              </View>
+            ))}
+          </CardBlock>
           <CardBlock>
             <Muted theme={theme}>
               The issue, the repository instructions and your extra notes are added at the end when the template leaves them out. GitHub Implement prompts also add a `Closes owner/repo#N` reminder.
@@ -541,7 +584,6 @@ function RepoField({
   hint,
   value,
   placeholder,
-  multiline = false,
   onChange,
 }: {
   theme: PluginTheme;
@@ -549,24 +591,21 @@ function RepoField({
   hint: string;
   value: string;
   placeholder?: string;
-  multiline?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 260, gap: 6 }}>
       <FieldLabel theme={theme}>{label}</FieldLabel>
-      <TextInput
-        multiline={multiline}
+      <Field
+        theme={theme}
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={theme.colors.foregroundMuted}
         accessibilityLabel={label}
-        autoCapitalize={multiline ? "sentences" : "none"}
-        autoCorrect={multiline}
-        style={multiline ? { ...fieldStyle(theme), minHeight: 120, textAlignVertical: "top" } : fieldStyle(theme)}
+        autoCapitalize="none"
+        autoCorrect={false}
       />
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sizes(theme).sm }}>{hint}</Text>
+      <Muted theme={theme}>{hint}</Muted>
     </View>
   );
 }
@@ -617,90 +656,112 @@ function RepoEditor({
   };
 
   return (
-    <SettingsCard>
-      <CardBlock>
-        <RepoField
-          theme={theme}
-          multiline
-          label="Repository instructions"
-          hint="Added to every prompt for this repository (both Linear and GitHub)."
-          placeholder="Run the unit tests before you finish."
-          value={draft.instructions}
-          onChange={(instructions) => edit({ instructions })}
-        />
-      </CardBlock>
-      <CardBlock>
-        <Muted theme={theme}>
-          Issues that match one of these open with this repository selected. Separate several values with commas.
-        </Muted>
-        <RepoField
-          theme={theme}
-          label="GitHub repositories"
-          hint="Map external GitHub tracker repositories (`owner/repo`) to this local project. Matching origin remotes already map automatically."
-          placeholder="org/tracker"
-          value={draft.githubRepos}
-          onChange={(githubRepos) => edit({ githubRepos })}
-        />
-        <RepoField
-          theme={theme}
-          label="Linear team keys"
-          hint="The letters before the issue number."
-          placeholder="ENG, OPS"
-          value={draft.teamKeys}
-          onChange={(teamKeys) => edit({ teamKeys })}
-        />
-        <RepoField
-          theme={theme}
-          label="Linear projects"
-          hint="Project names. They win over team keys."
-          placeholder="Checkout redesign"
-          value={draft.linearProjects}
-          onChange={(linearProjects) => edit({ linearProjects })}
-        />
-        <RepoField
-          theme={theme}
-          label="Linear labels"
-          hint="Label names. They win over projects and team keys."
-          placeholder="android, mobile"
-          value={draft.labels}
-          onChange={(labels) => edit({ labels })}
-        />
-      </CardBlock>
-      <CardBlock>
-        <RepoField
-          theme={theme}
-          label="Default base branch"
-          hint="New branches start here. Leave it empty to use the repository's default branch."
-          placeholder="main"
-          value={draft.defaultBaseBranch}
-          onChange={(defaultBaseBranch) => edit({ defaultBaseBranch })}
-        />
-      </CardBlock>
-      <SettingsSelect
-        label="Default agent profile"
-        hint="Selected when you launch an issue in this repository."
-        value={draft.defaultProfileId ?? NO_PROFILE}
-        options={profileOptions(
-          profiles.data ?? [],
-          "Last used",
-          profiles.isSuccess ? draft.defaultProfileId : null,
-        )}
-        onValueChange={(profileId) => edit({ defaultProfileId: profileId || null })}
-        disabled={!profiles.isSuccess}
-      />
-      <CardBlock>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Button
+    <>
+      <Divided theme={theme}>
+        <CardBlock>
+          <BlockTitle
             theme={theme}
-            variant="primary"
-            label="Save"
-            disabled={!dirty || !settings.canSave}
-            onPress={() => void save()}
+            title="Instructions"
+            hint="Added to every prompt for this repository, from Linear and from GitHub."
           />
-          <Button theme={theme} variant="subtle" label="Discard" disabled={!dirty} onPress={() => onEditsChange({})} />
-        </View>
-      </CardBlock>
-    </SettingsCard>
+          <Field
+            theme={theme}
+            multiline
+            value={draft.instructions}
+            onChangeText={(instructions) => edit({ instructions })}
+            placeholder="Run the unit tests before you finish."
+            accessibilityLabel="Repository instructions"
+            style={{ minHeight: 120 }}
+          />
+        </CardBlock>
+      </Divided>
+      <Divided theme={theme}>
+        <CardBlock>
+          <BlockTitle
+            theme={theme}
+            title="Matching"
+            hint="Issues that match one of these open with this repository selected. Separate several values with commas."
+          />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
+            <RepoField
+              theme={theme}
+              label="GitHub repositories"
+              hint="Other `owner/repo` trackers. This project's own remote already matches."
+              placeholder="org/tracker"
+              value={draft.githubRepos}
+              onChange={(githubRepos) => edit({ githubRepos })}
+            />
+            <RepoField
+              theme={theme}
+              label="Linear team keys"
+              hint="The letters before the issue number."
+              placeholder="ENG, OPS"
+              value={draft.teamKeys}
+              onChange={(teamKeys) => edit({ teamKeys })}
+            />
+            <RepoField
+              theme={theme}
+              label="Linear projects"
+              hint="Project names. They win over team keys."
+              placeholder="Checkout redesign"
+              value={draft.linearProjects}
+              onChange={(linearProjects) => edit({ linearProjects })}
+            />
+            <RepoField
+              theme={theme}
+              label="Linear labels"
+              hint="Label names. They win over projects and team keys."
+              placeholder="android, mobile"
+              value={draft.labels}
+              onChange={(labels) => edit({ labels })}
+            />
+          </View>
+        </CardBlock>
+      </Divided>
+      <Divided theme={theme}>
+        <CardBlock>
+          <BlockTitle theme={theme} title="Launch defaults" />
+          <View style={{ flexDirection: "row" }}>
+            <RepoField
+              theme={theme}
+              label="Base branch"
+              hint="New branches start here. Leave it empty to use the repository's default branch."
+              placeholder="main"
+              value={draft.defaultBaseBranch}
+              onChange={(defaultBaseBranch) => edit({ defaultBaseBranch })}
+            />
+          </View>
+        </CardBlock>
+      </Divided>
+      <Divided theme={theme}>
+        <SettingsSelect
+          label="Agent profile"
+          hint="Selected when you launch an issue in this repository."
+          value={draft.defaultProfileId ?? NO_PROFILE}
+          options={profileOptions(
+            profiles.data ?? [],
+            "Last used",
+            profiles.isSuccess ? draft.defaultProfileId : null,
+          )}
+          onValueChange={(profileId) => edit({ defaultProfileId: profileId || null })}
+          disabled={!profiles.isSuccess}
+        />
+      </Divided>
+      <Divided theme={theme}>
+        <CardBlock>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              theme={theme}
+              variant="primary"
+              label="Save"
+              disabled={!dirty || !settings.canSave}
+              onPress={() => void save()}
+            />
+            <Button theme={theme} variant="subtle" label="Discard" disabled={!dirty} onPress={() => onEditsChange({})} />
+          </View>
+        </CardBlock>
+      </Divided>
+    </>
   );
 }
 
@@ -738,48 +799,49 @@ function RepoItem({
     config ?? emptyRepoConfig({ projectId: project.id, displayName: project.name, rootPath: project.rootPath });
   const dirty = hasRepoChanges(editorConfig, edits);
   return (
-    <View style={{ gap: 8 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={project.name}
-        accessibilityState={{ expanded: open }}
-        onPress={onToggle}
-        style={({ pressed }) => ({
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          paddingHorizontal: 16,
-          paddingVertical: 12,
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: theme.colors.border,
-          backgroundColor: open || pressed ? theme.colors.surface2 : theme.colors.surface1,
-        })}
-      >
-        <HostProjectIcon theme={theme} hostId={hostId} project={project} size={20} />
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
-            {project.name}
-          </Text>
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
-            {dirty ? "Unsaved changes" : configSummary(config)}
-          </Text>
-        </View>
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={16} color={theme.colors.foregroundMuted} />
-      </Pressable>
-      {open ? (
-        <RepoEditor
-          theme={theme}
-          project={project}
-          config={editorConfig}
-          dirty={dirty}
-          edits={edits}
-          onEditsChange={setEdits}
-          settings={settings}
-          profiles={profiles}
-        />
-      ) : null}
-    </View>
+    <SettingsCard>
+      {/* One child, so the card adds no line of its own. */}
+      <View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={dirty ? `${project.name}, unsaved changes` : project.name}
+          accessibilityState={{ expanded: open }}
+          onPress={onToggle}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+          })}
+        >
+          <HostProjectIcon theme={theme} hostId={hostId} project={project} size={20} />
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
+              {project.name}
+            </Text>
+            <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
+              {configSummary(config)}
+            </Text>
+          </View>
+          {dirty ? <Badge theme={theme} label="Unsaved" tone="warning" /> : null}
+          <Icon name={open ? "ChevronDown" : "ChevronRight"} size={16} color={theme.colors.foregroundMuted} />
+        </Pressable>
+        {open ? (
+          <RepoEditor
+            theme={theme}
+            project={project}
+            config={editorConfig}
+            dirty={dirty}
+            edits={edits}
+            onEditsChange={setEdits}
+            settings={settings}
+            profiles={profiles}
+          />
+        ) : null}
+      </View>
+    </SettingsCard>
   );
 }
 

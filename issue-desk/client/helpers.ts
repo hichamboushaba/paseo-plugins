@@ -113,6 +113,13 @@ export function formatAssigneesDetail(assignees: readonly IssuePerson[]): string
   return assignees.map((person) => person.displayName).join(", ");
 }
 
+/** Up to two letters for an avatar: "MO" for "Maya Ortiz", "O" for "octocat". */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/);
+  const picked = words.length > 1 ? [words[0], words[words.length - 1]] : words;
+  return picked.map((word) => [...word][0] ?? "").join("").toUpperCase();
+}
+
 // Filters
 
 export { ANY };

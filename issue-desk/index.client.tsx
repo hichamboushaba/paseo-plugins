@@ -26,7 +26,7 @@ export default function contribute(client: PluginClientContext) {
 
   const stops = [
     client.addScreen({ id: "main", title: "Issue Desk", Component: BoundIssueDeskScreen }),
-    client.addSidebarHeaderItem({ id: "main", title: "Issues", Component: IssueDeskSidebarItem }),
+    client.addSidebarHeaderItem({ id: "main", title: "Issue Desk", Component: IssueDeskSidebarItem }),
     client.addSettingsScreen({
       id: "connection",
       title: "Connection",

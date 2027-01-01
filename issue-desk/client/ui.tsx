@@ -1,3 +1,4 @@
+import type { PluginSvgIcon } from "@getpaseo/plugin";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { FlatList, Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { createContext, memo, type ReactNode, type RefObject, useContext, useRef, useState } from "react";
@@ -8,6 +9,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  type TextInputProps,
   View,
   type ViewStyle,
 } from "react-native";
@@ -17,6 +19,7 @@ import {
   formatAssigneesSummary,
   formatDueDate,
   formatRelativeTime,
+  initials,
   partitionPickerOptions,
   placeAnchoredPopover,
   type PopoverPlacement,
@@ -61,16 +64,17 @@ function toneColor(theme: PluginTheme, tone: Tone): string {
   }
 }
 
-/**
- * A translucent layer over its parent's background, for shades that the theme has no color for.
- * The parent needs `overflow: "hidden"` when it has rounded corners.
- */
-function Fill({ color, opacity }: { color: string; opacity: number }) {
-  return (
-    <View
-      pointerEvents="none"
-      style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: color, opacity }}
-    />
+/** React Native for Web also reports hover. Phones leave it out. */
+type PressState = { pressed: boolean; hovered?: boolean };
+
+/** A Lucide name or an inline SVG, such as a brand mark. */
+export type IconSource = string | PluginSvgIcon;
+
+export function Glyph({ icon, size, color }: { icon: IconSource; size: number; color: string }) {
+  return typeof icon === "string" ? (
+    <Icon name={icon} size={size} color={color} />
+  ) : (
+    <Icon icon={icon} size={size} color={color} />
   );
 }
 
@@ -82,10 +86,10 @@ function useHover() {
 }
 
 /** The box of an input. A View takes only these, so text styles stay out of it. */
-function fieldBoxStyle(theme: PluginTheme) {
+export function fieldBoxStyle(theme: PluginTheme, focused = false) {
   return {
     borderWidth: 1,
-    borderColor: extraColors(theme).borderStrong,
+    borderColor: focused ? theme.colors.accent : extraColors(theme).borderStrong,
     backgroundColor: theme.colors.surface2,
     borderRadius: 8,
     paddingHorizontal: 12,
@@ -94,13 +98,34 @@ function fieldBoxStyle(theme: PluginTheme) {
   };
 }
 
-/** A TextInput: the box plus its text. */
-export function fieldStyle(theme: PluginTheme) {
-  return {
-    ...fieldBoxStyle(theme),
-    color: theme.colors.foreground,
-    fontSize: sizes(theme).base,
-  };
+/** Removes the browser's focus ring. Browsers ignore the width of their automatic outline, so the style changes too. */
+export const NO_OUTLINE = { outlineStyle: "solid", outlineWidth: 0 } as const;
+
+/** A text input in Paseo's field style. Its border shows the focus, in place of the browser's outline. */
+export function Field({
+  theme,
+  style,
+  ...input
+}: Omit<TextInputProps, "onFocus" | "onBlur" | "placeholderTextColor"> & { theme: PluginTheme }) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <TextInput
+      {...input}
+      placeholderTextColor={theme.colors.foregroundMuted}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={[
+        fieldBoxStyle(theme, focused),
+        {
+          color: theme.colors.foreground,
+          fontSize: sizes(theme).base,
+          ...NO_OUTLINE,
+          textAlignVertical: input.multiline ? "top" : "center",
+        },
+        style,
+      ]}
+    />
+  );
 }
 
 // Containers
@@ -114,8 +139,8 @@ export function Card({
 }: {
   theme: PluginTheme;
   title?: string;
-  /** Position in a sequence, such as "01" in the launch form. */
-  step?: string;
+  /** Position in a sequence, such as the steps of the launch form. */
+  step?: number;
   trailing?: ReactNode;
   children: ReactNode;
 }) {
@@ -123,6 +148,8 @@ export function Card({
   return (
     <View
       style={{
+        // Cards that share a row are equally tall.
+        flexGrow: 1,
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
@@ -136,18 +163,25 @@ export function Card({
             alignItems: "center",
             alignContent: "center",
             flexWrap: "wrap",
-            gap: 8,
+            gap: 10,
             minHeight: 48,
             paddingHorizontal: 16,
-            paddingVertical: 8,
-            borderBottomWidth: 1,
-            borderBottomColor: theme.colors.border,
+            paddingTop: 8,
           }}
         >
           {step === undefined ? null : (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
-              {step}
-            </Text>
+            <View
+              style={{
+                minWidth: 20,
+                height: 20,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 10,
+                backgroundColor: extraColors(theme).surface3,
+              }}
+            >
+              <Text style={{ color: theme.colors.foreground, fontSize: sz.sm, fontWeight: "500" }}>{step}</Text>
+            </View>
           )}
           <Text
             accessibilityRole="header"
@@ -158,15 +192,86 @@ export function Card({
           {trailing}
         </View>
       )}
-      <View style={{ gap: 12, padding: 16 }}>{children}</View>
+      <View style={{ gap: 12, padding: 16, paddingTop: title === undefined ? 16 : 8 }}>{children}</View>
     </View>
   );
 }
 
+/** A heading above its content, for parts of a page that need no card around them. */
+export function Section({
+  theme,
+  title,
+  note,
+  children,
+}: {
+  theme: PluginTheme;
+  title: string;
+  /** A count or a short status beside the title. */
+  note?: string;
+  children: ReactNode;
+}) {
+  const sz = sizes(theme);
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+        <Text accessibilityRole="header" style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
+          {title}
+        </Text>
+        {note ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
+            {note}
+          </Text>
+        ) : null}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+/** A bordered stack of rows. The rows draw their own dividers. */
+export function ListBox({
+  theme,
+  inset = false,
+  role,
+  children,
+}: {
+  theme: PluginTheme;
+  /** For a list inside a card, which needs a fill of its own. */
+  inset?: boolean;
+  role?: "radiogroup";
+  children: ReactNode;
+}) {
+  return (
+    <View
+      accessibilityRole={role}
+      style={{
+        overflow: "hidden",
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        borderRadius: 8,
+        backgroundColor: inset ? theme.colors.surface0 : theme.colors.surface1,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
+/** Secondary text. Backticks mark code, as in Markdown. */
 export function Muted({ theme, children }: { theme: PluginTheme; children: string }) {
   const sz = sizes(theme);
   return (
-    <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}>{children}</Text>
+    <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}>
+      {children.split("`").map((part, index) =>
+        index % 2 === 0 ? (
+          part
+        ) : (
+          <Text key={index} style={{ color: theme.colors.foreground, fontFamily: MONO }}>
+            {part}
+          </Text>
+        ),
+      )}
+    </Text>
   );
 }
 
@@ -316,8 +421,9 @@ export function Button({
       accessibilityState={{ disabled: blocked, busy: loading }}
       disabled={blocked}
       onPress={onPress}
-      style={({ pressed }) => ({
+      style={({ pressed, hovered }: PressState) => ({
         flexGrow: grow ? 1 : 0,
+        flexBasis: grow ? 0 : "auto",
         alignSelf: grow || inline ? "auto" : "flex-start",
         flexDirection: "row",
         alignItems: "center",
@@ -335,7 +441,7 @@ export function Button({
               : variant === "danger"
                 ? extraColors(theme).destructive
                 : "transparent",
-        opacity: blocked ? 0.5 : pressed ? 0.75 : 1,
+        opacity: blocked ? 0.5 : pressed ? 0.75 : hovered ? 0.88 : 1,
       })}
     >
       {loading ? (
@@ -373,13 +479,13 @@ export function IconButton({
       disabled={disabled}
       hitSlop={6}
       onPress={onPress}
-      style={({ pressed }) => ({
+      style={({ pressed, hovered }: PressState) => ({
         width: compact ? 32 : 26,
         height: compact ? 32 : 26,
         alignItems: "center",
         justifyContent: "center",
         borderRadius: 6,
-        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent",
         opacity: disabled ? 0.5 : 1,
       })}
     >
@@ -405,6 +511,7 @@ export function Chip({
   label,
   value,
   selected = false,
+  quiet = false,
   onPress,
   leading,
   trailingIcon,
@@ -418,6 +525,8 @@ export function Chip({
   /** The current choice, shown after the label. */
   value?: string;
   selected?: boolean;
+  /** Drops the outline, so tabs do not look like another row of filters. */
+  quiet?: boolean;
   onPress: () => void;
   leading?: ReactNode;
   trailingIcon?: string;
@@ -435,7 +544,7 @@ export function Chip({
       accessibilityLabel={[label, value, count].filter((part) => part !== undefined).join(", ")}
       accessibilityState={role === "checkbox" ? { checked: selected } : { selected }}
       onPress={onPress}
-      style={({ pressed }) => ({
+      style={({ pressed, hovered }: PressState) => ({
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
@@ -445,8 +554,9 @@ export function Chip({
         paddingVertical: 4,
         borderRadius: 999,
         borderWidth: 1,
-        borderColor: selected ? "transparent" : extraColors(theme).borderStrong,
-        backgroundColor: selected ? extraColors(theme).surface3 : "transparent",
+        borderColor: selected || quiet ? "transparent" : extraColors(theme).borderStrong,
+        backgroundColor:
+          selected && !quiet ? extraColors(theme).surface3 : selected || hovered ? theme.colors.surface2 : "transparent",
         opacity: pressed ? 0.75 : 1,
       })}
     >
@@ -505,7 +615,7 @@ export function Chip({
 export interface SegmentOption<Value extends string> {
   value: Value;
   label: string;
-  icon?: string;
+  icon?: IconSource;
 }
 
 export function SegmentedControl<Value extends string>({
@@ -558,7 +668,7 @@ export function SegmentedControl<Value extends string>({
               backgroundColor: selected ? extraColors(theme).segmentThumb : "transparent",
             }}
           >
-            {option.icon === undefined ? null : <Icon name={option.icon} size={14} color={color} />}
+            {option.icon === undefined ? null : <Glyph icon={option.icon} size={14} color={color} />}
             <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: sizes(theme).sm, fontWeight: "400" }}>
               {option.label}
             </Text>
@@ -569,6 +679,7 @@ export function SegmentedControl<Value extends string>({
   );
 }
 
+/** One choice of a list. Put the rows in a `ListBox`. */
 export function RadioRow({
   theme,
   title,
@@ -593,13 +704,15 @@ export function RadioRow({
       accessibilityLabel={detail ? `${title}, ${detail}` : title}
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      style={({ pressed }) => ({
+      style={({ pressed, hovered }: PressState) => ({
         flexDirection: "row",
-        alignItems: "flex-start",
+        alignItems: "center",
         gap: 12,
-        paddingVertical: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
         borderTopWidth: divider ? 1 : 0,
         borderTopColor: theme.colors.border,
+        backgroundColor: selected || hovered ? theme.colors.surface2 : "transparent",
         opacity: pressed ? 0.8 : 1,
       })}
     >
@@ -610,7 +723,6 @@ export function RadioRow({
           height: 16,
           borderRadius: 8,
           borderWidth: 1,
-          marginTop: 2,
           alignItems: "center",
           justifyContent: "center",
           borderColor: selected ? theme.colors.accent : theme.colors.foregroundMuted,
@@ -619,17 +731,61 @@ export function RadioRow({
       >
         {selected ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.accentForeground }} /> : null}
       </View>
-      {leading ? <View style={{ paddingTop: 3 }}>{leading}</View> : null}
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: 20 }}>
+      {leading}
+      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text
+          numberOfLines={1}
+          style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.base * 1.4 }}
+        >
           {title}
         </Text>
         {detail ? (
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: 16 }}>
+          <Text
+            numberOfLines={1}
+            style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.4 }}
+          >
             {detail}
           </Text>
         ) : null}
       </View>
+    </Pressable>
+  );
+}
+
+/** A row that opens something. Put the rows in a `ListBox`. */
+export function LinkRow({
+  theme,
+  role,
+  accessibilityLabel,
+  divider,
+  onPress,
+  children,
+}: {
+  theme: PluginTheme;
+  role: "button" | "link";
+  accessibilityLabel: string;
+  divider: boolean;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Pressable
+      accessibilityRole={role}
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      style={({ pressed, hovered }: PressState) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        minHeight: 40,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderTopWidth: divider ? 1 : 0,
+        borderTopColor: theme.colors.border,
+        backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent",
+      })}
+    >
+      {children}
     </Pressable>
   );
 }
@@ -756,7 +912,7 @@ function AnchoredPopover({
             opacity: placement ? 1 : 0,
             overflow: "hidden",
             borderWidth: 1,
-            borderColor: theme.colors.border,
+            borderColor: extraColors(theme).borderStrong,
             borderRadius: 12,
             backgroundColor: theme.colors.surface0,
             shadowColor: "#000000",
@@ -872,10 +1028,10 @@ export function PickerModal({
             close();
           }
         }}
-        style={({ pressed }) => ({
+        style={({ pressed, hovered }: PressState) => ({
           ...rowStyle,
           borderRadius: 8,
-          backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+          backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent",
         })}
       >
         {option.leading}
@@ -918,10 +1074,10 @@ export function PickerModal({
             onClearAll();
             close();
           }}
-          style={({ pressed }) => ({
+          style={({ pressed, hovered }: PressState) => ({
             ...rowStyle,
             borderRadius: 8,
-            backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+            backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent",
           })}
         >
           <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
@@ -947,16 +1103,16 @@ export function PickerModal({
   const footer = status ? <View style={{ padding: 12 }}>{status}</View> : null;
   const searchField = (placeholder: string, autoFocus: boolean) => (
     <View style={{ justifyContent: "center" }}>
-      <TextInput
+      <Field
+        theme={theme}
         value={query}
         onChangeText={updateQuery}
         autoFocus={autoFocus}
         placeholder={placeholder}
-        placeholderTextColor={theme.colors.foregroundMuted}
         accessibilityLabel={`Search ${title.toLowerCase()}`}
         autoCapitalize="none"
         autoCorrect={false}
-        style={{ ...fieldStyle(theme), paddingRight: 36 }}
+        style={{ paddingRight: 36 }}
       />
       {query.length > 0 ? <FieldClearButton theme={theme} onPress={() => updateQuery("")} /> : null}
     </View>
@@ -1154,6 +1310,57 @@ export function SelectField({
 
 // Issue parts
 
+export function Avatar({ theme, name }: { theme: PluginTheme; name: string }) {
+  const { sm } = sizes(theme);
+  // Grows with the text, so the letters always fit.
+  const size = Math.round(sm * 1.85);
+  return (
+    <View
+      accessible={false}
+      style={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: size / 2,
+        backgroundColor: extraColors(theme).surface3,
+      }}
+    >
+      <Text style={{ color: theme.colors.foreground, fontSize: sm - 1, fontWeight: "500" }}>{initials(name)}</Text>
+    </View>
+  );
+}
+
+/** An icon and a word, for facts about an issue that are not labels. */
+function Fact({
+  theme,
+  icon,
+  label,
+  tone = "muted",
+  accessibilityLabel,
+}: {
+  theme: PluginTheme;
+  icon: string;
+  label: string;
+  tone?: Tone;
+  accessibilityLabel?: string;
+}) {
+  const color = toneColor(theme, tone);
+  return (
+    <View
+      accessible={accessibilityLabel !== undefined}
+      accessibilityLabel={accessibilityLabel}
+      style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 5, minHeight: 20 }}
+    >
+      <Icon name={icon} size={13} color={color} />
+      <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: sizes(theme).sm }}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
 export function Badge({
   theme,
   label,
@@ -1342,14 +1549,30 @@ export function LabelPills({
   return (
     <>
       {labels.slice(0, max).map((label) => (
-        <Badge
+        <View
           key={label.id}
-          theme={theme}
-          label={label.name}
-          leading={<View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: label.color }} />}
-        />
+          style={{
+            flexShrink: 1,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            minHeight: 20,
+            paddingHorizontal: 8,
+            borderWidth: 1,
+            borderColor: extraColors(theme).borderStrong,
+            borderRadius: 999,
+          }}
+        >
+          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: label.color }} />
+          <Text
+            numberOfLines={1}
+            style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: sizes(theme).sm }}
+          >
+            {label.name}
+          </Text>
+        </View>
       ))}
-      {hidden > 0 ? <Badge theme={theme} label={`+${hidden}`} /> : null}
+      {hidden > 0 ? <Muted theme={theme}>{`+${hidden}`}</Muted> : null}
     </>
   );
 }
@@ -1366,11 +1589,11 @@ export function DueDate({
   // A finished issue is no longer late.
   const tone = isClosedState(issue.state.type) ? "muted" : dueDateTone(issue.dueDate);
   return (
-    <Badge
+    <Fact
       theme={theme}
+      icon="Calendar"
       label={text}
       tone={tone}
-      leading={<Icon name="Calendar" size={12} color={toneColor(theme, tone)} />}
       accessibilityLabel={tone === "danger" ? `Overdue, was due ${text}` : `Due ${text}`}
     />
   );
@@ -1411,27 +1634,20 @@ export const IssueCard = memo(function IssueCard({
       }}
       {...handlers}
       style={({ pressed }) => ({
-        gap: 8,
+        gap: 6,
         paddingHorizontal: 14,
         paddingVertical: 12,
         borderRadius: 8,
-        overflow: "hidden",
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        borderColor: selected
+          ? theme.colors.accent
+          : hovered
+            ? extraColors(theme).borderStrong
+            : theme.colors.border,
+        backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface1,
         opacity: pressed ? 0.8 : 1,
       })}
     >
-      {selected ? (
-        <>
-          <Fill color={theme.colors.accent} opacity={0.1} />
-          <View
-            style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: 3, backgroundColor: theme.colors.accent }}
-          />
-        </>
-      ) : hovered ? (
-        <Fill color={theme.colors.foreground} opacity={0.03} />
-      ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {showState ? <StateDot color={issue.state.color} type={issue.state.type} size={11} /> : null}
         <Text
@@ -1440,7 +1656,6 @@ export const IssueCard = memo(function IssueCard({
             flexShrink: 1,
             color: theme.colors.foregroundMuted,
             fontSize: sz.sm,
-            fontWeight: "500",
             fontVariant: ["tabular-nums"],
           }}
         >
@@ -1458,31 +1673,35 @@ export const IssueCard = memo(function IssueCard({
       >
         {issue.title}
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 12 }}>
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-          {prs.length > 0 ? (
-            <Badge
-              theme={theme}
-              label={prText}
-              leading={<Icon name="GitPullRequest" size={12} color={theme.colors.foregroundMuted} />}
-            />
-          ) : null}
-          {issue.period ? (
-            <Badge
-              theme={theme}
-              label={issue.period.label}
-              leading={<Icon name="Repeat" size={12} color={theme.colors.foregroundMuted} />}
-            />
-          ) : null}
-          <LabelPills theme={theme} labels={issue.labels} max={3} />
-          <DueDate theme={theme} issue={issue} />
-        </View>
-        <Text
-          numberOfLines={1}
-          style={{ maxWidth: 130, color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 12, paddingTop: 2 }}>
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            columnGap: 8,
+            rowGap: 6,
+          }}
         >
-          {assignee}
-        </Text>
+          {prs.length > 0 ? <Fact theme={theme} icon="GitPullRequest" label={prText} /> : null}
+          {issue.period ? (
+            <Fact
+              theme={theme}
+              icon={issue.provider === "github" ? "Milestone" : "Repeat"}
+              label={issue.period.label}
+            />
+          ) : null}
+          <DueDate theme={theme} issue={issue} />
+          <LabelPills theme={theme} labels={issue.labels} max={3} />
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: 150, minHeight: 20 }}>
+          {issue.assignees[0] ? <Avatar theme={theme} name={issue.assignees[0].displayName} /> : null}
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
+            {assignee}
+          </Text>
+        </View>
       </View>
     </Pressable>
   );
@@ -1504,12 +1723,13 @@ export function StatusTabStrip({
       horizontal
       showsHorizontalScrollIndicator={false}
       style={{ flexGrow: 0, flexShrink: 0 }}
-      contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingVertical: 10 }}
+      contentContainerStyle={{ gap: 4, paddingHorizontal: 16, paddingVertical: 10 }}
     >
       {tabs.map((tab) => (
         <Chip
           key={tab.stateName ?? "all"}
           theme={theme}
+          quiet
           role="tab"
           label={tab.label}
           count={tab.count}

@@ -1,11 +1,20 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import { ExternalLink, Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type DimensionValue, Pressable, Text, View } from "react-native";
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type DimensionValue, Text, View } from "react-native";
 import { PROVIDER_META } from "../shared/providers.js";
 import { addCommentRpc } from "../shared/rpc.js";
-import type { IssueDetail, IssuePerson, IssueRef, LaunchAction, LinkedPr, ProviderId } from "../shared/types.js";
+import {
+  isClosedState,
+  type IssueComment,
+  type IssueDetail,
+  type IssuePerson,
+  type IssueRef,
+  type LaunchAction,
+  type LinkedPr,
+  type ProviderId,
+} from "../shared/types.js";
 import {
   issueDetailKey,
   useCatalog,
@@ -24,19 +33,25 @@ import {
   UNASSIGNED,
 } from "./helpers.js";
 import {
+  Avatar,
   Badge,
   Button,
   Card,
   DueDate,
   ErrorBanner,
-  fieldStyle,
+  fieldBoxStyle,
   IconButton,
   InlineLoading,
   LabelPills,
+  LayoutContext,
+  LinkRow,
+  ListBox,
   Muted,
+  NO_OUTLINE,
   PickerModal,
   type PluginTheme,
   PriorityBadge,
+  Section,
   sizes,
   StateDot,
   ValueButton,
@@ -257,19 +272,22 @@ function MetaItem({
   theme,
   label,
   width,
+  minWidth = 100,
   children,
 }: {
   theme: PluginTheme;
   label: string;
   width: DimensionValue;
+  /** Below this, the item moves to the next line. */
+  minWidth?: number;
   children: ReactNode;
 }) {
   const sz = sizes(theme);
   return (
-    <View style={{ width, gap: 2, paddingRight: 12 }}>
+    <View style={{ width, minWidth, gap: 2, paddingRight: 12 }}>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{label}</Text>
       {/* As tall as the assignee button, so the values of a row line up. */}
-      <View style={{ flexDirection: "row", alignItems: "center", minHeight: 28 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center", gap: 6, minHeight: 28 }}>
         {typeof children === "string" ? (
           <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: sz.base }}>{children}</Text>
         ) : (
@@ -292,25 +310,31 @@ function MetadataCard({
   issue: IssueDetail;
 }) {
   const meta = PROVIDER_META[provider];
-  const column = compact ? "50%" : "33.33%";
+  const column = compact ? "50%" : "25%";
+  const wide = compact ? "100%" : "50%";
   return (
     <Card theme={theme}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 10 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 12 }}>
         {/* Two columns wide, to fit "Assign to me" beside the name. */}
-        <MetaItem theme={theme} label={meta.multiAssignee ? "Assignees" : "Assignee"} width={compact ? "100%" : "66.66%"}>
+        <MetaItem theme={theme} label={meta.multiAssignee ? "Assignees" : "Assignee"} width={wide} minWidth={200}>
           <AssigneeControl theme={theme} provider={provider} issue={issue} />
         </MetaItem>
         <MetaItem theme={theme} label={meta.containerLabel} width={column}>
           {issue.container.name}
         </MetaItem>
-        {issue.project ? (
-          <MetaItem theme={theme} label="Project" width={column}>
-            {issue.project.name}
-          </MetaItem>
-        ) : null}
         {issue.period ? (
           <MetaItem theme={theme} label={meta.periodLabel} width={column}>
             {issue.period.label}
+          </MetaItem>
+        ) : null}
+        {issue.labels.length > 0 ? (
+          <MetaItem theme={theme} label="Labels" width={wide} minWidth={200}>
+            <LabelPills theme={theme} labels={issue.labels} />
+          </MetaItem>
+        ) : null}
+        {issue.project ? (
+          <MetaItem theme={theme} label="Project" width={column}>
+            {issue.project.name}
           </MetaItem>
         ) : null}
         {issue.dueDate ? (
@@ -319,11 +343,6 @@ function MetadataCard({
           </MetaItem>
         ) : null}
       </View>
-      {issue.labels.length > 0 ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          <LabelPills theme={theme} labels={issue.labels} />
-        </View>
-      ) : null}
     </Card>
   );
 }
@@ -341,16 +360,65 @@ function prTone(status: string): Tone {
   }
 }
 
-function PullRequestRow({ theme, pr }: { theme: PluginTheme; pr: LinkedPr }) {
+function RowNote({ theme, children }: { theme: PluginTheme; children: string }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Icon name="GitPullRequest" size={15} color={theme.colors.foregroundMuted} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <ExternalLink href={pr.url}>{pr.number === null ? pr.title : `#${pr.number} ${pr.title}`}</ExternalLink>
-        {pr.repo ? <Muted theme={theme}>{pr.repo}</Muted> : null}
-      </View>
-      {pr.status ? <Badge theme={theme} label={pr.status} tone={prTone(pr.status)} /> : null}
+    <Text
+      numberOfLines={1}
+      style={{ flexShrink: 1, maxWidth: 180, color: theme.colors.foregroundMuted, fontSize: sizes(theme).sm }}
+    >
+      {children}
+    </Text>
+  );
+}
+
+/** The note sits at the end of the row, or under the title on narrow screens, where the title needs the width. */
+function RowTitle({ theme, title, note }: { theme: PluginTheme; title: string; note?: string | null }) {
+  const compact = useContext(LayoutContext);
+  const sz = sizes(theme);
+  return (
+    <View
+      style={{
+        flex: 1,
+        minWidth: 0,
+        flexDirection: compact ? "column" : "row",
+        alignItems: compact ? "flex-start" : "center",
+        gap: compact ? 1 : 10,
+      }}
+    >
+      <Text
+        numberOfLines={compact ? 2 : 1}
+        style={{
+          flexGrow: compact ? 0 : 1,
+          flexShrink: 1,
+          flexBasis: compact ? "auto" : 0,
+          color: theme.colors.foreground,
+          fontSize: sz.base,
+          lineHeight: sz.base * 1.4,
+        }}
+      >
+        {title}
+      </Text>
+      {note ? <RowNote theme={theme}>{note}</RowNote> : null}
     </View>
+  );
+}
+
+function PullRequestRow({ theme, pr, divider }: { theme: PluginTheme; pr: LinkedPr; divider: boolean }) {
+  const number = pr.number === null ? null : `#${pr.number}`;
+  return (
+    <LinkRow
+      theme={theme}
+      role="link"
+      accessibilityLabel={[number, pr.title, pr.repo, pr.status].filter(Boolean).join(", ")}
+      divider={divider}
+      onPress={() => void openExternalUrl(pr.url)}
+    >
+      <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} />
+      {number ? <RowNote theme={theme}>{number}</RowNote> : null}
+      <RowTitle theme={theme} title={pr.title} note={pr.repo} />
+      {pr.status ? <Badge theme={theme} label={pr.status} tone={prTone(pr.status)} /> : null}
+      <Icon name="ExternalLink" size={13} color={theme.colors.foregroundMuted} />
+    </LinkRow>
   );
 }
 
@@ -358,55 +426,65 @@ function IssueRefRow({
   theme,
   issue,
   relation,
+  divider = false,
   onOpen,
 }: {
   theme: PluginTheme;
   issue: IssueRef;
   relation?: string;
+  divider?: boolean;
   onOpen: (id: string) => void;
 }) {
-  const sz = sizes(theme);
   return (
-    <Pressable
-      accessibilityRole="button"
+    <LinkRow
+      theme={theme}
+      role="button"
       accessibilityLabel={`${relation ? `${relation}: ` : ""}${issue.identifier}, ${issue.title}, ${issue.stateName}`}
+      divider={divider}
       onPress={() => onOpen(issue.id)}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        minHeight: 36,
-        marginHorizontal: -8,
-        paddingHorizontal: 8,
-        paddingVertical: 6,
-        borderRadius: 8,
-        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
-      })}
     >
       <StateDot color={issue.stateColor} type={issue.stateType} />
-      {relation ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{relation}</Text>
-      ) : null}
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>{issue.identifier}</Text>
-      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: sz.base }}>
-        {issue.title}
-      </Text>
-      {issue.assigneeName ? (
-        <Text numberOfLines={1} style={{ maxWidth: 110, color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
-          {issue.assigneeName}
-        </Text>
-      ) : null}
+      {relation ? <RowNote theme={theme}>{relation}</RowNote> : null}
+      <RowNote theme={theme}>{issue.identifier}</RowNote>
+      <RowTitle theme={theme} title={issue.title} note={issue.assigneeName} />
       <Icon name="ChevronRight" size={14} color={theme.colors.foregroundMuted} />
-    </Pressable>
+    </LinkRow>
   );
 }
 
+/** GitHub's `FIRST_TIME_CONTRIBUTOR` as "First time contributor". */
 function formatAssociation(raw: string | null | undefined): string | null {
   if (!raw || raw.toUpperCase() === "NONE") return null;
-  return raw.toLowerCase().replace(/_/g, " ");
+  return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase().replace(/_/g, " ");
 }
 
-function CommentsCard({
+function CommentCard({ theme, comment }: { theme: PluginTheme; comment: IssueComment }) {
+  const sz = sizes(theme);
+  const association = formatAssociation(comment.authorAssociation);
+  return (
+    <ListBox theme={theme}>
+      <View style={{ gap: 6, paddingHorizontal: 14, paddingVertical: 12 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Avatar theme={theme} name={comment.authorName} />
+          <Text
+            numberOfLines={1}
+            style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}
+          >
+            {comment.authorName}
+          </Text>
+          {association ? <Badge theme={theme} label={association} /> : null}
+          <View style={{ flex: 1 }} />
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
+            {formatRelativeTime(comment.createdAt)}
+          </Text>
+        </View>
+        <Markdown>{comment.body}</Markdown>
+      </View>
+    </ListBox>
+  );
+}
+
+function CommentComposer({
   theme,
   provider,
   issue,
@@ -415,12 +493,12 @@ function CommentsCard({
   provider: ProviderId;
   issue: IssueDetail;
 }) {
-  const sz = sizes(theme);
   const meta = PROVIDER_META[provider];
   const addComment = useRpc(addCommentRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState("");
+  const [focused, setFocused] = useState(false);
   const post = useMutation({
     mutationFn: () => addComment({ provider, issueId: issue.id, body: draft.trim() }),
     onSuccess: () => {
@@ -430,48 +508,45 @@ function CommentsCard({
     },
   });
   return (
-    <Card theme={theme} title={issue.comments.length > 0 ? `Comments (${issue.comments.length})` : "Comments"}>
-      {issue.comments.map((comment) => {
-        const assoc = formatAssociation(comment.authorAssociation);
-        return (
-          <View
-            key={comment.id}
-            style={{ gap: 4, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}
-          >
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: sz.base, fontWeight: "500" }}>
-                {comment.authorName}
-              </Text>
-              {assoc ? <Badge theme={theme} label={assoc} /> : null}
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm }}>
-                {formatRelativeTime(comment.createdAt)}
-              </Text>
-            </View>
-            <Markdown>{comment.body}</Markdown>
-          </View>
-        );
-      })}
-      <TextInput
-        multiline
-        value={draft}
-        onChangeText={setDraft}
-        editable={!post.isPending}
-        placeholder="Write a comment. Markdown works."
-        placeholderTextColor={theme.colors.foregroundMuted}
-        accessibilityLabel="New comment"
-        style={{ ...fieldStyle(theme), minHeight: 76, textAlignVertical: "top" }}
-      />
+    <>
+      <View style={{ ...fieldBoxStyle(theme, focused), gap: 8, paddingLeft: 14, paddingRight: 8, paddingVertical: 8 }}>
+        <TextInput
+          multiline
+          value={draft}
+          onChangeText={setDraft}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          editable={!post.isPending}
+          placeholder="Write a comment"
+          placeholderTextColor={theme.colors.foregroundMuted}
+          accessibilityLabel="New comment"
+          style={{
+            minHeight: 56,
+            padding: 0,
+            paddingTop: 2,
+            color: theme.colors.foreground,
+            fontSize: sizes(theme).base,
+            ...NO_OUTLINE,
+            textAlignVertical: "top",
+          }}
+        />
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Muted theme={theme}>Markdown works</Muted>
+          <Button
+            theme={theme}
+            inline
+            size="sm"
+            label="Post comment"
+            disabled={draft.trim() === ""}
+            loading={post.isPending}
+            onPress={() => post.mutate()}
+          />
+        </View>
+      </View>
       {post.isError ? (
         <ErrorBanner theme={theme} message={`Could not post the comment: ${errorMessage(post.error)}`} />
       ) : null}
-      <Button
-        theme={theme}
-        label="Post comment"
-        disabled={draft.trim() === ""}
-        loading={post.isPending}
-        onPress={() => post.mutate()}
-      />
-    </Card>
+    </>
   );
 }
 
@@ -489,49 +564,62 @@ function IssueBody({
   onOpenIssue: (id: string) => void;
 }) {
   const description = issue.description?.trim();
+  const closedChildren = issue.children.filter((child) => isClosedState(child.stateType)).length;
   return (
     <>
       <MetadataCard theme={theme} compact={compact} provider={provider} issue={issue} />
-      <Card theme={theme} title="Description">
-        {description ? <Markdown>{description}</Markdown> : <Muted theme={theme}>No description.</Muted>}
-      </Card>
+      {description ? <Markdown>{description}</Markdown> : <Muted theme={theme}>No description.</Muted>}
       {issue.linkedPrs.length > 0 ? (
-        <Card theme={theme} title="Pull requests">
-          {issue.linkedPrs.map((pr) => (
-            <PullRequestRow key={pr.id} theme={theme} pr={pr} />
-          ))}
-        </Card>
+        <Section theme={theme} title="Pull requests" note={String(issue.linkedPrs.length)}>
+          <ListBox theme={theme}>
+            {issue.linkedPrs.map((pr, index) => (
+              <PullRequestRow key={pr.id} theme={theme} pr={pr} divider={index > 0} />
+            ))}
+          </ListBox>
+        </Section>
       ) : null}
       {issue.parent ? (
-        <Card theme={theme} title="Parent issue">
-          <IssueRefRow theme={theme} issue={issue.parent} onOpen={onOpenIssue} />
-        </Card>
+        <Section theme={theme} title="Parent issue">
+          <ListBox theme={theme}>
+            <IssueRefRow theme={theme} issue={issue.parent} onOpen={onOpenIssue} />
+          </ListBox>
+        </Section>
       ) : null}
       {issue.children.length > 0 ? (
-        <Card theme={theme} title={`Sub-issues (${issue.children.length})`}>
-          <View>
-            {issue.children.map((child) => (
-              <IssueRefRow key={child.id} theme={theme} issue={child} onOpen={onOpenIssue} />
+        <Section theme={theme} title="Sub-issues" note={`${closedChildren} of ${issue.children.length} closed`}>
+          <ListBox theme={theme}>
+            {issue.children.map((child, index) => (
+              <IssueRefRow key={child.id} theme={theme} issue={child} divider={index > 0} onOpen={onOpenIssue} />
             ))}
-          </View>
-        </Card>
+          </ListBox>
+        </Section>
       ) : null}
       {issue.relations.length > 0 ? (
-        <Card theme={theme} title="Related issues">
-          <View>
-            {issue.relations.map((relation) => (
+        <Section theme={theme} title="Related issues" note={String(issue.relations.length)}>
+          <ListBox theme={theme}>
+            {issue.relations.map((relation, index) => (
               <IssueRefRow
                 key={relation.id}
                 theme={theme}
                 issue={relation.issue}
                 relation={relationLabel(relation)}
+                divider={index > 0}
                 onOpen={onOpenIssue}
               />
             ))}
-          </View>
-        </Card>
+          </ListBox>
+        </Section>
       ) : null}
-      <CommentsCard theme={theme} provider={provider} issue={issue} />
+      <Section
+        theme={theme}
+        title="Comments"
+        note={issue.comments.length > 0 ? String(issue.comments.length) : undefined}
+      >
+        {issue.comments.map((comment) => (
+          <CommentCard key={comment.id} theme={theme} comment={comment} />
+        ))}
+        <CommentComposer theme={theme} provider={provider} issue={issue} />
+      </Section>
     </>
   );
 }
@@ -564,6 +652,16 @@ export function IssueDetailView({
     <View style={{ flexGrow: compact ? 1 : 0, flexDirection: "row", gap: 8 }}>
       <Button
         theme={theme}
+        size={size}
+        icon="Eye"
+        label="Review"
+        inline
+        grow={compact}
+        disabled={!issue}
+        onPress={() => onLaunch("review")}
+      />
+      <Button
+        theme={theme}
         variant="primary"
         size={size}
         icon="Play"
@@ -572,16 +670,6 @@ export function IssueDetailView({
         grow={compact}
         disabled={!issue}
         onPress={() => onLaunch("implement")}
-      />
-      <Button
-        theme={theme}
-        size={size}
-        icon="Eye"
-        label="Review"
-        inline
-        grow={compact}
-        disabled={!issue}
-        onPress={() => onLaunch("review")}
       />
     </View>
   );
@@ -595,8 +683,8 @@ export function IssueDetailView({
           alignItems: "center",
           gap: 8,
           minHeight: 52,
-          paddingLeft: onBack ? 8 : 16,
-          paddingRight: compact ? 8 : 16,
+          paddingLeft: onBack ? 8 : 20,
+          paddingRight: compact ? 8 : 20,
           paddingVertical: 8,
           borderBottomWidth: 1,
           borderBottomColor: theme.colors.border,
@@ -639,18 +727,23 @@ export function IssueDetailView({
             width: "100%",
             maxWidth: 860,
             alignSelf: "center",
-            gap: 12,
-            padding: 16,
+            gap: compact ? 20 : 24,
+            padding: compact ? 16 : 20,
             paddingBottom: compact ? 24 : 40,
           }}
         >
-          <Text
-            selectable
-            accessibilityRole="header"
-            style={{ color: theme.colors.foreground, fontSize: sz.xl, lineHeight: sz.xl * 1.35, fontWeight: "500" }}
-          >
-            {issue.title}
-          </Text>
+          <View style={{ gap: 4 }}>
+            <Text
+              selectable
+              accessibilityRole="header"
+              style={{ color: theme.colors.foreground, fontSize: sz.xl, lineHeight: sz.xl * 1.35, fontWeight: "600" }}
+            >
+              {issue.title}
+            </Text>
+            <Muted theme={theme}>
+              {`Opened ${formatRelativeTime(issue.createdAt)} · Updated ${formatRelativeTime(issue.updatedAt)}`}
+            </Muted>
+          </View>
           {detail.isError ? (
             <ErrorBanner
               theme={theme}

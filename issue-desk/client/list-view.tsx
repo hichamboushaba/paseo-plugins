@@ -39,7 +39,9 @@ export function IssueListView({ theme, issues, selectedId, onSelect, ...paging }
   const activeTab = tabs.some((tab) => tab.stateName === chosenTab) ? chosenTab : null;
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
-      <StatusTabStrip theme={theme} tabs={tabs} active={activeTab} onChange={setChosenTab} />
+      {issues.length > 0 ? (
+        <StatusTabStrip theme={theme} tabs={tabs} active={activeTab} onChange={setChosenTab} />
+      ) : null}
       <FlatList
         style={{ flex: 1, minHeight: 0 }}
         contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 24 }}

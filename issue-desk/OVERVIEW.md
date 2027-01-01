@@ -4,7 +4,7 @@ Browse your Linear and GitHub issues inside Paseo and start agents on them. Read
 
 ## How it works
 
-The plugin adds an **Issues** screen to the sidebar. Connect Linear, GitHub, or both. When both are connected, a switcher in the toolbar moves between them while keeping each source's filters separate.
+The plugin adds an **Issue Desk** screen to the sidebar. Connect Linear, GitHub, or both. When both are connected, a switcher in the toolbar moves between them while keeping each source's filters separate.
 
 - **Linear**: browse issues as a list or a board, filter by team, cycle, and label, and sort by updated, priority, due, or created.
 - **GitHub**: browse issues across the GitHub repositories of your Paseo projects plus any extra repositories you add in settings. Filter by repository, milestone, and label, or search directly by `owner/repo#123`, `#123` (when a repository is selected), or a pasted issue URL.

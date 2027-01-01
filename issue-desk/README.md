@@ -39,7 +39,7 @@ Paseo plugins are trusted code. The client contribution runs in the app; the ser
 
 ## Connect Linear and GitHub
 
-Open **Issues** in the sidebar to connect either or both providers:
+Open **Issue Desk** in the sidebar to connect either or both providers:
 
 - **Linear**: paste a personal API key (created under Linear **Settings → Security & access**), or set `LINEAR_API_KEY` in the daemon's environment.
 - **GitHub**: click **Use GitHub CLI login** if `gh` is logged in on the Paseo host, paste a personal access token (use a classic token with `repo` or `gh` CLI for multi-org access; fine-grained tokens only cover one owner), or set `GH_TOKEN` / `GITHUB_TOKEN` in the daemon's environment.

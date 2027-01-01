@@ -1,5 +1,5 @@
 import { openExternalUrl, type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { Icon, Loading, ProviderIcon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -43,9 +43,11 @@ import {
   Card,
   Chip,
   ErrorBanner,
+  Field,
   FieldLabel,
-  fieldStyle,
+  IconButton,
   InlineLoading,
+  ListBox,
   MONO,
   Muted,
   RadioRow,
@@ -101,7 +103,7 @@ function RepositoryCard({
   return (
     <Card
       theme={theme}
-      step="01"
+      step={1}
       title="Repository"
       trailing={reason ? <Badge theme={theme} label={reason} tone="success" /> : null}
     >
@@ -134,10 +136,28 @@ function RepositoryCard({
           ))}
         </View>
       )}
-      {selected ? <Muted theme={theme}>{selected.rootPath}</Muted> : null}
+      {selected ? (
+        <Text
+          selectable
+          numberOfLines={1}
+          style={{ color: theme.colors.foregroundMuted, fontFamily: MONO, fontSize: sizes(theme).code }}
+        >
+          {selected.rootPath}
+        </Text>
+      ) : null}
       {instructions ? (
-        <View style={{ gap: 6, padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <ListBox theme={theme} inset>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              paddingLeft: 14,
+              paddingRight: 4,
+              paddingTop: 6,
+            }}
+          >
             <FieldLabel theme={theme}>Repository instructions</FieldLabel>
             <Button
               theme={theme}
@@ -149,11 +169,18 @@ function RepositoryCard({
           </View>
           <Text
             numberOfLines={6}
-            style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: sizes(theme).sm * 1.45 }}
+            style={{
+              paddingHorizontal: 14,
+              paddingTop: 2,
+              paddingBottom: 12,
+              color: theme.colors.foreground,
+              fontSize: sizes(theme).sm,
+              lineHeight: sizes(theme).sm * 1.5,
+            }}
           >
             {instructions}
           </Text>
-        </View>
+        </ListBox>
       ) : null}
     </Card>
   );
@@ -215,7 +242,7 @@ function CheckoutOptions({
   const bases = [...new Set([baseBranch, ...gitInfo.branches])].filter(Boolean);
   return (
     <>
-      <View accessibilityRole="radiogroup">
+      <ListBox theme={theme} inset role="radiogroup">
         {availableCheckoutModes(gitInfo).map((option, index) => (
           <RadioRow
             key={option}
@@ -228,32 +255,33 @@ function CheckoutOptions({
             onPress={() => onModeChange(option)}
           />
         ))}
-      </View>
+      </ListBox>
       {mode === "new" ? (
-        <>
-          <View style={{ gap: 6 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+          <View style={{ flexGrow: 3, flexShrink: 1, flexBasis: 220, gap: 6 }}>
             <FieldLabel theme={theme}>Branch name</FieldLabel>
-            <TextInput
+            <Field
+              theme={theme}
               value={branchName}
               onChangeText={onBranchNameChange}
               autoCapitalize="none"
               autoCorrect={false}
               accessibilityLabel="Branch name"
               placeholder="Branch name"
-              placeholderTextColor={theme.colors.foregroundMuted}
-              style={fieldStyle(theme)}
             />
           </View>
-          <SelectField
-            theme={theme}
-            label="Base branch"
-            value={baseBranch}
-            pinSelected
-            placeholder="Repository default"
-            options={bases.map((branch) => ({ value: branch, label: branch }))}
-            onChange={onBaseBranchChange}
-          />
-        </>
+          <View style={{ flexGrow: 2, flexShrink: 1, flexBasis: 150 }}>
+            <SelectField
+              theme={theme}
+              label="Base branch"
+              value={baseBranch}
+              pinSelected
+              placeholder="Repository default"
+              options={bases.map((branch) => ({ value: branch, label: branch }))}
+              onChange={onBaseBranchChange}
+            />
+          </View>
+        </View>
       ) : null}
     </>
   );
@@ -282,7 +310,7 @@ function ExistingWorkspaces({
   }
   if (workspaces.data.length === 0) return <Muted theme={theme}>This project has no open workspaces.</Muted>;
   return (
-    <View accessibilityRole="radiogroup">
+    <ListBox theme={theme} inset role="radiogroup">
       {workspaces.data.map((workspace, index) => (
         <RadioRow
           key={workspace.id}
@@ -295,7 +323,7 @@ function ExistingWorkspaces({
           onPress={() => onSelect(workspace.id)}
         />
       ))}
-    </View>
+    </ListBox>
   );
 }
 
@@ -368,8 +396,8 @@ function ProfileList({
     return <Muted theme={theme}>Paseo has no agent profiles yet. Use Manual to pick a provider and model.</Muted>;
   }
   return (
-    <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-      {profiles.map((profile) => (
+    <ListBox theme={theme} inset role="radiogroup">
+      {profiles.map((profile, index) => (
         <RadioRow
           key={profile.id}
           theme={theme}
@@ -377,10 +405,11 @@ function ProfileList({
           detail={profileSummary(profile)}
           leading={<ProviderIcon provider={profile.provider} size={18} color={theme.colors.foreground} />}
           selected={profile.id === selectedId}
+          divider={index > 0}
           onPress={() => onSelect(profile.id)}
         />
       ))}
-    </View>
+    </ListBox>
   );
 }
 
@@ -525,18 +554,18 @@ function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }
   const [open, setOpen] = useState(false);
   const sz = sizes(theme);
   return (
-    <View style={{ gap: 8 }}>
+    <ListBox theme={theme} inset>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 14 }}
       >
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={15} color={theme.colors.foregroundMuted} />
         <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>Preview final prompt</Text>
       </Pressable>
       {open ? (
-        <View style={{ padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>
+        <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
           <Text
             selectable
             style={{
@@ -550,7 +579,7 @@ function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }
           </Text>
         </View>
       ) : null}
-    </View>
+    </ListBox>
   );
 }
 
@@ -874,6 +903,13 @@ function LaunchForm({
       ? "Finding the repository."
       : "Choose a repository."
     : (targetBlocker ?? (agent ? null : agentLoading ? "Loading agent options." : "Choose an agent."));
+  const status = launch.isSuccess
+    ? { title: "Agent started", detail: `It is working on ${issue.identifier}.` }
+    : launch.isPending
+      ? { title: "Starting the agent", detail: "Creating the workspace first, if it needs one." }
+      : blocker
+        ? { title: "Not ready yet", detail: blocker }
+        : { title: "Ready to start", detail: summary ?? "" };
 
   if (projectsQuery.isPending) return <Loading />;
 
@@ -898,7 +934,7 @@ function LaunchForm({
         {compact ? (
           <Text
             accessibilityRole="header"
-            style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "500" }}
+            style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "600" }}
           >
             {issue.title}
           </Text>
@@ -930,7 +966,7 @@ function LaunchForm({
             )}
 
             {project ? (
-              <Card theme={theme} step="02" title="Workspace and branch">
+              <Card theme={theme} step={2} title="Workspace and branch">
                 {git.isPending ? (
                   <InlineLoading theme={theme} label="Checking the repository" />
                 ) : git.isError ? (
@@ -991,7 +1027,7 @@ function LaunchForm({
           <View style={column}>
             <Card
               theme={theme}
-              step="03"
+              step={3}
               title="Agent"
               trailing={
                 <SegmentedControl<AgentMode>
@@ -1053,7 +1089,7 @@ function LaunchForm({
               )}
             </Card>
 
-            <Card theme={theme} step="04" title="Prompt and options">
+            <Card theme={theme} step={4} title="Prompt and options">
               {provider === "linear" && action === "implement" ? (
                 <ToggleRow
                   theme={theme}
@@ -1081,14 +1117,14 @@ function LaunchForm({
               />
               <View style={{ gap: 6 }}>
                 <FieldLabel theme={theme}>Extra notes</FieldLabel>
-                <TextInput
+                <Field
+                  theme={theme}
                   multiline
                   value={notes}
                   onChangeText={setNotes}
                   accessibilityLabel="Extra notes"
                   placeholder="Anything else the agent should know"
-                  placeholderTextColor={theme.colors.foregroundMuted}
-                  style={{ ...fieldStyle(theme), minHeight: 88, textAlignVertical: "top" }}
+                  style={{ minHeight: 88 }}
                 />
               </View>
               <PromptPreview theme={theme} prompt={prompt} />
@@ -1097,78 +1133,78 @@ function LaunchForm({
         </View>
       </ScrollView>
 
-      <View
-        style={{
-          gap: 10,
-          paddingHorizontal: 16,
-          paddingVertical: 12,
-          borderTopWidth: 1,
-          borderTopColor: theme.colors.border,
-          backgroundColor: theme.colors.surface0,
-        }}
-      >
-        {launch.isError ? <ErrorBanner theme={theme} message={errorMessage(launch.error)} /> : null}
-        <View style={compact ? { gap: 10 } : { flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <View style={compact ? undefined : { flex: 1, minWidth: 0, alignItems: "flex-end" }}>
-            {launch.isSuccess ? (
-              <Muted theme={theme}>{`The agent for ${issue.identifier} has started.`}</Muted>
-            ) : launch.isPending ? (
-              <Muted theme={theme}>Creating the workspace and starting the agent.</Muted>
-            ) : blocker ? (
-              <Muted theme={theme}>{blocker}</Muted>
-            ) : summary ? (
+      <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border, backgroundColor: theme.colors.surface0 }}>
+        {/* As wide as the form, so its edges line up with the cards. */}
+        <View
+          style={{
+            width: "100%",
+            maxWidth: 1120,
+            alignSelf: "center",
+            gap: 10,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+          }}
+        >
+          {launch.isError ? <ErrorBanner theme={theme} message={errorMessage(launch.error)} /> : null}
+          <View style={compact ? { gap: 10 } : { flexDirection: "row", alignItems: "center", gap: 16 }}>
+            <View style={compact ? undefined : { flex: 1, minWidth: 0 }}>
+              <Text
+                style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.base * 1.4, fontWeight: "500" }}
+              >
+                {status.title}
+              </Text>
               <Text
                 numberOfLines={compact ? 2 : 1}
                 style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}
               >
-                {summary}
+                {status.detail}
               </Text>
-            ) : null}
-          </View>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            {launch.isSuccess ? (
-              <>
-                <Button
-                  theme={theme}
-                  variant="subtle"
-                  size={footerSize}
-                  grow={compact}
-                  label="Start another"
-                  onPress={() => launch.reset()}
-                />
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {launch.isSuccess ? (
+                <>
+                  <Button
+                    theme={theme}
+                    variant="subtle"
+                    size={footerSize}
+                    grow={compact}
+                    label="Start another"
+                    onPress={() => launch.reset()}
+                  />
+                  <Button
+                    theme={theme}
+                    variant="primary"
+                    size={footerSize}
+                    grow={compact}
+                    icon="ArrowRight"
+                    label="Open agent"
+                    onPress={() => openAgent(launch.data.id)}
+                  />
+                </>
+              ) : (
                 <Button
                   theme={theme}
                   variant="primary"
                   size={footerSize}
                   grow={compact}
-                  icon="ArrowRight"
-                  label="Open agent"
-                  onPress={() => openAgent(launch.data.id)}
+                  icon="Play"
+                  label={action === "review" ? "Start review" : "Start agent"}
+                  disabled={blocker !== null}
+                  loading={launch.isPending}
+                  onPress={() => {
+                    if (project && target && agent) {
+                      launch.mutate({
+                        project,
+                        target,
+                        agent,
+                        markIssue,
+                        assignViewerId: assignOnGitHub && viewer ? viewer.id : null,
+                      });
+                    }
+                  }}
                 />
-              </>
-            ) : (
-              <Button
-                theme={theme}
-                variant="primary"
-                size={footerSize}
-                grow={compact}
-                icon="Play"
-                label={action === "review" ? "Start review" : "Start agent"}
-                disabled={blocker !== null}
-                loading={launch.isPending}
-                onPress={() => {
-                  if (project && target && agent) {
-                    launch.mutate({
-                      project,
-                      target,
-                      agent,
-                      markIssue,
-                      assignViewerId: assignOnGitHub && viewer ? viewer.id : null,
-                    });
-                  }
-                }}
-              />
-            )}
+              )}
+            </View>
           </View>
         </View>
       </View>
@@ -1197,15 +1233,29 @@ export function LaunchView({ provider, issueId, onActionChange, onBack, ...form 
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Button
+        <IconButton
           theme={theme}
-          inline
-          variant="subtle"
-          size="sm"
           icon="ArrowLeft"
           label={issue ? `Back to ${issue.identifier}` : "Back"}
+          compact={compact}
           onPress={onBack}
         />
+        {issue ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              flexGrow: compact ? 1 : 0,
+              flexShrink: 1,
+              // Gives way before the switcher has to wrap.
+              flexBasis: compact ? 0 : "auto",
+              color: theme.colors.foregroundMuted,
+              fontSize: sizes(theme).base,
+              fontWeight: "500",
+            }}
+          >
+            {compact ? (issue.cardIdentifier ?? issue.identifier) : issue.identifier}
+          </Text>
+        ) : null}
         {issue && !compact ? (
           <Text
             accessibilityRole="header"
@@ -1226,8 +1276,8 @@ export function LaunchView({ provider, issueId, onActionChange, onBack, ...form 
           label="What the agent does"
           value={action}
           options={[
-            { value: "implement", label: "Implement", icon: "Play" },
-            { value: "review", label: "Review", icon: "Eye" },
+            { value: "implement", label: "Implement", icon: compact ? undefined : "Play" },
+            { value: "review", label: "Review", icon: compact ? undefined : "Eye" },
           ]}
           onChange={onActionChange}
         />

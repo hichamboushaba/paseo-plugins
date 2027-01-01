@@ -1,8 +1,9 @@
-import { type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
-import { Icon, Loading, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { openExternalUrl, type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
+import { Icon, Loading, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { Text, View } from "react-native";
+import { PROVIDER_ICONS } from "../shared/icon.js";
 import { ANY, PROVIDER_META } from "../shared/providers.js";
 import { listIssuesRpc } from "../shared/rpc.js";
 import {
@@ -37,20 +38,24 @@ import { IssueDetailView } from "./issue-detail.js";
 import { LaunchView } from "./launch-view.js";
 import { IssueListView } from "./list-view.js";
 import {
+  Badge,
   Button,
   Card,
   Chip,
   EmptyState,
   ErrorBanner,
+  Field,
   FieldClearButton,
-  fieldStyle,
+  FieldLabel,
   FilterPicker,
+  Glyph,
   IconButton,
   InlineLoading,
   LayoutProvider,
   Muted,
   type PluginTheme,
   SegmentedControl,
+  sizes,
 } from "./ui.js";
 
 export type IssueDeskScreenProps = PluginScreenProps & { openSettings: (id: string) => void };
@@ -113,6 +118,118 @@ function useViewPreferences(settings: IssueDeskSettingsHandle) {
   return [ui, change] as const;
 }
 
+function ConnectCard({
+  theme,
+  compact,
+  provider,
+  note,
+  badge,
+  children,
+}: {
+  theme: PluginTheme;
+  compact: boolean;
+  provider: ProviderId;
+  note: string;
+  badge?: ReactNode;
+  children: ReactNode;
+}) {
+  const sz = sizes(theme);
+  return (
+    <View style={compact ? { width: "100%" } : { flexGrow: 1, flexShrink: 1, flexBasis: 340, maxWidth: 440 }}>
+      <Card theme={theme}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 4 }}>
+          <View
+            style={{
+              width: 36,
+              height: 36,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: 8,
+              backgroundColor: theme.colors.surface2,
+            }}
+          >
+            <Glyph icon={PROVIDER_ICONS[provider]} size={20} color={theme.colors.foreground} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              accessibilityRole="header"
+              style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "500" }}
+            >
+              {PROVIDER_META[provider].label}
+            </Text>
+            <Muted theme={theme}>{note}</Muted>
+          </View>
+          {badge}
+        </View>
+        {children}
+      </Card>
+    </View>
+  );
+}
+
+/** A secret, the button that saves it, and where to create one. */
+function KeyForm({
+  theme,
+  provider,
+  label,
+  placeholder,
+  submitLabel,
+  primary,
+  createLabel,
+  createUrl,
+}: {
+  theme: PluginTheme;
+  provider: ProviderId;
+  label: string;
+  placeholder: string;
+  submitLabel: string;
+  primary: boolean;
+  createLabel: string;
+  createUrl: string;
+}) {
+  const [key, setKey] = useState("");
+  const save = useSaveApiKey();
+  const submit = () => {
+    if (key.trim()) save.mutate({ provider, apiKey: key });
+  };
+  return (
+    <>
+      <View style={{ gap: 6 }}>
+        <FieldLabel theme={theme}>{label}</FieldLabel>
+        <Field
+          theme={theme}
+          value={key}
+          onChangeText={setKey}
+          onSubmitEditing={submit}
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder={placeholder}
+          accessibilityLabel={label}
+        />
+      </View>
+      {save.isError ? <ErrorBanner theme={theme} message={errorMessage(save.error)} /> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <Button
+          theme={theme}
+          variant={primary ? "primary" : "secondary"}
+          label={submitLabel}
+          disabled={key.trim() === ""}
+          loading={save.isPending}
+          onPress={submit}
+        />
+        <Button
+          theme={theme}
+          variant="subtle"
+          icon="ExternalLink"
+          label={createLabel}
+          onPress={() => void openExternalUrl(createUrl)}
+        />
+      </View>
+    </>
+  );
+}
+
 function Onboarding({
   theme,
   compact,
@@ -122,119 +239,116 @@ function Onboarding({
   compact: boolean;
   github: ConnectionStatus;
 }) {
-  const [linearKey, setLinearKey] = useState("");
-  const [githubToken, setGithubToken] = useState("");
-  const saveLinear = useSaveApiKey();
-  const saveGitHub = useSaveApiKey();
+  const sz = sizes(theme);
   const enableGh = useEnableGhCli();
-
-  const submitLinear = () => {
-    if (linearKey.trim()) saveLinear.mutate({ provider: "linear", apiKey: linearKey });
-  };
-  const submitGitHub = () => {
-    if (githubToken.trim()) saveGitHub.mutate({ provider: "github", apiKey: githubToken });
-  };
-
-  const column = compact ? { width: "100%" as const } : { flex: 1, minWidth: 320, maxWidth: 460 };
+  const rule = <View style={{ flex: 1, height: 1, backgroundColor: theme.colors.border }} />;
 
   return (
     <ScrollView
       style={{ flex: 1 }}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 16 }}
+      contentContainerStyle={{
+        flexGrow: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 24,
+        padding: compact ? 16 : 32,
+      }}
     >
+      <View style={{ maxWidth: 460, gap: 8 }}>
+        <Text
+          accessibilityRole="header"
+          style={{
+            color: theme.colors.foreground,
+            fontSize: sz.xl,
+            lineHeight: sz.xl * 1.35,
+            fontWeight: "600",
+            textAlign: "center",
+          }}
+        >
+          Connect your issues
+        </Text>
+        <Text
+          style={{
+            color: theme.colors.foregroundMuted,
+            fontSize: sz.base,
+            lineHeight: sz.base * 1.5,
+            textAlign: "center",
+          }}
+        >
+          Browse issues and start agents on them without leaving Paseo. Connect one now and add the other later in Settings.
+        </Text>
+      </View>
+
       <View
         style={{
           width: "100%",
-          maxWidth: 960,
-          alignSelf: "center",
+          maxWidth: 896,
           flexDirection: compact ? "column" : "row",
-          flexWrap: "wrap",
+          flexWrap: compact ? "nowrap" : "wrap",
           justifyContent: "center",
           gap: 16,
         }}
       >
-        <View style={column}>
-          <Card theme={theme} title="Connect Linear">
-            <Muted theme={theme}>
-              Connect with a Linear personal API key. Create one in Linear under Settings, Security and access, then paste it here. It is stored on this Paseo host.
-            </Muted>
-            <TextInput
-              value={linearKey}
-              onChangeText={setLinearKey}
-              onSubmitEditing={submitLinear}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="lin_api_…"
-              placeholderTextColor={theme.colors.foregroundMuted}
-              accessibilityLabel="Linear API key"
-              style={fieldStyle(theme)}
-            />
-            {saveLinear.isError ? <ErrorBanner theme={theme} message={errorMessage(saveLinear.error)} /> : null}
-            <Button
-              theme={theme}
-              variant="primary"
-              label="Connect Linear"
-              disabled={linearKey.trim() === ""}
-              loading={saveLinear.isPending}
-              onPress={submitLinear}
-            />
-            <Muted theme={theme}>
-              You can set the LINEAR_API_KEY environment variable for the Paseo daemon instead.
-            </Muted>
-          </Card>
-        </View>
+        <ConnectCard theme={theme} compact={compact} provider="linear" note="Uses a personal API key">
+          <KeyForm
+            theme={theme}
+            provider="linear"
+            label="Linear API key"
+            placeholder="lin_api_…"
+            submitLabel="Connect Linear"
+            primary
+            createLabel="Create a key"
+            createUrl="https://linear.app/settings/account/security"
+          />
+          <Muted theme={theme}>Or set `LINEAR_API_KEY` for the Paseo daemon.</Muted>
+        </ConnectCard>
 
-        <View style={column}>
-          <Card theme={theme} title="Connect GitHub">
-            {github.cliAvailable ? (
-              <>
-                <Muted theme={theme}>
-                  GitHub CLI (`gh`) is installed on this host. Connect with one click using your `gh` login, or paste a personal access token below.
-                </Muted>
-                {github.error ? <ErrorBanner theme={theme} tone="warning" message={github.error} /> : null}
-                {enableGh.isError ? <ErrorBanner theme={theme} message={errorMessage(enableGh.error)} /> : null}
+        <ConnectCard
+          theme={theme}
+          compact={compact}
+          provider="github"
+          note={github.cliAvailable ? "Uses your GitHub CLI login or a token" : "Uses a personal access token"}
+          badge={github.cliAvailable ? <Badge theme={theme} label="CLI found" tone="success" /> : undefined}
+        >
+          {github.cliAvailable ? (
+            <>
+              {github.error ? <ErrorBanner theme={theme} tone="warning" message={github.error} /> : null}
+              {enableGh.isError ? <ErrorBanner theme={theme} message={errorMessage(enableGh.error)} /> : null}
+              <View style={{ flexDirection: "row" }}>
                 <Button
                   theme={theme}
                   variant="primary"
+                  icon="Terminal"
                   label="Use GitHub CLI login"
+                  grow
                   loading={enableGh.isPending}
                   onPress={() => enableGh.mutate()}
                 />
-              </>
-            ) : (
-              <Muted theme={theme}>
-                Connect with a GitHub personal access token (`repo` scope for private repos or classic multi-org access). It is stored on this Paseo host.
-              </Muted>
-            )}
-            <TextInput
-              value={githubToken}
-              onChangeText={setGithubToken}
-              onSubmitEditing={submitGitHub}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="ghp_… or github_pat_…"
-              placeholderTextColor={theme.colors.foregroundMuted}
-              accessibilityLabel="GitHub token"
-              style={fieldStyle(theme)}
-            />
-            {saveGitHub.isError ? <ErrorBanner theme={theme} message={errorMessage(saveGitHub.error)} /> : null}
-            <Button
-              theme={theme}
-              variant={github.cliAvailable ? "secondary" : "primary"}
-              label="Connect with token"
-              disabled={githubToken.trim() === ""}
-              loading={saveGitHub.isPending}
-              onPress={submitGitHub}
-            />
-            <Muted theme={theme}>
-              You can set GH_TOKEN or GITHUB_TOKEN for the Paseo daemon instead.
-            </Muted>
-          </Card>
-        </View>
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                {rule}
+                <Muted theme={theme}>or use a token</Muted>
+                {rule}
+              </View>
+            </>
+          ) : null}
+          <KeyForm
+            theme={theme}
+            provider="github"
+            label="GitHub token"
+            placeholder="ghp_… or github_pat_…"
+            submitLabel="Connect with token"
+            primary={!github.cliAvailable}
+            createLabel="Create a token"
+            createUrl="https://github.com/settings/tokens"
+          />
+          <Muted theme={theme}>
+            Private repositories need the `repo` scope. Or set `GH_TOKEN` or `GITHUB_TOKEN` for the Paseo daemon.
+          </Muted>
+        </ConnectCard>
       </View>
+      <Muted theme={theme}>Keys and tokens are stored on this Paseo host.</Muted>
     </ScrollView>
   );
 }
@@ -267,74 +381,89 @@ function Toolbar({
   openSettings: (id: string) => void;
 }) {
   const meta = PROVIDER_META[provider];
+  const switcher = showProviderSwitcher ? (
+    <SegmentedControl<ProviderId>
+      theme={theme}
+      label="Issue source"
+      value={provider}
+      options={[
+        { value: "linear", label: "Linear", icon: PROVIDER_ICONS.linear },
+        { value: "github", label: "GitHub", icon: PROVIDER_ICONS.github },
+      ]}
+      onChange={onProviderChange}
+    />
+  ) : null;
+  const searchField = (
+    <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 220, maxWidth: compact ? undefined : 340, justifyContent: "center" }}>
+      <Field
+        theme={theme}
+        value={search}
+        onChangeText={onSearchChange}
+        placeholder={provider === "github" ? "Search issues or owner/repo#123" : "Search issues"}
+        accessibilityLabel="Search issues"
+        autoCapitalize="none"
+        autoCorrect={false}
+        returnKeyType="search"
+        style={{ paddingLeft: 36, paddingRight: 36 }}
+      />
+      <View pointerEvents="none" style={{ position: "absolute", left: 13 }}>
+        <Icon name="Search" size={15} color={theme.colors.foregroundMuted} />
+      </View>
+      {search.length > 0 ? <FieldClearButton theme={theme} onPress={() => onSearchChange("")} /> : null}
+    </View>
+  );
+  const scope = (
+    <SegmentedControl<AssigneeScope>
+      theme={theme}
+      label="Assignee"
+      value={ui.assigneeScope}
+      options={SCOPES}
+      onChange={(assigneeScope) => onUiChange({ assigneeScope })}
+    />
+  );
+  const view = meta.supportsBoard ? (
+    <SegmentedControl<ViewMode>
+      theme={theme}
+      label="View"
+      value={ui.viewMode}
+      options={[
+        { value: "list", label: "List", icon: compact ? undefined : "List" },
+        { value: "board", label: "Board", icon: compact ? undefined : "Columns3" },
+      ]}
+      onChange={(viewMode) => onUiChange({ viewMode })}
+    />
+  ) : null;
   const actions = (
-    <View style={{ flexDirection: "row" }}>
+    <View style={{ flexDirection: "row", gap: 2 }}>
       <IconButton theme={theme} icon="RefreshCw" label="Refresh" disabled={refreshing} compact={compact} onPress={onRefresh} />
       <IconButton theme={theme} icon="Settings" label="Issue Desk settings" compact={compact} onPress={() => openSettings("connection")} />
     </View>
   );
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 10,
-        paddingHorizontal: 16,
-        paddingTop: 14,
-      }}
-    >
-      {showProviderSwitcher ? (
-        <SegmentedControl<ProviderId>
-          theme={theme}
-          label="Issue source"
-          value={provider}
-          options={[
-            { value: "linear", label: "Linear" },
-            { value: "github", label: "GitHub" },
-          ]}
-          onChange={onProviderChange}
-        />
-      ) : null}
-      <View style={{ flexGrow: 1, flexBasis: 220, maxWidth: compact ? undefined : 340, justifyContent: "center" }}>
-        <TextInput
-          value={search}
-          onChangeText={onSearchChange}
-          placeholder={provider === "github" ? "Search issues or owner/repo#123" : "Search issues"}
-          placeholderTextColor={theme.colors.foregroundMuted}
-          accessibilityLabel="Search issues"
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="search"
-          style={{ ...fieldStyle(theme), paddingLeft: 36, paddingRight: 36 }}
-        />
-        <View pointerEvents="none" style={{ position: "absolute", left: 13 }}>
-          <Icon name="Search" size={15} color={theme.colors.foregroundMuted} />
+  const row = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 } as const;
+
+  if (compact) {
+    return (
+      <View style={{ gap: 10, paddingHorizontal: 16, paddingTop: 12 }}>
+        <View style={{ ...row, flexWrap: "nowrap", justifyContent: "space-between" }}>
+          {switcher ?? searchField}
+          {actions}
         </View>
-        {search.length > 0 ? <FieldClearButton theme={theme} onPress={() => onSearchChange("")} /> : null}
+        {switcher ? <View style={{ flexDirection: "row" }}>{searchField}</View> : null}
+        <View style={row}>
+          {scope}
+          {view}
+        </View>
       </View>
-      {compact ? actions : null}
-      <SegmentedControl<AssigneeScope>
-        theme={theme}
-        label="Assignee"
-        value={ui.assigneeScope}
-        options={SCOPES}
-        onChange={(assigneeScope) => onUiChange({ assigneeScope })}
-      />
-      {compact ? null : <View style={{ flex: 1 }} />}
-      {meta.supportsBoard ? (
-        <SegmentedControl<ViewMode>
-          theme={theme}
-          label="View"
-          value={ui.viewMode}
-          options={[
-            { value: "list", label: "List", icon: compact ? undefined : "List" },
-            { value: "board", label: "Board", icon: compact ? undefined : "Columns3" },
-          ]}
-          onChange={(viewMode) => onUiChange({ viewMode })}
-        />
-      ) : null}
-      {compact ? null : actions}
+    );
+  }
+  return (
+    <View style={{ ...row, paddingHorizontal: 16, paddingTop: 12 }}>
+      {switcher}
+      {searchField}
+      {scope}
+      <View style={{ flex: 1 }} />
+      {view}
+      {actions}
     </View>
   );
 }
@@ -346,6 +475,7 @@ function mergeById<T extends { id: string }>(...lists: T[][]): T[] {
 
 function FilterBar({
   theme,
+  compact,
   provider,
   catalog,
   ui,
@@ -354,6 +484,7 @@ function FilterBar({
   onClear,
 }: {
   theme: PluginTheme;
+  compact: boolean;
   provider: ProviderId;
   catalog: FilterCatalog | undefined;
   ui: ProviderUiState;
@@ -399,7 +530,7 @@ function FilterBar({
       horizontal
       showsHorizontalScrollIndicator={false}
       style={{ flexGrow: 0, flexShrink: 0 }}
-      contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingVertical: 10 }}
+      contentContainerStyle={{ flexGrow: 1, alignItems: "center", gap: 6, paddingHorizontal: 16, paddingVertical: 10 }}
     >
       <FilterPicker
         theme={theme}
@@ -461,6 +592,11 @@ function FilterBar({
         options={labelOptions}
         onChange={(value) => onUiChange({ labelName: value === NO_LABEL ? null : value })}
       />
+      {canClear ? (
+        <Button theme={theme} inline variant="subtle" size="sm" label="Clear filters" onPress={onClear} />
+      ) : null}
+      {/* What to show is on the left and how to show it on the right, when there is room. */}
+      {compact ? null : <View style={{ flexGrow: 1 }} />}
       <FilterPicker
         theme={theme}
         title="Sort"
@@ -480,7 +616,6 @@ function FilterBar({
         leading={ui.showClosed ? <Icon name="Check" size={13} color={theme.colors.foreground} /> : undefined}
         onPress={() => onUiChange({ showClosed: !ui.showClosed })}
       />
-      {canClear ? <Chip theme={theme} label="Clear" trailingIcon="X" onPress={onClear} /> : null}
     </ScrollView>
   );
 }
@@ -678,6 +813,7 @@ function IssueDeskBody({
         />
         <FilterBar
           theme={theme}
+          compact={compact}
           provider={provider}
           catalog={catalog.data}
           ui={ui}

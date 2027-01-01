@@ -13,6 +13,7 @@ import {
   filterIssuesByStatusTab,
   filtersForContainer,
   formatAssigneesSummary,
+  initials,
   formatDueDate,
   formatRelativeTime,
   groupIssuesByState,
@@ -184,6 +185,14 @@ describe("status tabs", () => {
       filterIssuesByStatusTab(issues, "Todo").map((entry) => entry.identifier),
       ["ENG-2", "ENG-3"],
     );
+  });
+});
+
+describe("initials", () => {
+  it("takes the first and last word, or one letter of a username", () => {
+    assert.equal(initials("Maya de la Ortiz"), "MO");
+    assert.equal(initials("octocat"), "O");
+    assert.equal(initials(" "), "");
   });
 });
 
