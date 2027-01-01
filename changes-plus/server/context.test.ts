@@ -6,7 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import type { PaseoApi } from "@getpaseo/client";
 import type { AgentPermissionRequest } from "@getpaseo/plugin";
 import type { AgentToolContext } from "@getpaseo/plugin/server";
-import { decidePermission, pickLaunch } from "./agent-config.js";
+import { decidePermission, modeOptionsPatch, needsModeSync, pickLaunch } from "./agent-config.js";
 import {
   countTurnsBehind,
   createSearchTool,
@@ -47,6 +47,7 @@ function makeThread(overrides: Partial<StoredThread> = {}): StoredThread {
     agentId: `agent-${id}`,
     provider: "claude",
     model: "sonnet",
+    thinking: null,
     title: `Thread ${id}`,
     status: "open",
     mode: "ask",
@@ -275,6 +276,121 @@ describe("agent-config", () => {
         modes: [{ id: "yolo", isUnattended: true }],
       }),
       { config: {}, askEnforced: false },
+    );
+  });
+
+  it("picks Auto mode in Edit mode when supported and falls back to Accept Edits", () => {
+    assert.deepEqual(
+      pickLaunch(
+        {
+          provider: "claude",
+          modes: [
+            { id: "default", label: "Always Ask" },
+            { id: "acceptEdits", label: "Accept File Edits" },
+            { id: "auto", label: "Auto mode" },
+            { id: "bypassPermissions", label: "Bypass", isUnattended: true },
+          ],
+        },
+        "edit",
+      ),
+      { config: { modeId: "auto" }, fallbackModeId: "acceptEdits", askEnforced: true },
+    );
+
+    assert.deepEqual(
+      pickLaunch(
+        {
+          provider: "claude",
+          modes: [
+            { id: "default", label: "Always Ask" },
+            { id: "acceptEdits", label: "Accept File Edits" },
+          ],
+        },
+        "edit",
+      ),
+      { config: { modeId: "acceptEdits" }, askEnforced: true },
+    );
+
+    assert.deepEqual(
+      pickLaunch(
+        {
+          provider: "codex",
+          modes: [
+            { id: "auto", label: "Default Permissions" },
+            { id: "auto-review", label: "Auto-review" },
+            { id: "full-access", label: "Full Access", isUnattended: true },
+          ],
+        },
+        "edit",
+      ),
+      { config: { modeId: "auto-review" }, fallbackModeId: "auto", askEnforced: true },
+    );
+
+    assert.deepEqual(
+      pickLaunch(
+        {
+          provider: "antigravity",
+          defaultModeId: "full-access",
+          modes: [
+            { id: "default", label: "Default" },
+            { id: "accept-edits", label: "Accept edits" },
+            { id: "auto", label: "Auto", isUnattended: false },
+            { id: "full-access", label: "Full access", isUnattended: true },
+          ],
+        },
+        "edit",
+      ),
+      { config: { modeId: "auto" }, fallbackModeId: "accept-edits", askEnforced: false },
+    );
+
+    assert.deepEqual(
+      pickLaunch(
+        {
+          provider: "custom",
+          modes: [
+            { id: "default", label: "Ask" },
+            { id: "accept-edits", label: "Accept edits" },
+          ],
+        },
+        "edit",
+      ),
+      { config: { modeId: "accept-edits" }, askEnforced: false },
+    );
+
+    assert.deepEqual(
+      pickLaunch(
+        {
+          provider: "opencode",
+          defaultModeId: "default",
+          modes: [
+            { id: "default", label: "Build" },
+            { id: "plan", label: "Plan" },
+          ],
+        },
+        "edit",
+      ),
+      { config: { modeId: "default" }, askEnforced: false },
+    );
+
+    assert.deepEqual(modeOptionsPatch({ provider: "claude" }, "edit"), { settings: null });
+    assert.deepEqual(modeOptionsPatch({ provider: "codex" }, "edit"), {
+      sandbox_mode: null,
+      approval_policy: null,
+    });
+    assert.equal(
+      needsModeSync(
+        { currentModeId: "default", options: { settings: { permissions: { ask: ["Edit"] } } } },
+        { provider: "claude" },
+        "edit",
+      ),
+      true,
+    );
+    assert.equal(
+      needsModeSync(
+        { currentModeId: "acceptEdits", options: {} },
+        { provider: "claude" },
+        "edit",
+      ),
+      false,
     );
   });
 

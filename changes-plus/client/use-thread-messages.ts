@@ -11,6 +11,8 @@ export interface ThreadMessagesState {
   loading: boolean;
   error: string | null;
   isRunning: boolean;
+  agentModel: string | null;
+  agentThinking: string | null;
   refetch(): Promise<void>;
 }
 
@@ -28,6 +30,8 @@ export function useThreadMessages(agentId: string, enabled: boolean): ThreadMess
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isRunning, setIsRunning] = useState(false);
+  const [agentModel, setAgentModel] = useState<string | null>(null);
+  const [agentThinking, setAgentThinking] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const agentIdRef = useRef(agentId);
@@ -52,6 +56,8 @@ export function useThreadMessages(agentId: string, enabled: boolean): ThreadMess
         setPendingPermissions(page.agent?.pendingPermissions ?? EMPTY_PERMISSIONS);
         const status = page.agent?.status;
         setIsRunning(status === "running" || status === "initializing");
+        setAgentModel(page.agent?.model ?? null);
+        setAgentThinking(page.agent?.thinkingOptionId ?? null);
         setError(null);
         setLoading(false);
       } catch (err) {
@@ -79,6 +85,8 @@ export function useThreadMessages(agentId: string, enabled: boolean): ThreadMess
       setMessages(EMPTY_MESSAGES);
       setPendingPermissions(EMPTY_PERMISSIONS);
       setIsRunning(false);
+      setAgentModel(null);
+      setAgentThinking(null);
       setError(null);
       setLoading(true);
     }
@@ -118,5 +126,5 @@ export function useThreadMessages(agentId: string, enabled: boolean): ThreadMess
     };
   }, [agentId, enabled, doFetch, paseo]);
 
-  return { messages, pendingPermissions, loading, error, isRunning, refetch };
+  return { messages, pendingPermissions, loading, error, isRunning, agentModel, agentThinking, refetch };
 }

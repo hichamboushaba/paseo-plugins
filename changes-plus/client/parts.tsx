@@ -1,10 +1,11 @@
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, type Ref, useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
+import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Animated, Easing, Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
 import type { DiffFile } from "../shared/contracts.js";
+import type { ResolvedModelDisplay } from "./models/model-label.js";
 import type { StatusTone } from "./models/thread-status.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
-import { isTruncated } from "./web.js";
+import { isTruncated, setElementTitle } from "./web.js";
 
 export type PillTone = "primary" | "secondary" | "ghost" | "danger";
 export type NoticeTone = Exclude<StatusTone, "neutral">;
@@ -142,9 +143,17 @@ export function IconButton({
   const p = palette(theme);
   const touch = useTouchTargets();
   const size = touch ? 32 : 26;
+  const attachRef = useCallback(
+    (node: View | null) => {
+      setElementTitle(node, label);
+      if (typeof buttonRef === "function") buttonRef(node);
+      else if (buttonRef && "current" in buttonRef) (buttonRef as { current: View | null }).current = node;
+    },
+    [buttonRef, label],
+  );
   return (
     <Pressable
-      ref={buttonRef}
+      ref={attachRef}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled, expanded: active }}
@@ -217,6 +226,111 @@ export function StatusDot({ tone, theme }: { tone: StatusTone; theme: PluginThem
   const p = palette(theme);
   const color = tone === "neutral" ? p.foregroundMuted : toneColors(p, tone).foreground;
   return <View style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, backgroundColor: color }} />;
+}
+
+export function SpinningIcon({
+  name = "Loader",
+  size = 14,
+  color,
+}: {
+  name?: string;
+  size?: number;
+  color: string;
+}) {
+  const progress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    progress.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: 1100,
+        easing: Easing.linear,
+        useNativeDriver: Platform.OS !== "web",
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [progress]);
+  const rotate = progress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
+  return (
+    <Animated.View
+      style={{
+        flexShrink: 0,
+        width: size,
+        height: size,
+        alignItems: "center",
+        justifyContent: "center",
+        transform: [{ rotate }],
+      }}
+    >
+      <Icon name={name} size={size} color={color} />
+    </Animated.View>
+  );
+}
+
+export function PulsingView({ children }: { children: ReactNode }) {
+  const opacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    opacity.setValue(1);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, {
+          toValue: 0.45,
+          duration: 700,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: Platform.OS !== "web",
+        }),
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: 700,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: Platform.OS !== "web",
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [opacity]);
+  return <Animated.View style={{ opacity, flexShrink: 0 }}>{children}</Animated.View>;
+}
+
+export function ModelChip({ model, theme }: { model: ResolvedModelDisplay; theme: PluginTheme }) {
+  const p = palette(theme);
+  const tooltip =
+    model.thinkingLabel === null ? model.modelLabel : `${model.modelLabel} · Thinking: ${model.thinkingLabel}`;
+  const attachTitle = useCallback((node: View | null) => setElementTitle(node, tooltip), [tooltip]);
+  return (
+    <View
+      ref={attachTitle}
+      style={{
+        flexShrink: 1,
+        minWidth: 0,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        height: 22,
+        paddingHorizontal: 7,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: p.border,
+        backgroundColor: p.surface2,
+      }}
+    >
+      {typeof ProviderIcon === "function" ? <ProviderIcon provider={model.provider} size={12} /> : null}
+      <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: p.foreground, fontSize: p.fontSize.sm }}>
+        {model.modelLabel}
+      </Text>
+      {model.thinkingLabel === null ? null : (
+        <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 3 }}>
+          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>·</Text>
+          <Icon name="Brain" size={11} color={p.foregroundMuted} />
+          <Text numberOfLines={1} style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+            {model.thinkingLabel}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
 }
 
 export function LineStats({

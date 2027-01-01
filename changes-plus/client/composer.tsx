@@ -6,8 +6,9 @@ import { buildAnchor, formatLines } from "../shared/anchor.js";
 import { createThreadRpc, type DiffFile, type DiffLine, type DiffScope, type ThreadMode } from "../shared/contracts.js";
 import { CodeQuote } from "./code-quote.js";
 import { ContextOptions } from "./context-options.js";
+import type { ResolvedModelDisplay } from "./models/model-label.js";
 import { adjustSelection, type Selection } from "./models/selection.js";
-import { IconButton, InlineNotice, PillButton, SegmentedPill } from "./parts.js";
+import { IconButton, InlineNotice, ModelChip, PillButton, SegmentedPill } from "./parts.js";
 import { palette, type PluginTheme } from "./theme.js";
 import { errorText } from "./use-diff.js";
 import { growingInputProps, growingInputStyle, isEscapeKey, isSubmitKey } from "./web.js";
@@ -29,6 +30,7 @@ export interface ComposerProps {
   agentIds: string[];
   mainAgentId: string | null;
   contextLabel: string;
+  model: ResolvedModelDisplay | null;
   editBlocked: string | null;
   draft: string;
   mode: ThreadMode;
@@ -65,6 +67,7 @@ export function Composer({
   agentIds,
   mainAgentId,
   contextLabel,
+  model,
   editBlocked,
   draft,
   mode,
@@ -160,12 +163,13 @@ export function Composer({
         </>
       ) : null}
 
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {inSheet ? null : (
           <Text style={{ flexShrink: 0, color: p.foreground, fontSize: p.fontSize.sm, fontWeight: "500" }}>
             {`Comment on ${lineRange}`}
           </Text>
         )}
+        {model === null ? null : <ModelChip model={model} theme={theme} />}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Context: ${contextLabel}. Change`}

@@ -5,8 +5,9 @@ import { formatLines } from "../shared/anchor.js";
 import type { ThreadView } from "../shared/contracts.js";
 import { CodeQuote } from "./code-quote.js";
 import { MODE_OPTIONS } from "./composer.js";
+import { resolveModelDisplay } from "./models/model-label.js";
 import { threadStatus } from "./models/thread-status.js";
-import { IconButton, InlineNotice, PillButton, SegmentedPill, StatusBadge, useTouchTargets } from "./parts.js";
+import { IconButton, InlineNotice, ModelChip, PillButton, SegmentedPill, StatusBadge, useTouchTargets } from "./parts.js";
 import { MenuItem, Popover } from "./popover.js";
 import { palette } from "./theme.js";
 import {
@@ -18,6 +19,7 @@ import {
   type ThreadMessages,
   useThreadActions,
 } from "./thread-conversation.js";
+import { useProviders } from "./use-providers.js";
 import { useThreadMessages } from "./use-thread-messages.js";
 
 /** Where a thread sits in the shown diff. Null when its lines are gone. */
@@ -95,6 +97,12 @@ export function InlineThread({
   const p = palette(theme);
   const actions = useThreadActions(thread, host);
   const chat = useThreadMessages(thread.agentId, true);
+  const providers = useProviders();
+  const model = resolveModelDisplay(providers, {
+    provider: thread.provider,
+    model: chat.agentModel ?? thread.model,
+    thinking: chat.agentThinking ?? thread.thinking,
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const menuRef = useRef<View | null>(null);
@@ -144,6 +152,12 @@ export function InlineThread({
           theme={theme}
         />
         <IconButton
+          icon="Maximize2"
+          label="Open full chat"
+          onPress={() => host.onOpenFullChat(thread.id)}
+          theme={theme}
+        />
+        <IconButton
           icon="Ellipsis"
           label="Thread options"
           active={menuOpen}
@@ -151,6 +165,12 @@ export function InlineThread({
           onPress={() => setMenuOpen(true)}
           theme={theme}
         />
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <ModelChip model={model} theme={theme} />
+        {lines !== null && lines.movedFrom !== null ? (
+          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>{`Moved from ${lines.movedFrom}`}</Text>
+        ) : null}
       </View>
       <Popover
         title="Thread options"
@@ -173,9 +193,6 @@ export function InlineThread({
       </Popover>
       {confirmDelete ? (
         <DeleteConfirmation host={host} actions={actions} onCancel={() => setConfirmDelete(false)} />
-      ) : null}
-      {lines !== null && lines.movedFrom !== null ? (
-        <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>{`Moved from ${lines.movedFrom}`}</Text>
       ) : null}
       <ThreadConversation
         thread={thread}
@@ -215,6 +232,12 @@ function ThreadSheetBody({ thread, lines, host }: { thread: ThreadView; lines: T
   const p = palette(theme);
   const actions = useThreadActions(thread, host);
   const chat = useThreadMessages(thread.agentId, true);
+  const providers = useProviders();
+  const model = resolveModelDisplay(providers, {
+    provider: thread.provider,
+    model: chat.agentModel ?? thread.model,
+    thinking: chat.agentThinking ?? thread.thinking,
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const status = threadStatus(thread);
@@ -238,12 +261,21 @@ function ThreadSheetBody({ thread, lines, host }: { thread: ThreadView; lines: T
         <View style={{ flex: 1 }} />
         {status.label === "Open" ? null : <StatusBadge tone={status.tone} label={status.label} theme={theme} />}
         <IconButton
+          icon="Maximize2"
+          label="Open full chat"
+          onPress={() => host.onOpenFullChat(thread.id)}
+          theme={theme}
+        />
+        <IconButton
           icon="Ellipsis"
           label="Thread options"
           active={menuOpen}
           onPress={() => setMenuOpen((open) => !open)}
           theme={theme}
         />
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <ModelChip model={model} theme={theme} />
       </View>
       {menuOpen ? (
         <View style={{ borderRadius: 8, borderWidth: 1, borderColor: p.border, padding: 4 }}>
@@ -332,12 +364,6 @@ function ThreadMenuItems({
           theme={theme}
         />
       )}
-      <MenuItem
-        icon="Maximize2"
-        label="Full chat"
-        onPress={pick(() => host.onOpenFullChat(thread.id))}
-        theme={theme}
-      />
       <MenuItem
         icon="ArrowUpRight"
         label="Send to main chat"

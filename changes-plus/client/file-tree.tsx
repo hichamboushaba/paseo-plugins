@@ -1,10 +1,11 @@
 import { FlatList, Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { DiffFile } from "../shared/contracts.js";
 import { buildTree, type FileNode, flattenTree, type FolderNode, type TreeRow } from "./models/tree.js";
 import { FILE_STATUS, IconButton, LineStats, toneColors, useTouchTargets } from "./parts.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
+import { setElementTitle } from "./web.js";
 
 const NONE_COLLAPSED: ReadonlySet<string> = new Set();
 const INDENT = 12;
@@ -150,6 +151,7 @@ function FolderRow({
   onFilter(): void;
 }) {
   const height = touch ? 44 : 26;
+  const attachTitle = useCallback((el: View | null) => setElementTitle(el, node.path), [node.path]);
   return (
     <View
       style={{
@@ -172,6 +174,7 @@ function FolderRow({
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.foregroundMuted} />
       </Pressable>
       <Pressable
+        ref={attachTitle}
         accessibilityRole="button"
         accessibilityLabel={active ? `Stop filtering by ${node.name}` : `Show only files in ${node.name}`}
         accessibilityState={{ selected: active }}
@@ -192,7 +195,7 @@ function FolderRow({
         >
           {node.name}
         </Text>
-        <ThreadCount count={node.threads} p={p} />
+        {open ? null : <ThreadCount count={node.threads} p={p} />}
         {active ? <Icon name="X" size={14} color={p.foreground} /> : null}
       </Pressable>
     </View>
@@ -220,8 +223,11 @@ function FileRow({
   const { file } = node;
   const status = FILE_STATUS[file.status];
   const baseName = node.path.slice(node.path.lastIndexOf("/") + 1);
+  const tooltip = file.oldPath === null ? node.path : `${node.path} ← ${file.oldPath}`;
+  const attachTitle = useCallback((el: View | null) => setElementTitle(el, tooltip), [tooltip]);
   return (
     <Pressable
+      ref={attachTitle}
       accessibilityRole="button"
       accessibilityLabel={
         file.oldPath === null

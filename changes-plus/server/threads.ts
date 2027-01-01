@@ -13,7 +13,7 @@ import {
   type ThreadMode,
   type ThreadView,
 } from "../shared/contracts.js";
-import { decidePermission, pickLaunch } from "./agent-config.js";
+import { decidePermission, modeOptionsPatch, needsModeSync, pickLaunch } from "./agent-config.js";
 import { countTurnsBehind, createSearchTool, readContext, readUpdates, type TextAttachment } from "./context.js";
 import { captureBaseline, finishEdit, undoBlocked, undoEdit, type Baseline, type EditRecord } from "./edits.js";
 import { findRepo } from "./git.js";
@@ -91,6 +91,7 @@ function buildAnchorAttachment(anchor: Anchor): TextAttachment {
 
 function mapAgentStatus(agent: PaseoAgent | undefined): ThreadView["agentStatus"] {
   if (!agent) return "missing";
+  if (agent.archivedAt) return "idle";
   if (agent.pendingPermissions.length > 0) return "needs_approval";
   if (agent.status === "running" || agent.status === "initializing") return "running";
   if (agent.status === "error") return "error";
@@ -147,6 +148,53 @@ async function toEditSummary(record: EditRecord, editBlocked: string | null): Pr
   };
 }
 
+function isModeRejectionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b(mode|auto|unsupported|unavailable|not allowed|invalid mode)\b/i.test(message);
+}
+
+async function syncAgentMode(
+  paseo: PaseoApi,
+  thread: StoredThread,
+  mode: ThreadMode,
+  options: { agent?: PaseoAgent; force?: boolean } = {},
+): Promise<void> {
+  const agentRef = paseo.agents.ref(thread.agentId);
+  const agent = options.agent ?? (await agentRef.refresh())?.agent;
+  if (!agent || agent.status === "closed" || agent.archivedAt) return;
+
+  const snapshot = await paseo.providers.snapshot();
+  const providerEntry = snapshot.entries.find((entry) => entry.provider === thread.provider);
+  const launchEntry = {
+    provider: thread.provider,
+    extends: providerEntry?.extends,
+    modes: agent.availableModes.length > 0 ? agent.availableModes : (providerEntry?.modes ?? []),
+    defaultModeId: providerEntry?.defaultModeId,
+  };
+  if (!options.force && !needsModeSync(agent, launchEntry, mode)) return;
+
+  const launch = pickLaunch(launchEntry, mode);
+  const patch: { modeId?: string; options?: Record<string, unknown> } = {};
+  if (launch.config.modeId !== undefined && agent.currentModeId !== launch.config.modeId) {
+    patch.modeId = launch.config.modeId;
+  }
+  const optionsPatch = modeOptionsPatch(launchEntry, mode);
+  if (optionsPatch !== undefined) {
+    patch.options = optionsPatch;
+  }
+  if (patch.modeId === undefined && patch.options === undefined) return;
+
+  try {
+    await agentRef.applyConfig(patch);
+  } catch (error) {
+    if (launch.fallbackModeId !== undefined && patch.modeId !== launch.fallbackModeId) {
+      await agentRef.applyConfig({ ...patch, modeId: launch.fallbackModeId });
+      return;
+    }
+    throw error;
+  }
+}
+
 export function registerThreads(server: PluginServerContext, store: Store, watcher: Watcher): () => void {
   const activeEdits = new Map<string, ActiveEdit>();
   const searchTool = createSearchTool((agentId) => store.byAgent(agentId)?.mainAgentId ?? null);
@@ -183,6 +231,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
         filter: {
           workspaceId: input.workspaceId,
           labels: { [THREAD_LABEL_KEY]: THREAD_LABEL_VALUE },
+          includeArchived: true,
         },
       }),
       repo ? getEditBlockReason(context.paseo, repo.root) : Promise.resolve(null),
@@ -197,19 +246,21 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
             : Promise.resolve(0),
           store.readUndo<EditRecord>(stored.id),
         ]);
+        const agent = agentById.get(stored.agentId);
         return {
           id: stored.id,
           workspaceId: stored.workspaceId,
           agentId: stored.agentId,
           provider: stored.provider,
-          model: stored.model,
+          model: agent?.model ?? stored.model,
+          thinking: agent?.thinkingOptionId ?? stored.thinking ?? null,
           title: stored.title,
           status: stored.status,
           mode: stored.mode,
           anchor: stored.anchor,
           mainAgentId: stored.mainAgentId,
           createdAt: stored.createdAt,
-          agentStatus: mapAgentStatus(agentById.get(stored.agentId)),
+          agentStatus: mapAgentStatus(agent),
           askEnforced: stored.askEnforced,
           syncedTurns: stored.sync?.turns ?? 0,
           turnsBehind,
@@ -228,6 +279,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
 
     let provider: string;
     let model: string | null = null;
+    let thinking: string | null = null;
     if (input.mainAgentId) {
       const fetched = await context.paseo.agents.ref(input.mainAgentId).refresh();
       if (!fetched) {
@@ -238,6 +290,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       }
       provider = fetched.agent.provider;
       model = fetched.agent.model;
+      thinking = fetched.agent.thinkingOptionId ?? null;
     } else {
       const agents = (
         await listAllAgents(context.paseo, {
@@ -249,6 +302,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       if (agents.length > 0) {
         provider = agents[0].provider;
         model = agents[0].model;
+        thinking = agents[0].thinkingOptionId ?? null;
       } else {
         const ready = snapshot.entries.find(
           (entry) =>
@@ -262,6 +316,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
         provider = ready.provider;
         const selectedModel = ready.models?.find((m) => m.isDefault) ?? ready.models?.[0];
         model = selectedModel?.id ?? null;
+        thinking = selectedModel?.defaultThinkingOptionId ?? null;
       }
     }
 
@@ -274,9 +329,15 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
     if (!model) {
       throw new Error(`No model available for provider: ${provider}`);
     }
+    if (thinking === null) {
+      const modelEntry = providerEntry?.models?.find(
+        (m) => m.id === model || m.aliases?.includes(model),
+      );
+      thinking = modelEntry?.defaultThinkingOptionId ?? null;
+    }
 
     const mode: ThreadMode = input.mode ?? "ask";
-    const launch = pickLaunch(providerEntry ?? { provider });
+    const launch = pickLaunch(providerEntry ?? { provider }, mode);
     const ctx = input.mainAgentId
       ? await readContext(context.paseo, input.mainAgentId)
       : { attachment: null, sync: null };
@@ -314,6 +375,7 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       agentId,
       provider,
       model,
+      thinking,
       title,
       status: "open",
       mode,
@@ -332,24 +394,44 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
       activeEdits.delete(agentId);
       throw error;
     }
-    try {
-      await context.paseo.workspaces.ref(input.workspaceId).agents.create({
+    const createAgent = (modeId: string | undefined) =>
+      context.paseo.workspaces.ref(input.workspaceId).agents.create({
         agentId,
         background: true,
+        ...(input.mainAgentId !== null ? { parent: input.mainAgentId } : {}),
         title,
         prompt: input.prompt,
         labels: { [THREAD_LABEL_KEY]: THREAD_LABEL_VALUE },
         attachments,
         config: {
           provider: `${provider}/${model}`,
+          ...(thinking ? { thinkingOptionId: thinking } : {}),
           systemPrompt: SYSTEM_PROMPT,
           ...launch.config,
+          ...(modeId !== undefined ? { modeId } : {}),
         },
       });
+    try {
+      await createAgent(launch.config.modeId);
     } catch (error) {
-      activeEdits.delete(agentId);
-      await store.remove(threadId);
-      throw error;
+      if (
+        mode === "edit" &&
+        launch.fallbackModeId !== undefined &&
+        launch.config.modeId !== launch.fallbackModeId &&
+        isModeRejectionError(error)
+      ) {
+        try {
+          await createAgent(launch.fallbackModeId);
+        } catch (fallbackError) {
+          activeEdits.delete(agentId);
+          await store.remove(threadId);
+          throw fallbackError;
+        }
+      } else {
+        activeEdits.delete(agentId);
+        await store.remove(threadId);
+        throw error;
+      }
     }
 
     watcher.emit(input.workspaceId, "threads");
@@ -367,9 +449,12 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
     if (fetched.agent.status === "running" || fetched.agent.status === "initializing") {
       throw new Error("Thread is already running.");
     }
-    if (fetched.agent.archivedAt) {
+    let activeAgent = fetched.agent;
+    if (activeAgent.archivedAt) {
       await agentRef.unarchive();
+      activeAgent = { ...activeAgent, archivedAt: null };
     }
+    await syncAgentMode(context.paseo, thread, thread.mode, { agent: activeAgent });
 
     const attachments: TextAttachment[] = [];
     if (thread.refreshQueued && thread.mainAgentId && thread.sync) {
@@ -413,6 +498,9 @@ export function registerThreads(server: PluginServerContext, store: Store, watch
   server.handle(updateThreadRpc, async (input, context) => {
     const thread = requireThread(store, input.threadId);
     await requireWorkspace(context.paseo, thread.workspaceId);
+    if (input.mode !== undefined && input.mode !== thread.mode) {
+      await syncAgentMode(context.paseo, thread, input.mode, { force: true });
+    }
     await store.put({
       ...thread,
       ...(input.mode !== undefined ? { mode: input.mode } : {}),

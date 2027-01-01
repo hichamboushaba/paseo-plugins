@@ -90,6 +90,7 @@ export const threadSchema = z.object({
   agentId: z.string(),
   provider: z.string(),
   model: z.string(),
+  thinking: z.string().nullable().default(null),
   title: z.string(),
   status: z.enum(["open", "resolved"]),
   mode: modeSchema,

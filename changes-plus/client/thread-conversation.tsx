@@ -1,8 +1,8 @@
 import type { AgentPermissionRequest } from "@getpaseo/plugin";
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { Icon, Markdown, ScrollView, StreamedText, TextInput } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useRef, useState } from "react";
-import { type ScrollView as NativeScrollView, Text, View } from "react-native";
+import { copyText, Icon, Markdown, ScrollView, StreamedText, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ScrollView as NativeScrollView, Pressable, Text, View } from "react-native";
 import {
   deleteThreadRpc,
   type DiffScope,
@@ -13,12 +13,21 @@ import {
   undoEditRpc,
   updateThreadRpc,
 } from "../shared/contracts.js";
-import type { ChatMessage } from "./models/chat.js";
-import { InlineNotice, PillButton, useTouchTargets } from "./parts.js";
+import {
+  type ChatMessage,
+  groupTimeline,
+  reasoningPreview,
+  type TimelineBlock,
+  toolGroupBreakdown,
+  type ToolKind,
+  type ToolMessage,
+  type ToolStatus,
+} from "./models/chat.js";
+import { InlineNotice, PillButton, PulsingView, SpinningIcon, useTouchTargets } from "./parts.js";
 import { type Palette, palette, type PluginTheme } from "./theme.js";
 import { errorText } from "./use-diff.js";
 import { useThreadMessages } from "./use-thread-messages.js";
-import { containScrollStyle, growingInputProps, growingInputStyle, isSubmitKey } from "./web.js";
+import { codeTextStyle, containScrollStyle, growingInputProps, growingInputStyle, isSubmitKey, setElementTitle } from "./web.js";
 
 /** What every view of a thread needs from the panel around it. */
 export interface ThreadHost {
@@ -96,7 +105,16 @@ export function ThreadConversation({
   const scrollRef = useRef<NativeScrollView>(null);
   const atEndRef = useRef(true);
   const running = chat.isRunning || thread.agentStatus === "running";
-  const lastKey = chat.messages[chat.messages.length - 1]?.key;
+  const blocks = useMemo(() => groupTimeline(chat.messages), [chat.messages]);
+  const lastBlock = blocks[blocks.length - 1];
+  const lastKey = lastBlock?.key;
+
+  const hasLiveTailIndicator =
+    lastBlock !== undefined &&
+    (lastBlock.kind === "assistant" ||
+      lastBlock.kind === "reasoning" ||
+      (lastBlock.kind === "tool-group" && lastBlock.tools.some((tool) => tool.status === "running")));
+  const showWorkingRow = running && !hasLiveTailIndicator && chat.pendingPermissions.length === 0;
 
   const respond = (requestId: string, behavior: "allow" | "deny") =>
     actions.run(async () => {
@@ -132,21 +150,24 @@ export function ThreadConversation({
         }}
       >
         {quote}
-        {chat.messages.length === 0 ? (
-          <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
-            {chat.loading ? "Loading messages…" : "No messages yet."}
-          </Text>
+        {blocks.length === 0 ? (
+          showWorkingRow ? null : (
+            <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>
+              {chat.loading ? "Loading messages…" : "No messages yet."}
+            </Text>
+          )
         ) : (
-          chat.messages.map((message) => (
-            <MessageRow
-              key={message.key}
-              message={message}
-              streaming={running && message.key === lastKey}
+          blocks.map((block) => (
+            <TimelineBlockRow
+              key={block.key}
+              block={block}
+              active={running && block.key === lastKey}
               workspaceId={host.workspaceId}
-              p={p}
+              theme={theme}
             />
           ))
         )}
+        {showWorkingRow ? <WorkingRow p={p} /> : null}
         {thread.lastEdit === null ? null : (
           <EditSummaryBox thread={thread} edit={thread.lastEdit} host={host} actions={actions} />
         )}
@@ -257,25 +278,38 @@ export function ReplyBox({
   );
 }
 
-const TOOL_ICON: Record<Extract<ChatMessage, { kind: "tool" }>["status"], string> = {
+const TOOL_STATUS_ICON: Record<ToolStatus, string> = {
   running: "Loader",
   completed: "Check",
   failed: "X",
   canceled: "Slash",
 };
 
-function MessageRow({
-  message,
-  streaming,
+const TOOL_KIND_ICON: Record<ToolKind, string> = {
+  shell: "Terminal",
+  read: "FileText",
+  edit: "Pencil",
+  write: "FilePlus",
+  search: "Search",
+  fetch: "Globe",
+  sub_agent: "Bot",
+  plan: "ListTodo",
+  other: "Wrench",
+};
+
+function TimelineBlockRow({
+  block,
+  active,
   workspaceId,
-  p,
+  theme,
 }: {
-  message: ChatMessage;
-  streaming: boolean;
+  block: TimelineBlock;
+  active: boolean;
   workspaceId: string;
-  p: Palette;
+  theme: PluginTheme;
 }) {
-  switch (message.kind) {
+  const p = palette(theme);
+  switch (block.kind) {
     case "user":
       return (
         <View
@@ -288,34 +322,436 @@ function MessageRow({
             paddingVertical: 6,
           }}
         >
-          <Text style={{ color: p.foreground, fontSize: p.fontSize.base, lineHeight: 20 }}>{message.text}</Text>
+          <Text style={{ color: p.foreground, fontSize: p.fontSize.base, lineHeight: 20 }}>{block.text}</Text>
         </View>
       );
     case "assistant":
-      return streaming ? (
-        <StreamedText
-          text={message.text}
-          phase="streaming"
-          style={{ color: p.foreground, fontSize: p.fontSize.base, lineHeight: 20 }}
-        />
-      ) : (
-        <Markdown workspace={workspaceId}>{message.text}</Markdown>
-      );
-    case "tool": {
-      const color = message.status === "failed" ? p.statusDanger : p.foregroundMuted;
+      return <AssistantRow text={block.text} streaming={active} workspaceId={workspaceId} p={p} />;
+    case "reasoning":
+      return <ReasoningRow text={block.text} active={active} p={p} />;
+    case "tool-group":
+      return <ToolGroupCard tools={block.tools} p={p} />;
+    case "error":
+      return <InlineNotice tone="danger" text={block.text} theme={theme} />;
+    case "notice":
       return (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Icon name={TOOL_ICON[message.status]} size={14} color={color} />
+        <InlineNotice
+          tone={block.level === "error" ? "danger" : block.level}
+          text={block.text}
+          theme={theme}
+        />
+      );
+  }
+}
+
+function AssistantRow({
+  text,
+  streaming,
+  workspaceId,
+  p,
+}: {
+  text: string;
+  streaming: boolean;
+  workspaceId: string;
+  p: Palette;
+}) {
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const handleCopy = () => {
+    void copyText(text)
+      .then(() => {
+        setCopied(true);
+        if (timerRef.current !== null) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopied(false), 1600);
+      })
+      .catch((err) => toast.error(`Could not copy: ${errorText(err)}`));
+  };
+
+  if (streaming) {
+    return (
+      <StreamedText
+        text={text}
+        phase="streaming"
+        style={{ color: p.foreground, fontSize: p.fontSize.base, lineHeight: 20 }}
+      />
+    );
+  }
+
+  return (
+    <View style={{ gap: 4 }}>
+      <Markdown workspace={workspaceId}>{text}</Markdown>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={copied ? "Copied reply" : "Copy reply"}
+          onPress={handleCopy}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingHorizontal: 6,
+            paddingVertical: 3,
+            borderRadius: 6,
+            backgroundColor: pressed ? p.surface2 : "transparent",
+          })}
+        >
+          <Icon name={copied ? "Check" : "Copy"} size={12} color={copied ? p.statusSuccess : p.foregroundMuted} />
+          <Text style={{ color: copied ? p.statusSuccess : p.foregroundMuted, fontSize: p.fontSize.sm }}>
+            {copied ? "Copied" : "Copy"}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function ReasoningRow({ text, active, p }: { text: string; active: boolean; p: Palette }) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = useMemo(() => reasoningPreview(text), [text]);
+  const touch = useTouchTargets();
+
+  return (
+    <View style={{ gap: 4 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={expanded ? "Collapse thinking" : "Expand thinking"}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((open) => !open)}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          minHeight: touch ? 36 : 24,
+          paddingHorizontal: 6,
+          paddingVertical: 3,
+          borderRadius: 6,
+          backgroundColor: pressed ? p.surface2 : "transparent",
+        })}
+      >
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} color={p.foregroundMuted} />
+        {active ? (
+          <SpinningIcon size={13} color={p.infoText} />
+        ) : (
+          <Icon name="Brain" size={13} color={p.foregroundMuted} />
+        )}
+        {active ? (
+          <PulsingView>
+            <Text style={{ color: p.infoText, fontSize: p.fontSize.sm, fontWeight: "500" }}>Thinking…</Text>
+          </PulsingView>
+        ) : (
+          <Text style={{ flexShrink: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm, fontWeight: "500" }}>
+            Thought
+          </Text>
+        )}
+        {!expanded && preview !== "" ? (
           <Text
             numberOfLines={1}
-            style={{ flex: 1, minWidth: 0, fontFamily: p.mono, fontSize: p.fontSize.sm, color }}
+            style={{ flex: 1, minWidth: 0, color: p.foregroundMuted, fontSize: p.fontSize.sm, opacity: 0.8 }}
           >
-            {message.label}
+            {preview}
+          </Text>
+        ) : null}
+      </Pressable>
+      {expanded ? (
+        <View
+          style={{
+            marginLeft: 12,
+            paddingLeft: 10,
+            paddingVertical: 4,
+            borderLeftWidth: 2,
+            borderLeftColor: active ? p.infoText : p.borderStrong,
+          }}
+        >
+          <Text
+            style={{
+              color: p.foregroundMuted,
+              fontSize: p.fontSize.sm,
+              lineHeight: 18,
+              ...codeTextStyle(),
+            }}
+          >
+            {text.trim()}
           </Text>
         </View>
-      );
-    }
+      ) : null}
+    </View>
+  );
+}
+
+function WorkingRow({ p }: { p: Palette }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 6, paddingVertical: 4 }}>
+      <SpinningIcon size={13} color={p.infoText} />
+      <PulsingView>
+        <Text style={{ color: p.foregroundMuted, fontSize: p.fontSize.sm }}>Thinking…</Text>
+      </PulsingView>
+    </View>
+  );
+}
+
+function toolStatusColor(status: ToolStatus, p: Palette): string {
+  switch (status) {
+    case "running":
+      return p.infoText;
+    case "failed":
+      return p.statusDanger;
+    case "completed":
+    case "canceled":
+      return p.foregroundMuted;
   }
+}
+
+function ToolGroupCard({ tools, p }: { tools: ToolMessage[]; p: Palette }) {
+  const [expanded, setExpanded] = useState(false);
+  const touch = useTouchTargets();
+
+  if (tools.length === 1) {
+    return (
+      <View
+        style={{
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: tools[0].status === "failed" ? `${p.statusDanger}66` : p.border,
+          backgroundColor: p.surface0,
+          overflow: "hidden",
+        }}
+      >
+        <ToolItemRow tool={tools[0]} p={p} />
+      </View>
+    );
+  }
+
+  const runningTool = tools.find((tool) => tool.status === "running");
+  const failedCount = tools.filter((tool) => tool.status === "failed").length;
+  const completedCount = tools.filter((tool) => tool.status === "completed").length;
+  const breakdown = toolGroupBreakdown(tools);
+  const headerIcon = runningTool !== undefined ? "Loader" : failedCount > 0 ? "TriangleAlert" : "Wrench";
+  const headerIconColor =
+    runningTool !== undefined ? p.infoText : failedCount > 0 ? p.statusDanger : p.foregroundMuted;
+
+  return (
+    <View
+      style={{
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: failedCount > 0 ? `${p.statusDanger}66` : p.border,
+        backgroundColor: p.surface0,
+        overflow: "hidden",
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${expanded ? "Collapse" : "Expand"} ${tools.length} tool calls`}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((open) => !open)}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          minHeight: touch ? 38 : 28,
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+          backgroundColor: pressed ? p.surface2 : "transparent",
+        })}
+      >
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={p.foregroundMuted} />
+        {runningTool !== undefined ? (
+          <SpinningIcon size={13} color={headerIconColor} />
+        ) : (
+          <Icon name={headerIcon} size={13} color={headerIconColor} />
+        )}
+        {runningTool !== undefined ? (
+          <>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: p.fontSize.sm, color: p.foreground }}>
+              <Text style={{ fontWeight: "500" }}>{`${runningTool.verb} `}</Text>
+              <Text style={{ fontFamily: p.mono, color: p.foregroundMuted }}>{runningTool.target}</Text>
+            </Text>
+            <Text style={{ flexShrink: 0, fontSize: p.fontSize.sm, color: p.foregroundMuted }}>
+              {`${completedCount}/${tools.length}`}
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: p.fontSize.sm, color: p.foregroundMuted }}>
+              <Text style={{ color: p.foreground, fontWeight: "500" }}>{`${tools.length} tool calls`}</Text>
+              {breakdown === "" ? "" : ` · ${breakdown}`}
+            </Text>
+            {failedCount > 0 ? (
+              <Text style={{ flexShrink: 0, fontSize: p.fontSize.sm, fontWeight: "500", color: p.statusDanger }}>
+                {`${failedCount} failed`}
+              </Text>
+            ) : null}
+          </>
+        )}
+      </Pressable>
+      {expanded ? (
+        <View style={{ borderTopWidth: 1, borderTopColor: p.border }}>
+          {tools.map((tool, index) => (
+            <View
+              key={tool.key}
+              style={index > 0 ? { borderTopWidth: 1, borderTopColor: p.border } : undefined}
+            >
+              <ToolItemRow tool={tool} p={p} indented />
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ToolItemRow({ tool, p, indented = false }: { tool: ToolMessage; p: Palette; indented?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const touch = useTouchTargets();
+  const hasDetails = tool.sections.length > 0 || tool.errorText !== null;
+  const statusColor = toolStatusColor(tool.status, p);
+  const tooltip = tool.target === "" ? tool.verb : `${tool.verb}: ${tool.target}`;
+  const attachTitle = useCallback((node: View | null) => setElementTitle(node, tooltip), [tooltip]);
+
+  return (
+    <View>
+      <Pressable
+        ref={attachTitle}
+        disabled={!hasDetails}
+        accessibilityRole="button"
+        accessibilityLabel={`${tool.verb} ${tool.target}, ${tool.status}`}
+        accessibilityState={hasDetails ? { expanded } : undefined}
+        onPress={() => setExpanded((open) => !open)}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          minHeight: touch ? 38 : 28,
+          paddingLeft: indented ? 14 : 8,
+          paddingRight: 8,
+          paddingVertical: 4,
+          backgroundColor: pressed && hasDetails ? p.surface2 : "transparent",
+        })}
+      >
+        {hasDetails ? (
+          <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} color={p.foregroundMuted} />
+        ) : (
+          <View style={{ width: 12 }} />
+        )}
+        <Icon
+          name={TOOL_KIND_ICON[tool.toolKind]}
+          size={13}
+          color={tool.status === "failed" ? p.statusDanger : p.foregroundMuted}
+        />
+        <Text
+          style={{
+            flexShrink: 0,
+            fontSize: p.fontSize.sm,
+            fontWeight: "500",
+            color: tool.status === "failed" ? p.statusDanger : p.foreground,
+          }}
+        >
+          {tool.verb}
+        </Text>
+        {tool.target === "" ? null : (
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontFamily: p.mono,
+              fontSize: p.fontSize.sm,
+              color: p.foregroundMuted,
+            }}
+          >
+            {tool.target}
+          </Text>
+        )}
+        {tool.target === "" ? <View style={{ flex: 1 }} /> : null}
+        {tool.meta === null ? null : (
+          <Text
+            numberOfLines={1}
+            style={{
+              flexShrink: 0,
+              fontFamily: p.mono,
+              fontSize: p.fontSize.sm,
+              color: tool.status === "failed" ? p.statusDanger : p.foregroundMuted,
+            }}
+          >
+            {tool.meta}
+          </Text>
+        )}
+        {tool.status === "running" ? (
+          <SpinningIcon size={13} color={statusColor} />
+        ) : (
+          <Icon name={TOOL_STATUS_ICON[tool.status]} size={13} color={statusColor} />
+        )}
+      </Pressable>
+      {expanded && hasDetails ? (
+        <View style={{ gap: 6, paddingHorizontal: indented ? 16 : 10, paddingBottom: 8, paddingTop: 2 }}>
+          {tool.errorText === null ? null : (
+            <View
+              style={{
+                borderRadius: 6,
+                borderWidth: 1,
+                borderColor: `${p.statusDanger}66`,
+                backgroundColor: p.dangerTint,
+                padding: 8,
+              }}
+            >
+              <Text
+                style={{
+                  fontFamily: p.mono,
+                  fontSize: p.fontSize.code,
+                  lineHeight: p.codeLineHeight,
+                  color: p.statusDanger,
+                  ...codeTextStyle(),
+                }}
+              >
+                {tool.errorText}
+              </Text>
+            </View>
+          )}
+          {tool.sections.map((section, index) => (
+            <View key={`${section.label}:${index}`} style={{ gap: 3 }}>
+              <Text style={{ fontSize: p.fontSize.sm, fontWeight: "500", color: p.foregroundMuted }}>
+                {section.label}
+              </Text>
+              <ScrollView
+                nestedScrollEnabled
+                style={{
+                  maxHeight: 180,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: p.border,
+                  backgroundColor: p.codeBg,
+                  ...containScrollStyle(),
+                }}
+                contentContainerStyle={{ padding: 8 }}
+              >
+                <Text
+                  style={{
+                    fontFamily: section.mono ? p.mono : undefined,
+                    fontSize: section.mono ? p.fontSize.code : p.fontSize.sm,
+                    lineHeight: section.mono ? p.codeLineHeight : 18,
+                    color: p.foreground,
+                    ...codeTextStyle(),
+                  }}
+                >
+                  {section.text}
+                </Text>
+              </ScrollView>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function permissionDetail(permission: AgentPermissionRequest): string | null {

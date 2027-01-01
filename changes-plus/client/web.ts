@@ -5,6 +5,8 @@ interface WebEventLike {
   keyCode?: number;
   button?: number;
   buttons?: number;
+  clientX?: number;
+  pointerId?: number;
   shiftKey?: boolean;
   altKey?: boolean;
   metaKey?: boolean;
@@ -29,6 +31,8 @@ interface WebElementLike {
   getClientRects?(): { length: number };
   focus?(): void;
   select?(): void;
+  setAttribute?(name: string, value: string): void;
+  removeAttribute?(name: string): void;
 }
 
 interface WebBoxLike {
@@ -40,6 +44,13 @@ interface WebBoxLike {
 
 interface WebDocumentLike extends WebEventTarget {
   activeElement?: WebElementLike | null;
+  body?: { style?: { cursor?: string; userSelect?: string } } | null;
+}
+
+interface WebStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
 }
 
 interface WebNavigatorLike {
@@ -296,4 +307,163 @@ export function growingInputProps(): Record<string, unknown> {
 }
 export function growingInputStyle(): Record<string, unknown> {
   return IS_WEB ? { fieldSizing: "content" } : {};
+}
+
+const SIDEBAR_WIDTH_KEY = "changes-plus:sidebar-width";
+
+export function readSavedSidebarWidth(): number | null {
+  if (!IS_WEB) return null;
+  try {
+    const raw = (globalThis as { localStorage?: WebStorageLike }).localStorage?.getItem(SIDEBAR_WIDTH_KEY);
+    if (raw == null) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSavedSidebarWidth(width: number | null): void {
+  if (!IS_WEB) return;
+  try {
+    const storage = (globalThis as { localStorage?: WebStorageLike }).localStorage;
+    if (storage === undefined) return;
+    if (width === null) storage.removeItem(SIDEBAR_WIDTH_KEY);
+    else storage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(width)));
+  } catch {
+    // Storage can be unavailable in private browsing or restricted contexts.
+  }
+}
+
+export function setElementTitle(node: unknown, title: string | null): void {
+  if (!IS_WEB || node === null || node === undefined) return;
+  const element = node as WebElementLike;
+  if (title === null || title === "") element.removeAttribute?.("title");
+  else element.setAttribute?.("title", title);
+}
+
+export function resizeHandleStyle(): Record<string, unknown> {
+  return IS_WEB ? { cursor: "col-resize", userSelect: "none", touchAction: "none" } : {};
+}
+
+let endActiveResize: (() => void) | null = null;
+
+/** Tracks a horizontal pointer drag across the window until pointerup, cancel, blur, or cleanup. */
+export function startHorizontalDrag(
+  event: unknown,
+  handlers: {
+    onMove(deltaX: number): void;
+    onEnd(deltaX: number, moved: boolean, cancelled: boolean): void;
+  },
+): (() => void) | null {
+  const win = webWindow();
+  if (win === null) return null;
+  const web = event as WebEventLike;
+  const native = web.nativeEvent ?? web;
+  if (native.pointerType === "mouse" && native.button !== 0) return null;
+  const startX = native.clientX;
+  if (typeof startX !== "number" || !Number.isFinite(startX)) return null;
+  web.stopPropagation?.();
+  const pointerId = native.pointerId;
+  const bodyStyle = webDocument()?.body?.style;
+  const previousCursor = bodyStyle?.cursor ?? "";
+  const previousUserSelect = bodyStyle?.userSelect ?? "";
+  if (bodyStyle !== undefined) {
+    bodyStyle.cursor = "col-resize";
+    bodyStyle.userSelect = "none";
+  }
+
+  let lastDelta = 0;
+  let moved = false;
+
+  const cleanup = () => {
+    win.removeEventListener("pointermove", onMove);
+    win.removeEventListener("pointerup", onUp);
+    win.removeEventListener("pointercancel", onCancel);
+    win.removeEventListener("blur", onBlur);
+    if (bodyStyle !== undefined) {
+      bodyStyle.cursor = previousCursor;
+      bodyStyle.userSelect = previousUserSelect;
+    }
+  };
+
+  const finish = (cancelled: boolean) => {
+    if (endActiveResize !== cancel) return;
+    endActiveResize = null;
+    cleanup();
+    handlers.onEnd(lastDelta, moved, cancelled);
+  };
+
+  const cancel = () => finish(true);
+
+  const onMove = (moveEvent: WebEventLike) => {
+    const moveNative = moveEvent.nativeEvent ?? moveEvent;
+    if (pointerId !== undefined && moveNative.pointerId !== undefined && moveNative.pointerId !== pointerId) return;
+    const nextX = moveNative.clientX;
+    if (typeof nextX !== "number" || !Number.isFinite(nextX)) return;
+    const delta = nextX - startX;
+    if (delta !== 0) moved = true;
+    lastDelta = delta;
+    moveEvent.preventDefault?.();
+    handlers.onMove(delta);
+  };
+
+  const onUp = (upEvent: WebEventLike) => {
+    const upNative = upEvent.nativeEvent ?? upEvent;
+    if (pointerId !== undefined && upNative.pointerId !== undefined && upNative.pointerId !== pointerId) return;
+    if (typeof upNative.clientX === "number" && Number.isFinite(upNative.clientX)) {
+      const delta = upNative.clientX - startX;
+      if (delta !== 0) moved = true;
+      lastDelta = delta;
+    }
+    finish(false);
+  };
+
+  const onCancel = (cancelEvent: WebEventLike) => {
+    const cancelNative = cancelEvent.nativeEvent ?? cancelEvent;
+    if (pointerId !== undefined && cancelNative.pointerId !== undefined && cancelNative.pointerId !== pointerId) return;
+    finish(true);
+  };
+
+  const onBlur = () => finish(false);
+
+  endActiveResize?.();
+  endActiveResize = cancel;
+  win.addEventListener("pointermove", onMove);
+  win.addEventListener("pointerup", onUp);
+  win.addEventListener("pointercancel", onCancel);
+  win.addEventListener("blur", onBlur);
+  return cancel;
+}
+
+export function resizeHandleProps(options: {
+  width: number;
+  min: number;
+  max: number;
+  onPointerDown(event: unknown): void;
+  onDoubleClick(): void;
+  onKeyDown(event: unknown): void;
+  onHoverChange(hovered: boolean): void;
+  onFocusChange(focused: boolean): void;
+}): Record<string, unknown> {
+  if (!IS_WEB) return {};
+  return {
+    role: "separator",
+    tabIndex: 0,
+    "aria-orientation": "vertical",
+    "aria-label": "Resize file sidebar",
+    "aria-valuemin": options.min,
+    "aria-valuemax": options.max,
+    "aria-valuenow": options.width,
+    onPointerDown: options.onPointerDown,
+    onDoubleClick: options.onDoubleClick,
+    onKeyDown: options.onKeyDown,
+    onPointerEnter: (event: WebEventLike) => {
+      const native = event.nativeEvent ?? event;
+      if (native.pointerType === "mouse") options.onHoverChange(true);
+    },
+    onPointerLeave: () => options.onHoverChange(false),
+    onFocus: () => options.onFocusChange(true),
+    onBlur: () => options.onFocusChange(false),
+  };
 }

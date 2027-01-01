@@ -94,6 +94,7 @@ function makeAgent(overrides: Partial<PaseoAgent> & { id: string; cwd: string })
       supportsToolInvocations: false,
     },
     currentModeId: null,
+    thinkingOptionId: null,
     availableModes: [],
     pendingPermissions: [],
     persistence: null,
@@ -109,6 +110,7 @@ interface HarnessOptions {
   workspaceId?: string;
   agents?: PaseoAgent[];
   onCreateAgent?: (options: Record<string, unknown>) => Promise<void> | void;
+  onApplyConfig?: (agentId: string, patch: Record<string, unknown>) => Promise<void> | void;
   onListAgents?: (options: Record<string, unknown>) => Promise<{
     entries: { agent: PaseoAgent }[];
     pageInfo: { nextCursor: string | null; prevCursor: string | null; hasMore: boolean };
@@ -120,6 +122,7 @@ function makeHarness(options: HarnessOptions) {
   const workspaceId = options.workspaceId ?? "ws-1";
   const agents = new Map<string, PaseoAgent>((options.agents ?? []).map((a) => [a.id, a]));
   const createCalls: Record<string, unknown>[] = [];
+  const applyConfigCalls: { agentId: string; patch: Record<string, unknown> }[] = [];
   const archivedAgents: string[] = [];
   const canceledAgents: string[] = [];
   const sendCalls = options.sendCalls ?? [];
@@ -146,13 +149,27 @@ function makeHarness(options: HarnessOptions) {
             async create(createOpts: Record<string, unknown>) {
               createCalls.push(createOpts);
               await options.onCreateAgent?.(createOpts);
+              const cfg =
+                (createOpts.config as {
+                  provider?: string;
+                  modeId?: string | null;
+                  thinkingOptionId?: string | null;
+                  options?: Record<string, unknown>;
+                } | undefined) ?? {};
+              const slash = cfg.provider?.indexOf("/") ?? -1;
               const created = makeAgent({
                 id: createOpts.agentId as string,
                 cwd: options.workspaceDir,
                 workspaceId,
+                ...(slash > 0
+                  ? { provider: cfg.provider!.slice(0, slash), model: cfg.provider!.slice(slash + 1) }
+                  : {}),
                 background: Boolean(createOpts.background),
                 labels: (createOpts.labels as Record<string, string>) ?? {},
                 title: (createOpts.title as string) ?? null,
+                currentModeId: cfg.modeId ?? null,
+                thinkingOptionId: cfg.thinkingOptionId ?? null,
+                options: cfg.options ?? {},
               });
               agents.set(created.id, created);
               return { id: created.id };
@@ -168,12 +185,14 @@ function makeHarness(options: HarnessOptions) {
         }
         const filter = (listOpts.filter as Record<string, unknown>) ?? {};
         const includeBackground = Boolean(listOpts.includeBackground ?? filter.includeBackground);
+        const includeArchived = Boolean(filter.includeArchived);
         const statuses = filter.statuses as string[] | undefined;
         const labels = filter.labels as Record<string, string> | undefined;
         const wsFilter = filter.workspaceId as string | undefined;
 
         const filtered = [...agents.values()].filter((agent) => {
           if (!includeBackground && agent.background) return false;
+          if (!includeArchived && agent.archivedAt) return false;
           if (wsFilter && agent.workspaceId !== wsFilter) return false;
           if (statuses && !statuses.includes(agent.status)) return false;
           if (labels) {
@@ -214,6 +233,26 @@ function makeHarness(options: HarnessOptions) {
             if (agent) {
               agents.set(agentId, { ...agent, archivedAt: null });
             }
+          },
+          async applyConfig(patch: Record<string, unknown>) {
+            applyConfigCalls.push({ agentId, patch });
+            await options.onApplyConfig?.(agentId, patch);
+            const agent = agents.get(agentId);
+            if (agent) {
+              const nextOptions = { ...(agent.options ?? {}) } as Record<string, unknown>;
+              if (patch.options && typeof patch.options === "object") {
+                for (const [k, v] of Object.entries(patch.options as Record<string, unknown>)) {
+                  if (v === null) delete nextOptions[k];
+                  else nextOptions[k] = v;
+                }
+              }
+              agents.set(agentId, {
+                ...agent,
+                ...(typeof patch.modeId === "string" ? { currentModeId: patch.modeId } : {}),
+                options: nextOptions,
+              });
+            }
+            return { agent: agents.get(agentId) };
           },
           timeline: {
             async refetch() {
@@ -279,6 +318,7 @@ function makeHarness(options: HarnessOptions) {
     watcher,
     agents,
     createCalls,
+    applyConfigCalls,
     archivedAgents,
     canceledAgents,
     sendCalls,
@@ -353,10 +393,96 @@ describe("threads and watch", () => {
     assert.equal(call.background, true);
     assert.deepEqual(call.labels, { "changes-plus": "thread" });
     assert.equal("parent" in call, false);
+    assert.equal("metadata" in call, false);
     const config = call.config as { systemPrompt?: string };
     assert.ok(config.systemPrompt?.includes("[paseo-plugin-genui:off]"));
     assert.ok(config.systemPrompt?.includes("Use short, plain Markdown."));
     assert.ok(store.get(threadId));
+    dispose();
+  });
+
+  test("agents.create inherits thinkingOptionId from main agent and lists it on ThreadView", async () => {
+    const repoDir = await makeRepo();
+    const dataDir = await makeTempDir("dt-threads-data-");
+    const store = await openStore(dataDir);
+    const mainAgent = makeAgent({
+      id: "main-1",
+      cwd: repoDir,
+      model: "claude-opus-4-6",
+      thinkingOptionId: "high",
+    });
+    const harness = makeHarness({ workspaceDir: repoDir, agents: [mainAgent] });
+    const dispose = registerThreads(harness.server, store, harness.watcher);
+
+    const { threadId } = await harness.call<{ threadId: string }>(createThreadRpc, {
+      workspaceId: "ws-1",
+      anchor: sampleAnchor,
+      prompt: "Why is this needed?",
+      mainAgentId: "main-1",
+    });
+
+    const config = harness.createCalls[0].config as { provider?: string; thinkingOptionId?: string };
+    assert.equal(config.provider, "claude/claude-opus-4-6");
+    assert.equal(config.thinkingOptionId, "high");
+    assert.equal(harness.createCalls[0].parent, "main-1");
+    assert.equal(harness.createCalls[0].background, true);
+
+    const listed = await harness.call<{
+      threads: { id: string; model: string; thinking: string | null; agentStatus: string }[];
+    }>(listThreadsRpc, { workspaceId: "ws-1" });
+    assert.equal(listed.threads.length, 1);
+    assert.equal(listed.threads[0].id, threadId);
+    assert.equal(listed.threads[0].model, "claude-opus-4-6");
+    assert.equal(listed.threads[0].thinking, "high");
+
+    // Simulate parent archive cascade archiving the thread agent: it should stay idle (resumable), not missing.
+    const stored = store.get(threadId)!;
+    await harness.paseo.agents.ref(stored.agentId).archive();
+    const afterArchive = await harness.call<{ threads: { id: string; agentStatus: string }[] }>(
+      listThreadsRpc,
+      { workspaceId: "ws-1" },
+    );
+    assert.equal(afterArchive.threads[0].agentStatus, "idle");
+    dispose();
+  });
+
+  test("switching Ask <-> Edit applies Auto mode (with acceptEdits fallback) and clears Ask restrictions", async () => {
+    const repoDir = await makeRepo();
+    const dataDir = await makeTempDir("dt-threads-data-");
+    const store = await openStore(dataDir);
+    const harness = makeHarness({
+      workspaceDir: repoDir,
+      onApplyConfig(_agentId, patch) {
+        if (patch.modeId === "auto") {
+          throw new Error("Auto mode unavailable for this plan");
+        }
+      },
+    });
+    const dispose = registerThreads(harness.server, store, harness.watcher);
+
+    const { threadId } = await harness.call<{ threadId: string }>(createThreadRpc, {
+      workspaceId: "ws-1",
+      anchor: sampleAnchor,
+      prompt: "Explain this",
+      mainAgentId: null,
+      mode: "ask",
+    });
+
+    const createConfig = harness.createCalls[0].config as { modeId?: string; options?: Record<string, unknown> };
+    assert.equal(createConfig.modeId, "default");
+    assert.ok(createConfig.options?.settings);
+
+    await harness.call(updateThreadRpc, { threadId, mode: "edit" });
+
+    assert.equal(harness.applyConfigCalls.length, 2);
+    assert.deepEqual(harness.applyConfigCalls[0].patch, { modeId: "auto", options: { settings: null } });
+    assert.deepEqual(harness.applyConfigCalls[1].patch, { modeId: "acceptEdits", options: { settings: null } });
+
+    await harness.call(updateThreadRpc, { threadId, mode: "ask" });
+
+    assert.equal(harness.applyConfigCalls.length, 3);
+    assert.equal(harness.applyConfigCalls[2].patch.modeId, "default");
+    assert.ok((harness.applyConfigCalls[2].patch.options as Record<string, unknown>)?.settings);
     dispose();
   });
 

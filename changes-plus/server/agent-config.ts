@@ -4,6 +4,7 @@ import type { ThreadMode } from "../shared/contracts.js";
 
 export interface AgentMode {
   id: string;
+  label?: string;
   isUnattended?: boolean;
 }
 
@@ -1030,19 +1031,105 @@ function isEditableRepoPath(target: string, root: string): boolean {
   return rel.split(sep)[0] !== ".git";
 }
 
-export function pickLaunch(entry: {
+const CLAUDE_ASK_OPTIONS = {
+  settings: { permissions: { ask: ["Edit", "Write", "NotebookEdit", "Bash"] } },
+};
+const CODEX_ASK_OPTIONS = {
+  sandbox_mode: "read-only",
+  approval_policy: "on-request",
+};
+
+function isAutoMode(mode: AgentMode): boolean {
+  if (mode.isUnattended) return false;
+  const id = mode.id.toLowerCase();
+  if (id === "auto" || id === "auto-review" || id === "auto_review") return true;
+  return mode.label !== undefined && /^auto([\s_-]?(mode|review))?$/i.test(mode.label.trim());
+}
+
+function isAcceptEditsMode(mode: AgentMode): boolean {
+  if (mode.isUnattended) return false;
+  const id = mode.id.toLowerCase();
+  if (id === "acceptedits" || id === "accept-edits" || id === "accept_edits") return true;
+  return mode.label !== undefined && /accept.*edit/i.test(mode.label);
+}
+
+function pickEditMode(
+  base: string,
+  modes: readonly AgentMode[],
+  defaultModeId?: string | null,
+): { modeId?: string; fallbackModeId?: string } {
+  const safeModes = modes.filter((mode) => !mode.isUnattended);
+
+  if (base === "claude") {
+    if (modes.length === 0) {
+      return { modeId: "auto", fallbackModeId: "acceptEdits" };
+    }
+    const autoMode = safeModes.find((mode) => mode.id === "auto") ?? safeModes.find(isAutoMode);
+    const acceptMode = safeModes.find((mode) => mode.id === "acceptEdits") ?? safeModes.find(isAcceptEditsMode);
+    if (autoMode) {
+      return { modeId: autoMode.id, ...(acceptMode ? { fallbackModeId: acceptMode.id } : { fallbackModeId: "acceptEdits" }) };
+    }
+    return { modeId: acceptMode?.id ?? "acceptEdits" };
+  }
+
+  if (base === "codex") {
+    const autoReview = safeModes.find((mode) => mode.id === "auto-review");
+    const autoMode = safeModes.find((mode) => mode.id === "auto");
+    if (autoReview) {
+      return { modeId: autoReview.id, fallbackModeId: autoMode?.id ?? "auto" };
+    }
+    return { modeId: autoMode?.id ?? "auto" };
+  }
+
+  const autoMode = safeModes.find((mode) => mode.id === "auto-review") ?? safeModes.find(isAutoMode);
+  const acceptMode = safeModes.find(isAcceptEditsMode);
+  if (autoMode) {
+    return { modeId: autoMode.id, ...(acceptMode ? { fallbackModeId: acceptMode.id } : {}) };
+  }
+  if (acceptMode) {
+    return { modeId: acceptMode.id };
+  }
+  if (defaultModeId) {
+    const def = safeModes.find((mode) => mode.id === defaultModeId);
+    if (def && def.id.toLowerCase() !== "plan") {
+      return { modeId: def.id };
+    }
+  }
+  const nonPlan = safeModes.find((mode) => mode.id.toLowerCase() !== "plan") ?? safeModes[0];
+  return nonPlan ? { modeId: nonPlan.id } : {};
+}
+
+export interface LaunchEntry {
   provider: string;
   extends?: string;
   modes?: AgentMode[];
   defaultModeId?: string | null;
-}): { config: { modeId?: string; options?: Record<string, unknown> }; askEnforced: boolean } {
+}
+
+export interface LaunchConfig {
+  config: { modeId?: string; options?: Record<string, unknown> };
+  fallbackModeId?: string;
+  askEnforced: boolean;
+}
+
+export function pickLaunch(entry: LaunchEntry, mode: ThreadMode = "ask"): LaunchConfig {
   const base = entry.extends ?? entry.provider;
+  const modes = entry.modes ?? [];
+
+  if (mode === "edit") {
+    const picked = pickEditMode(base, modes, entry.defaultModeId);
+    return {
+      config: picked.modeId !== undefined ? { modeId: picked.modeId } : {},
+      ...(picked.fallbackModeId !== undefined ? { fallbackModeId: picked.fallbackModeId } : {}),
+      askEnforced: base === "claude" || base === "codex",
+    };
+  }
 
   if (base === "claude") {
     return {
       config: {
         modeId: "default",
-        options: { settings: { permissions: { ask: ["Edit", "Write", "NotebookEdit", "Bash"] } } },
+        options: CLAUDE_ASK_OPTIONS,
       },
       askEnforced: true,
     };
@@ -1052,26 +1139,61 @@ export function pickLaunch(entry: {
     return {
       config: {
         modeId: "auto",
-        options: { sandbox_mode: "read-only", approval_policy: "on-request" },
+        options: CODEX_ASK_OPTIONS,
       },
       askEnforced: true,
     };
   }
 
-  const modes = entry.modes ?? [];
   if (entry.defaultModeId) {
-    const defaultMode = modes.find((mode) => mode.id === entry.defaultModeId);
+    const defaultMode = modes.find((m) => m.id === entry.defaultModeId);
     if (!defaultMode?.isUnattended) {
       return { config: { modeId: entry.defaultModeId }, askEnforced: false };
     }
   }
 
-  const safeMode = modes.find((mode) => !mode.isUnattended);
+  const safeMode = modes.find((m) => !m.isUnattended);
   if (safeMode) {
     return { config: { modeId: safeMode.id }, askEnforced: false };
   }
 
   return { config: {}, askEnforced: false };
+}
+
+/** Options patch passed to `applyConfig` so switching Ask <-> Edit applies or clears Ask-only restrictions. */
+export function modeOptionsPatch(entry: Pick<LaunchEntry, "provider" | "extends">, mode: ThreadMode): Record<string, unknown> | undefined {
+  const base = entry.extends ?? entry.provider;
+  if (base === "claude") {
+    return mode === "ask" ? CLAUDE_ASK_OPTIONS : { settings: null };
+  }
+  if (base === "codex") {
+    return mode === "ask" ? CODEX_ASK_OPTIONS : { sandbox_mode: null, approval_policy: null };
+  }
+  return undefined;
+}
+
+export function needsModeSync(
+  agent: { currentModeId: string | null; options?: Record<string, unknown> | null },
+  entry: LaunchEntry,
+  mode: ThreadMode,
+): boolean {
+  const launch = pickLaunch(entry, mode);
+  if (launch.config.modeId !== undefined) {
+    const matchesPrimary = agent.currentModeId === launch.config.modeId;
+    const matchesFallback = launch.fallbackModeId !== undefined && agent.currentModeId === launch.fallbackModeId;
+    if (!matchesPrimary && !matchesFallback) return true;
+  }
+  const base = entry.extends ?? entry.provider;
+  const opts = agent.options ?? null;
+  if (base === "claude") {
+    const hasAskSettings = opts !== null && opts.settings !== undefined && opts.settings !== null;
+    return mode === "ask" ? !hasAskSettings : hasAskSettings;
+  }
+  if (base === "codex") {
+    const hasReadOnly = opts?.sandbox_mode === "read-only";
+    return mode === "ask" ? !hasReadOnly : hasReadOnly;
+  }
+  return false;
 }
 
 export function decidePermission(

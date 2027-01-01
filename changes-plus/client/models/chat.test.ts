@@ -1,8 +1,15 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import type { ThreadView } from "../../shared/contracts.js";
-import { buildHandoff, toMessages } from "./chat.js";
-import type { ChatEntry, ChatMessage } from "./chat.js";
+import {
+  buildHandoff,
+  type ChatEntry,
+  type ChatMessage,
+  groupTimeline,
+  reasoningPreview,
+  toolGroupBreakdown,
+  toMessages,
+} from "./chat.js";
 
 function makeThreadView(overrides: Partial<ThreadView> = {}): ThreadView {
   return {
@@ -11,6 +18,7 @@ function makeThreadView(overrides: Partial<ThreadView> = {}): ThreadView {
     agentId: "agent1",
     provider: "test",
     model: "model",
+    thinking: null,
     title: "Review the change",
     status: "open",
     mode: "ask",
@@ -44,48 +52,137 @@ function assistant(seqStart: number, text: string): ChatEntry {
   return { seqStart, item: { type: "assistant_message", text } };
 }
 
-test("toMessages maps user, assistant and tool entries", () => {
+test("toMessages maps user, assistant, reasoning, tool, error, and notice entries", () => {
   const entries: ChatEntry[] = [
     user(1, "hello"),
-    assistant(2, "hi there"),
+    { seqStart: 2, item: { type: "reasoning", text: "Let me check the file first." } },
+    { seqStart: 3, item: { type: "reasoning", text: "   " } },
     {
-      seqStart: 3,
+      seqStart: 4,
       item: {
         type: "tool_call",
         callId: "c1",
         name: "shell",
-        detail: { type: "shell", command: "npm test" },
+        detail: { type: "shell", command: "npm test", output: "ok", exitCode: 1 },
+        status: "failed",
+        error: { message: "Exited with code 1" },
+      },
+    },
+    {
+      seqStart: 5,
+      item: {
+        type: "tool_call",
+        callId: "c2",
+        name: "read_file",
+        detail: { type: "read", filePath: "src/a.ts", offset: 10, limit: 20, content: "const x = 1;" },
+        status: "running",
+        error: null,
+      },
+    },
+    { seqStart: 6, item: { type: "error", message: "Rate limited" } },
+    { seqStart: 7, item: { type: "notification", level: "warning", message: "Context trimmed" } },
+    { seqStart: 8, item: { type: "todo", items: [{ text: "do it", completed: false }] } },
+    assistant(9, "hi there"),
+  ];
+
+  const messages = toMessages(entries);
+  assert.deepEqual(messages, [
+    { kind: "user", key: "entry:1", text: "hello" },
+    { kind: "reasoning", key: "entry:2", text: "Let me check the file first." },
+    {
+      kind: "tool",
+      key: "entry:4",
+      toolKind: "shell",
+      verb: "Shell",
+      target: "npm test",
+      meta: "exit 1",
+      status: "failed",
+      sections: [
+        { label: "Command", text: "npm test", mono: true },
+        { label: "Output (exit 1)", text: "ok", mono: true },
+      ],
+      errorText: "Exited with code 1",
+    },
+    {
+      kind: "tool",
+      key: "entry:5",
+      toolKind: "read",
+      verb: "Read",
+      target: "src/a.ts",
+      meta: "L10–29",
+      status: "running",
+      sections: [
+        { label: "File", text: "src/a.ts", mono: true },
+        { label: "Content", text: "const x = 1;", mono: true },
+      ],
+      errorText: null,
+    },
+    { kind: "error", key: "entry:6", text: "Rate limited" },
+    { kind: "notice", key: "entry:7", level: "warning", text: "Context trimmed" },
+    { kind: "assistant", key: "entry:9", text: "hi there" },
+  ]);
+});
+
+test("groupTimeline merges consecutive tool calls and keeps separate runs apart", () => {
+  const messages = toMessages([
+    user(1, "check"),
+    {
+      seqStart: 2,
+      item: {
+        type: "tool_call",
+        callId: "c1",
+        name: "read",
+        detail: { type: "read", filePath: "a.ts" },
         status: "completed",
         error: null,
       },
     },
     {
-      seqStart: 4,
+      seqStart: 3,
       item: {
         type: "tool_call",
         callId: "c2",
-        name: "read_file",
-        detail: { type: "read", filePath: "src/a.ts" },
-        status: "running",
+        name: "search",
+        detail: { type: "search", query: "foo", toolName: "grep", numMatches: 3 },
+        status: "completed",
         error: null,
       },
     },
-  ];
-  assert.deepEqual(toMessages(entries), [
-    { kind: "user", key: "entry:1", text: "hello" },
-    { kind: "assistant", key: "entry:2", text: "hi there" },
-    { kind: "tool", key: "entry:3", label: "npm test", status: "completed" },
-    { kind: "tool", key: "entry:4", label: "src/a.ts", status: "running" },
+    { seqStart: 4, item: { type: "reasoning", text: "Found it" } },
+    {
+      seqStart: 5,
+      item: {
+        type: "tool_call",
+        callId: "c3",
+        name: "search_main_chat",
+        detail: { type: "unknown", input: { query: "sidebar" }, output: { hits: 2 } },
+        status: "completed",
+        error: null,
+      },
+    },
+    assistant(6, "Done"),
   ]);
+
+  const blocks = groupTimeline(messages);
+  assert.equal(blocks.length, 5);
+  assert.equal(blocks[0].kind, "user");
+  assert.equal(blocks[1].kind, "tool-group");
+  if (blocks[1].kind === "tool-group") {
+    assert.equal(blocks[1].tools.length, 2);
+    assert.equal(toolGroupBreakdown(blocks[1].tools), "1 read, 1 search");
+  }
+  assert.equal(blocks[2].kind, "reasoning");
+  assert.equal(blocks[3].kind, "tool-group");
+  if (blocks[3].kind === "tool-group") {
+    assert.equal(blocks[3].tools[0].verb, "search_main_chat");
+    assert.equal(blocks[3].tools[0].target, "sidebar");
+  }
+  assert.equal(blocks[4].kind, "assistant");
 });
 
-test("toMessages skips reasoning and other non-chat items", () => {
-  const entries: ChatEntry[] = [
-    { seqStart: 1, item: { type: "reasoning", text: "thinking" } },
-    user(2, "question"),
-    { seqStart: 3, item: { type: "todo", items: [{ text: "do it", completed: false }] } },
-  ];
-  assert.deepEqual(toMessages(entries), [{ kind: "user", key: "entry:2", text: "question" }]);
+test("reasoningPreview returns the last non-empty stripped line", () => {
+  assert.equal(reasoningPreview("**Checking types**\n\n> Looking at panel.tsx\n"), "Looking at panel.tsx");
+  assert.equal(reasoningPreview("   \n  "), "");
 });
 
 test("note handoff uses anchor header and last user message", () => {

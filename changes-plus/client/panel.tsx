@@ -33,21 +33,35 @@ import { FileTree } from "./file-tree.js";
 import { FindBar } from "./find-bar.js";
 import { findDiffMatches, type FindMatch, groupMatchesByLine, withActiveFindMatch } from "./models/find.js";
 import { defaultCollapsedFiles, filterFilesByFolder } from "./models/format.js";
+import { resolveFallbackAgentModel } from "./models/model-label.js";
 import { buildDocumentRows } from "./models/rows.js";
 import { type Selection, selectDiffLine } from "./models/selection.js";
+import {
+  clampSidebarWidth,
+  resolveSidebarWidth,
+  SIDEBAR_DEFAULT_WIDTH,
+  sidebarBounds,
+} from "./models/sidebar.js";
 import { threadsAttention } from "./models/thread-status.js";
 import { IconButton, InlineNotice, PillButton } from "./parts.js";
 import { SendModal, type SendTarget } from "./send-modal.js";
+import { SidebarResizeHandle } from "./sidebar-resize-handle.js";
 import { palette, type PluginTheme } from "./theme.js";
 import { FullChatSheet, InlineThread, type ThreadLines, ThreadPill, ThreadSheet } from "./thread-card.js";
 import type { ThreadHost } from "./thread-conversation.js";
 import { JUMPER_WIDTH, type JumperThread, ThreadJumper } from "./thread-jumper.js";
 import { TopBar } from "./top-bar.js";
 import { errorText, scopeKeyOf, useDiff } from "./use-diff.js";
-import { attachFindListener, focusAndSelect, isPanelActiveForFind, trackDragEnd } from "./web.js";
+import { useProviders } from "./use-providers.js";
+import {
+  attachFindListener,
+  focusAndSelect,
+  isPanelActiveForFind,
+  readSavedSidebarWidth,
+  trackDragEnd,
+  writeSavedSidebarWidth,
+} from "./web.js";
 
-const SIDEBAR_WIDTH = 240;
-const OVERLAY_WIDTH = 300;
 const SPLIT_MIN_WIDTH = 800;
 /** Narrowest code area worth docking the sidebar next to; below it the sidebar floats over the code. */
 const UNIFIED_CODE_WIDTH = 640;
@@ -61,6 +75,7 @@ const panelStateSchema = z.object({
   mainAgentId: z.string().nullable(),
   diffOnly: z.boolean(),
   sidebarOpen: z.boolean().default(true),
+  sidebarWidth: z.number().nullable().default(null),
   folderFilter: z.string().nullable().default(null),
   /** Files the user collapsed or expanded by hand, over the automatic default. */
   fileOverrides: z.record(z.string(), z.boolean()).default({}),
@@ -75,6 +90,7 @@ const DEFAULT_STATE: PanelState = {
   mainAgentId: null,
   diffOnly: false,
   sidebarOpen: true,
+  sidebarWidth: null,
   folderFilter: null,
   fileOverrides: {},
 };
@@ -139,6 +155,8 @@ export function ChangesPlusPanel({
   const scopeKey = scopeKeyOf(scope);
 
   const [width, setWidth] = useState(0);
+  const [savedSidebarWidth, setSavedSidebarWidth] = useState<number | null>(() => readSavedSidebarWidth());
+  const [dragSidebarWidth, setDragSidebarWidth] = useState<number | null>(null);
   const [commenting, setCommenting] = useState<Commenting>(NOT_COMMENTING);
   const [composerDraft, setComposerDraft] = useState("");
   const [composerMode, setComposerMode] = useState<ThreadMode>("ask");
@@ -175,6 +193,12 @@ export function ChangesPlusPanel({
       ? state.mainAgentId
       : autoAgentRef.current;
   const mainAgent = useAgent(mainAgentId ?? "");
+  const fallbackAgent = useAgent(autoAgentRef.current ?? "");
+  const providers = useProviders();
+  const composerModel = useMemo(
+    () => resolveFallbackAgentModel(providers, mainAgent ?? fallbackAgent),
+    [providers, mainAgent, fallbackAgent],
+  );
   const mainComposer = useComposers({ agentId: mainAgentId ?? "" })[0];
   const mainAgentTitle = mainAgent?.title ?? mainAgent?.provider ?? "Agent";
   const contextLabel = mainAgentId === null ? "Diff only" : mainAgentTitle;
@@ -505,6 +529,7 @@ export function ChangesPlusPanel({
         agentIds={agentIds}
         mainAgentId={mainAgentId}
         contextLabel={contextLabel}
+        model={composerModel}
         editBlocked={editBlocked}
         draft={composerDraft}
         mode={composerMode}
@@ -608,15 +633,54 @@ export function ChangesPlusPanel({
   const splitAvailable = !compact && width >= SPLIT_MIN_WIDTH;
   const view = splitShown(state.view, compact, width);
   const minCodeWidth = view === "split" ? SPLIT_MIN_WIDTH : UNIFIED_CODE_WIDTH;
-  const docked = !compact && width - SIDEBAR_WIDTH >= minCodeWidth;
+  const docked = !compact && width - SIDEBAR_DEFAULT_WIDTH >= minCodeWidth;
   const sidebarShown = docked && state.sidebarOpen;
-  const besideSidebar = width - (sidebarShown ? SIDEBAR_WIDTH : 0);
+  const sidebarLimits = sidebarBounds({ panelWidth: width, view, docked });
+  const sidebarLimitsRef = useRef(sidebarLimits);
+  sidebarLimitsRef.current = sidebarLimits;
+  const sidebarWidth = resolveSidebarWidth({
+    panelWidth: width,
+    view,
+    docked,
+    preferredWidth: dragSidebarWidth ?? state.sidebarWidth ?? savedSidebarWidth,
+  });
+  const commitSidebarWidth = useCallback(
+    (next: number) => {
+      const clamped = clampSidebarWidth(next, sidebarLimitsRef.current);
+      setDragSidebarWidth(null);
+      setSavedSidebarWidth(clamped);
+      writeSavedSidebarWidth(clamped);
+      patch({ sidebarWidth: clamped });
+    },
+    [patch],
+  );
+  const cancelSidebarDrag = useCallback(() => setDragSidebarWidth(null), []);
+  const resetSidebarWidth = useCallback(() => {
+    setDragSidebarWidth(null);
+    setSavedSidebarWidth(null);
+    writeSavedSidebarWidth(null);
+    patch({ sidebarWidth: null });
+  }, [patch]);
+  const besideSidebar = width - (sidebarShown ? sidebarWidth : 0);
   const jumperPlacement = compact ? "modal" : besideSidebar - JUMPER_WIDTH >= minCodeWidth ? "docked" : "overlay";
   const viewerWidth = besideSidebar - (jumperOpen && jumperPlacement === "docked" ? JUMPER_WIDTH : 0);
   const selectionBarShown = selection !== null && commenting.composer === null && !draggingRef.current;
   const hiddenFileCount = files.length - visibleFiles.length;
   const activeCommit =
     scope.kind === "commit" ? (diff.commits.find((commit) => commit.sha === scope.sha) ?? null) : null;
+
+  const sidebarResizeHandle = (
+    <SidebarResizeHandle
+      width={sidebarWidth}
+      min={sidebarLimits.min}
+      max={sidebarLimits.max}
+      theme={theme}
+      onPreview={setDragSidebarWidth}
+      onCommit={commitSidebarWidth}
+      onCancel={cancelSidebarDrag}
+      onReset={resetSidebarWidth}
+    />
+  );
 
   const tree = (
     <FileTree
@@ -741,7 +805,9 @@ export function ChangesPlusPanel({
         {sidebarShown ? (
           <View
             style={{
-              width: SIDEBAR_WIDTH,
+              position: "relative",
+              zIndex: 1,
+              width: sidebarWidth,
               minHeight: 0,
               borderRightWidth: 1,
               borderRightColor: p.border,
@@ -749,6 +815,7 @@ export function ChangesPlusPanel({
             }}
           >
             {tree}
+            {sidebarResizeHandle}
           </View>
         ) : null}
 
@@ -849,7 +916,7 @@ export function ChangesPlusPanel({
                 top: 0,
                 bottom: 0,
                 left: 0,
-                width: OVERLAY_WIDTH,
+                width: sidebarWidth,
                 zIndex: 31,
                 borderRightWidth: 1,
                 borderRightColor: p.border,
@@ -857,6 +924,7 @@ export function ChangesPlusPanel({
               }}
             >
               {tree}
+              {sidebarResizeHandle}
             </View>
           </>
         ) : null}
