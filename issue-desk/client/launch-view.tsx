@@ -1,21 +1,27 @@
 import { openExternalUrl, type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { Icon, Loading, ProviderIcon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { resolveMappedProject } from "../shared/mapping.js";
 import { composeLaunchPrompt } from "../shared/prompts.js";
-import { inspectProjectGitRpc, markInProgressRpc, matchProjectsToPrsRpc } from "../shared/rpc.js";
+import {
+  inspectProjectGitRpc,
+  markInProgressRpc,
+  matchProjectsToReposRpc,
+} from "../shared/rpc.js";
 import type { AgentMode, IssueDeskSettings, ProviderChoice, RepoConfig } from "../shared/settings.js";
-import type { HostProject, IssueDetail, LaunchAction, ProjectGitInfo } from "../shared/types.js";
+import type { HostProject, IssueDetail, LaunchAction, ProjectGitInfo, ProviderId } from "../shared/types.js";
 import {
   issueDetailKey,
+  issuesKey,
   type IssueDeskSettingsHandle,
-  ISSUES_KEY,
   ROOT_KEY,
   useAgentProfiles,
+  useCatalog,
   useHostProjects,
   useIssueDetail,
+  useUpdateIssue,
 } from "./data.js";
 import {
   type AgentChoice,
@@ -37,9 +43,11 @@ import {
   Card,
   Chip,
   ErrorBanner,
+  Field,
   FieldLabel,
-  fieldStyle,
+  IconButton,
   InlineLoading,
+  ListBox,
   MONO,
   Muted,
   RadioRow,
@@ -60,6 +68,7 @@ interface LaunchViewProps {
   compact: boolean;
   hostId: string;
   navigation: PluginScreenProps["navigation"];
+  provider: ProviderId;
   issueId: string;
   action: LaunchAction;
   onActionChange: (action: LaunchAction) => void;
@@ -94,7 +103,7 @@ function RepositoryCard({
   return (
     <Card
       theme={theme}
-      step="01"
+      step={1}
       title="Repository"
       trailing={reason ? <Badge theme={theme} label={reason} tone="success" /> : null}
     >
@@ -104,6 +113,7 @@ function RepositoryCard({
           label="Project"
           value={selected?.id ?? ""}
           pinSelected
+          placeholder="Choose a repository"
           options={projects.map((project) => ({
             value: project.id,
             label: project.name,
@@ -126,10 +136,28 @@ function RepositoryCard({
           ))}
         </View>
       )}
-      {selected ? <Muted theme={theme}>{selected.rootPath}</Muted> : null}
+      {selected ? (
+        <Text
+          selectable
+          numberOfLines={1}
+          style={{ color: theme.colors.foregroundMuted, fontFamily: MONO, fontSize: sizes(theme).code }}
+        >
+          {selected.rootPath}
+        </Text>
+      ) : null}
       {instructions ? (
-        <View style={{ gap: 6, padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <ListBox theme={theme} inset>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              paddingLeft: 14,
+              paddingRight: 4,
+              paddingTop: 6,
+            }}
+          >
             <FieldLabel theme={theme}>Repository instructions</FieldLabel>
             <Button
               theme={theme}
@@ -141,11 +169,18 @@ function RepositoryCard({
           </View>
           <Text
             numberOfLines={6}
-            style={{ color: theme.colors.foreground, fontSize: sizes(theme).sm, lineHeight: sizes(theme).sm * 1.45 }}
+            style={{
+              paddingHorizontal: 14,
+              paddingTop: 2,
+              paddingBottom: 12,
+              color: theme.colors.foreground,
+              fontSize: sizes(theme).sm,
+              lineHeight: sizes(theme).sm * 1.5,
+            }}
           >
             {instructions}
           </Text>
-        </View>
+        </ListBox>
       ) : null}
     </Card>
   );
@@ -207,7 +242,7 @@ function CheckoutOptions({
   const bases = [...new Set([baseBranch, ...gitInfo.branches])].filter(Boolean);
   return (
     <>
-      <View accessibilityRole="radiogroup">
+      <ListBox theme={theme} inset role="radiogroup">
         {availableCheckoutModes(gitInfo).map((option, index) => (
           <RadioRow
             key={option}
@@ -220,32 +255,33 @@ function CheckoutOptions({
             onPress={() => onModeChange(option)}
           />
         ))}
-      </View>
+      </ListBox>
       {mode === "new" ? (
-        <>
-          <View style={{ gap: 6 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+          <View style={{ flexGrow: 3, flexShrink: 1, flexBasis: 220, gap: 6 }}>
             <FieldLabel theme={theme}>Branch name</FieldLabel>
-            <TextInput
+            <Field
+              theme={theme}
               value={branchName}
               onChangeText={onBranchNameChange}
               autoCapitalize="none"
               autoCorrect={false}
               accessibilityLabel="Branch name"
               placeholder="Branch name"
-              placeholderTextColor={theme.colors.foregroundMuted}
-              style={fieldStyle(theme)}
             />
           </View>
-          <SelectField
-            theme={theme}
-            label="Base branch"
-            value={baseBranch}
-            pinSelected
-            placeholder="Repository default"
-            options={bases.map((branch) => ({ value: branch, label: branch }))}
-            onChange={onBaseBranchChange}
-          />
-        </>
+          <View style={{ flexGrow: 2, flexShrink: 1, flexBasis: 150 }}>
+            <SelectField
+              theme={theme}
+              label="Base branch"
+              value={baseBranch}
+              pinSelected
+              placeholder="Repository default"
+              options={bases.map((branch) => ({ value: branch, label: branch }))}
+              onChange={onBaseBranchChange}
+            />
+          </View>
+        </View>
       ) : null}
     </>
   );
@@ -274,7 +310,7 @@ function ExistingWorkspaces({
   }
   if (workspaces.data.length === 0) return <Muted theme={theme}>This project has no open workspaces.</Muted>;
   return (
-    <View accessibilityRole="radiogroup">
+    <ListBox theme={theme} inset role="radiogroup">
       {workspaces.data.map((workspace, index) => (
         <RadioRow
           key={workspace.id}
@@ -287,7 +323,7 @@ function ExistingWorkspaces({
           onPress={() => onSelect(workspace.id)}
         />
       ))}
-    </View>
+    </ListBox>
   );
 }
 
@@ -360,8 +396,8 @@ function ProfileList({
     return <Muted theme={theme}>Paseo has no agent profiles yet. Use Manual to pick a provider and model.</Muted>;
   }
   return (
-    <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-      {profiles.map((profile) => (
+    <ListBox theme={theme} inset role="radiogroup">
+      {profiles.map((profile, index) => (
         <RadioRow
           key={profile.id}
           theme={theme}
@@ -369,10 +405,11 @@ function ProfileList({
           detail={profileSummary(profile)}
           leading={<ProviderIcon provider={profile.provider} size={18} color={theme.colors.foreground} />}
           selected={profile.id === selectedId}
+          divider={index > 0}
           onPress={() => onSelect(profile.id)}
         />
       ))}
-    </View>
+    </ListBox>
   );
 }
 
@@ -517,18 +554,18 @@ function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }
   const [open, setOpen] = useState(false);
   const sz = sizes(theme);
   return (
-    <View style={{ gap: 8 }}>
+    <ListBox theme={theme} inset>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 14 }}
       >
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={15} color={theme.colors.foregroundMuted} />
         <Text style={{ color: theme.colors.foreground, fontSize: sz.base }}>Preview final prompt</Text>
       </Pressable>
       {open ? (
-        <View style={{ padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>
+        <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
           <Text
             selectable
             style={{
@@ -542,7 +579,7 @@ function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }
           </Text>
         </View>
       ) : null}
-    </View>
+    </ListBox>
   );
 }
 
@@ -551,7 +588,7 @@ function PromptPreview({ theme, prompt }: { theme: PluginTheme; prompt: string }
 /** The choices of this launch, saved as the defaults for the next one. */
 function rememberLaunch(
   settings: IssueDeskSettings,
-  teamKey: string,
+  containerKey: string,
   projectId: string,
   agent: AgentChoice,
 ): IssueDeskSettings {
@@ -560,7 +597,7 @@ function rememberLaunch(
     ...settings,
     remembered: {
       ...remembered,
-      lastProjectByTeam: { ...remembered.lastProjectByTeam, [teamKey]: projectId },
+      lastProjectByTeam: { ...remembered.lastProjectByTeam, [containerKey]: projectId },
       agentMode: agent.kind,
       ...(agent.kind === "profile"
         ? { profileId: agent.profile.id }
@@ -584,6 +621,7 @@ function LaunchForm({
   compact,
   hostId,
   navigation,
+  provider,
   action,
   settings,
   openSettings,
@@ -592,9 +630,11 @@ function LaunchForm({
   const paseo = usePaseo();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const matchProjects = useRpc(matchProjectsToPrsRpc);
+  const matchProjects = useRpc(matchProjectsToReposRpc);
   const inspectGit = useRpc(inspectProjectGitRpc);
   const markInProgress = useRpc(markInProgressRpc);
+  const updateGitHubIssue = useUpdateIssue("github");
+  const viewer = useCatalog(provider).data?.viewer ?? null;
   const { defaults, remembered, repos } = settings.values;
 
   // Each choice is null until the user makes it, so the defaults can still follow loaded data.
@@ -609,6 +649,7 @@ function LaunchForm({
   const [providerChoice, setProviderChoice] = useState<string | null>(null);
   const [manualChoices, setManualChoices] = useState<Record<string, Partial<ProviderChoice>>>({});
   const [markChoice, setMarkChoice] = useState<boolean | null>(null);
+  const [assignChoice, setAssignChoice] = useState<boolean | null>(null);
   const [commentsChoice, setCommentsChoice] = useState<boolean | null>(null);
   const [notes, setNotes] = useState("");
 
@@ -616,20 +657,22 @@ function LaunchForm({
   const projectsQuery = useHostProjects();
   const projects = projectsQuery.data ?? [];
   const prRepos = [...new Set(issue.linkedPrs.flatMap((pr) => (pr.repo ? [pr.repo] : [])))];
-  const canMatchPrs = prRepos.length > 0 && projects.length > 0;
-  const prMatch = useQuery({
-    queryKey: [ROOT_KEY, "pr-projects", prRepos, projects.map((entry) => entry.id)],
-    enabled: canMatchPrs,
+  const issueRepo = issue.provider === "github" ? issue.container.key : null;
+  const canMatchRepos = (prRepos.length > 0 || issueRepo !== null) && projects.length > 0;
+  const repoMatch = useQuery({
+    queryKey: [ROOT_KEY, "repo-projects", prRepos, issueRepo, projects.map((entry) => entry.id)],
+    enabled: canMatchRepos,
     staleTime: 60_000,
-    queryFn: () => matchProjects({ prRepos }),
+    queryFn: () => matchProjects({ prRepos, issueRepo }),
   });
-  const matching = projectsQuery.isPending || (canMatchPrs && prMatch.isPending);
+  const matching = projectsQuery.isPending || (canMatchRepos && repoMatch.isPending);
   const match = resolveMappedProject({
     issue,
     projects,
     repos,
     lastProjectByTeam: remembered.lastProjectByTeam,
-    prMatchedProjectIds: prMatch.data?.matchedProjectIds,
+    prMatchedProjectIds: repoMatch.data?.prMatchedProjectIds,
+    issueRepoMatchedProjectIds: repoMatch.data?.issueRepoMatchedProjectIds,
   });
   const projectId = projectChoice ?? (matching ? null : match.projectId);
   const project = projects.find((entry) => entry.id === projectId) ?? null;
@@ -742,7 +785,8 @@ function LaunchForm({
   let agent: AgentChoice | null = null;
   if (agentMode === "manual") {
     // Wait for the modes too, or a remembered mode would be dropped without a word.
-    if (manualProvider && manualChoice.model && !options.modes.isPending) agent = { kind: "manual", provider: manualProvider, ...manualChoice };
+    if (manualProvider && manualChoice.model && !options.modes.isPending)
+      agent = { kind: "manual", provider: manualProvider, ...manualChoice };
   } else if (profile && (profile.model || models.length > 0)) {
     agent = { kind: "profile", profile, defaultModel: defaultModelId(models) };
   }
@@ -753,8 +797,15 @@ function LaunchForm({
       !providerMissing &&
       (options.models.isPending || (agentMode === "manual" && options.modes.isPending)));
 
-  // Prompt
-  const markIssue = action === "implement" && (markChoice ?? defaults.markInProgress);
+  // Prompt and post-launch actions
+  const markIssue = provider === "linear" && action === "implement" && (markChoice ?? defaults.markInProgress);
+  const canOfferGitHubAssign =
+    provider === "github" &&
+    action === "implement" &&
+    issue.canAssign &&
+    viewer !== null &&
+    !issue.assignees.some((assignee) => assignee.id === viewer.id);
+  const assignOnGitHub = canOfferGitHubAssign && (assignChoice ?? defaults.assignOnLaunch);
   const includeComments = commentsChoice ?? defaults.includeComments;
   const targetBranch =
     target?.kind === "new-branch"
@@ -777,8 +828,8 @@ function LaunchForm({
     else void openExternalUrl(`paseo://h/${encodeURIComponent(hostId)}/agent/${encodeURIComponent(agentId)}`);
   };
 
-  /** Runs after the agent has started, so a failed launch never moves the issue in Linear. */
-  const moveIssue = async () => {
+  /** Runs after the agent has started, so a failed launch never mutates the tracker. */
+  const moveLinearIssue = async () => {
     try {
       const result = await markInProgress({ issueId: issue.id });
       if (result.warning) toast.show(result.warning, { variant: "warning", durationMs: 5_000 });
@@ -788,8 +839,16 @@ function LaunchForm({
         durationMs: 5_000,
       });
     }
-    void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
-    void queryClient.invalidateQueries({ queryKey: issueDetailKey(issue.id) });
+    void queryClient.invalidateQueries({ queryKey: issuesKey("linear") });
+    void queryClient.invalidateQueries({ queryKey: issueDetailKey("linear", issue.id) });
+  };
+
+  const assignGitHubIssue = async (viewerId: string) => {
+    try {
+      await updateGitHubIssue.mutateAsync({ issueId: issue.id, addAssigneeIds: [viewerId] });
+    } catch {
+      // useUpdateIssue already displays an error toast and keeps launch non-blocking.
+    }
   };
 
   const launch = useMutation({
@@ -798,6 +857,7 @@ function LaunchForm({
       target: LaunchTarget;
       agent: AgentChoice;
       markIssue: boolean;
+      assignViewerId: string | null;
     }) => {
       const payload = buildWorkspaceCreateInput({ action, issue, prompt, ...input });
       if (payload.kind === "existing") {
@@ -817,11 +877,12 @@ function LaunchForm({
       }
     },
     onSuccess: (created, input) => {
-      if (input.markIssue) void moveIssue();
+      if (input.markIssue) void moveLinearIssue();
+      if (input.assignViewerId) void assignGitHubIssue(input.assignViewerId);
       // "Start another" offers the same branch and workspace choices, so they must show what this launch created.
       void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "git"] });
       void queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "workspaces"] });
-      void settings.update((current) => rememberLaunch(current, issue.team.key, input.project.id, input.agent));
+      void settings.update((current) => rememberLaunch(current, issue.container.key, input.project.id, input.agent));
       if (navigation) openAgent(created.id);
     },
   });
@@ -842,11 +903,17 @@ function LaunchForm({
       ? "Finding the repository."
       : "Choose a repository."
     : (targetBlocker ?? (agent ? null : agentLoading ? "Loading agent options." : "Choose an agent."));
+  const status = launch.isSuccess
+    ? { title: "Agent started", detail: `It is working on ${issue.identifier}.` }
+    : launch.isPending
+      ? { title: "Starting the agent", detail: "Creating the workspace first, if it needs one." }
+      : blocker
+        ? { title: "Not ready yet", detail: blocker }
+        : { title: "Ready to start", detail: summary ?? "" };
 
   if (projectsQuery.isPending) return <Loading />;
 
   const sz = sizes(theme);
-  // Side by side when both fit. A wide layout with little room puts the second column below the first.
   const column = compact ? { gap: 12 } : { flexGrow: 1, flexShrink: 1, flexBasis: 380, minWidth: 0, gap: 12 };
   const footerSize = compact ? "lg" : "md";
   return (
@@ -867,7 +934,7 @@ function LaunchForm({
         {compact ? (
           <Text
             accessibilityRole="header"
-            style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "500" }}
+            style={{ color: theme.colors.foreground, fontSize: sz.lg, lineHeight: sz.lg * 1.35, fontWeight: "600" }}
           >
             {issue.title}
           </Text>
@@ -899,7 +966,7 @@ function LaunchForm({
             )}
 
             {project ? (
-              <Card theme={theme} step="02" title="Workspace and branch">
+              <Card theme={theme} step={2} title="Workspace and branch">
                 {git.isPending ? (
                   <InlineLoading theme={theme} label="Checking the repository" />
                 ) : git.isError ? (
@@ -956,12 +1023,11 @@ function LaunchForm({
                 ) : null}
               </Card>
             ) : null}
-
           </View>
           <View style={column}>
             <Card
               theme={theme}
-              step="03"
+              step={3}
               title="Agent"
               trailing={
                 <SegmentedControl<AgentMode>
@@ -1023,14 +1089,23 @@ function LaunchForm({
               )}
             </Card>
 
-            <Card theme={theme} step="04" title="Prompt and options">
-              {action === "implement" ? (
+            <Card theme={theme} step={4} title="Prompt and options">
+              {provider === "linear" && action === "implement" ? (
                 <ToggleRow
                   theme={theme}
                   label="Mark In Progress in Linear"
                   hint="Runs once the agent has started."
                   value={markIssue}
                   onChange={setMarkChoice}
+                />
+              ) : null}
+              {canOfferGitHubAssign ? (
+                <ToggleRow
+                  theme={theme}
+                  label="Assign to me on GitHub"
+                  hint="Adds you as an assignee once the agent has started."
+                  value={assignOnGitHub}
+                  onChange={setAssignChoice}
                 />
               ) : null}
               <ToggleRow
@@ -1042,14 +1117,14 @@ function LaunchForm({
               />
               <View style={{ gap: 6 }}>
                 <FieldLabel theme={theme}>Extra notes</FieldLabel>
-                <TextInput
+                <Field
+                  theme={theme}
                   multiline
                   value={notes}
                   onChangeText={setNotes}
                   accessibilityLabel="Extra notes"
                   placeholder="Anything else the agent should know"
-                  placeholderTextColor={theme.colors.foregroundMuted}
-                  style={{ ...fieldStyle(theme), minHeight: 88, textAlignVertical: "top" }}
+                  style={{ minHeight: 88 }}
                 />
               </View>
               <PromptPreview theme={theme} prompt={prompt} />
@@ -1058,70 +1133,78 @@ function LaunchForm({
         </View>
       </ScrollView>
 
-      <View
-        style={{
-          gap: 10,
-          paddingHorizontal: 16,
-          paddingVertical: 12,
-          borderTopWidth: 1,
-          borderTopColor: theme.colors.border,
-          backgroundColor: theme.colors.surface0,
-        }}
-      >
-        {launch.isError ? <ErrorBanner theme={theme} message={errorMessage(launch.error)} /> : null}
-        <View style={compact ? { gap: 10 } : { flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <View style={compact ? undefined : { flex: 1, minWidth: 0, alignItems: "flex-end" }}>
-            {launch.isSuccess ? (
-              <Muted theme={theme}>{`The agent for ${issue.identifier} has started.`}</Muted>
-            ) : launch.isPending ? (
-              <Muted theme={theme}>Creating the workspace and starting the agent.</Muted>
-            ) : blocker ? (
-              <Muted theme={theme}>{blocker}</Muted>
-            ) : summary ? (
+      <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border, backgroundColor: theme.colors.surface0 }}>
+        {/* As wide as the form, so its edges line up with the cards. */}
+        <View
+          style={{
+            width: "100%",
+            maxWidth: 1120,
+            alignSelf: "center",
+            gap: 10,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+          }}
+        >
+          {launch.isError ? <ErrorBanner theme={theme} message={errorMessage(launch.error)} /> : null}
+          <View style={compact ? { gap: 10 } : { flexDirection: "row", alignItems: "center", gap: 16 }}>
+            <View style={compact ? undefined : { flex: 1, minWidth: 0 }}>
+              <Text
+                style={{ color: theme.colors.foreground, fontSize: sz.base, lineHeight: sz.base * 1.4, fontWeight: "500" }}
+              >
+                {status.title}
+              </Text>
               <Text
                 numberOfLines={compact ? 2 : 1}
                 style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, lineHeight: sz.sm * 1.45 }}
               >
-                {summary}
+                {status.detail}
               </Text>
-            ) : null}
-          </View>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            {launch.isSuccess ? (
-              <>
-                <Button
-                  theme={theme}
-                  variant="subtle"
-                  size={footerSize}
-                  grow={compact}
-                  label="Start another"
-                  onPress={() => launch.reset()}
-                />
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {launch.isSuccess ? (
+                <>
+                  <Button
+                    theme={theme}
+                    variant="subtle"
+                    size={footerSize}
+                    grow={compact}
+                    label="Start another"
+                    onPress={() => launch.reset()}
+                  />
+                  <Button
+                    theme={theme}
+                    variant="primary"
+                    size={footerSize}
+                    grow={compact}
+                    icon="ArrowRight"
+                    label="Open agent"
+                    onPress={() => openAgent(launch.data.id)}
+                  />
+                </>
+              ) : (
                 <Button
                   theme={theme}
                   variant="primary"
                   size={footerSize}
                   grow={compact}
-                  icon="ArrowRight"
-                  label="Open agent"
-                  onPress={() => openAgent(launch.data.id)}
+                  icon="Play"
+                  label={action === "review" ? "Start review" : "Start agent"}
+                  disabled={blocker !== null}
+                  loading={launch.isPending}
+                  onPress={() => {
+                    if (project && target && agent) {
+                      launch.mutate({
+                        project,
+                        target,
+                        agent,
+                        markIssue,
+                        assignViewerId: assignOnGitHub && viewer ? viewer.id : null,
+                      });
+                    }
+                  }}
                 />
-              </>
-            ) : (
-              <Button
-                theme={theme}
-                variant="primary"
-                size={footerSize}
-                grow={compact}
-                icon="Play"
-                label={action === "review" ? "Start review" : "Start agent"}
-                disabled={blocker !== null}
-                loading={launch.isPending}
-                onPress={() => {
-                  if (project && target && agent) launch.mutate({ project, target, agent, markIssue });
-                }}
-              />
-            )}
+              )}
+            </View>
           </View>
         </View>
       </View>
@@ -1129,9 +1212,9 @@ function LaunchForm({
   );
 }
 
-export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchViewProps) {
+export function LaunchView({ provider, issueId, onActionChange, onBack, ...form }: LaunchViewProps) {
   const { theme, compact, action } = form;
-  const detail = useIssueDetail(issueId);
+  const detail = useIssueDetail(provider, issueId);
   const issue = detail.data;
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
@@ -1150,15 +1233,29 @@ export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchV
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Button
+        <IconButton
           theme={theme}
-          inline
-          variant="subtle"
-          size="sm"
           icon="ArrowLeft"
           label={issue ? `Back to ${issue.identifier}` : "Back"}
+          compact={compact}
           onPress={onBack}
         />
+        {issue ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              flexGrow: compact ? 1 : 0,
+              flexShrink: 1,
+              // Gives way before the switcher has to wrap.
+              flexBasis: compact ? 0 : "auto",
+              color: theme.colors.foregroundMuted,
+              fontSize: sizes(theme).base,
+              fontWeight: "500",
+            }}
+          >
+            {compact ? (issue.cardIdentifier ?? issue.identifier) : issue.identifier}
+          </Text>
+        ) : null}
         {issue && !compact ? (
           <Text
             accessibilityRole="header"
@@ -1179,14 +1276,14 @@ export function LaunchView({ issueId, onActionChange, onBack, ...form }: LaunchV
           label="What the agent does"
           value={action}
           options={[
-            { value: "implement", label: "Implement", icon: "Play" },
-            { value: "review", label: "Review", icon: "Eye" },
+            { value: "implement", label: "Implement", icon: compact ? undefined : "Play" },
+            { value: "review", label: "Review", icon: compact ? undefined : "Eye" },
           ]}
           onChange={onActionChange}
         />
       </View>
       {issue ? (
-        <LaunchForm {...form} issue={issue} />
+        <LaunchForm {...form} provider={provider} issue={issue} />
       ) : detail.isError ? (
         <View style={{ padding: 16 }}>
           <ErrorBanner

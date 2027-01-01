@@ -1,26 +1,44 @@
 import { usePaseo, useProjects, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { PROVIDER_META } from "../shared/providers.js";
 import {
   clearApiKeyRpc,
   connectionStatusRpc,
+  containerFacetsRpc,
+  enableGhCliRpc,
   getIssueDetailRpc,
   listCatalogRpc,
   saveApiKeyRpc,
-  teamFacetsRpc,
+  searchMembersRpc,
   updateIssueRpc,
 } from "../shared/rpc.js";
 import { issueDeskSettings, type IssueDeskSettings } from "../shared/settings.js";
-import type { HostProject, IssueDetail } from "../shared/types.js";
+import type { HostProject, IssueDetail, IssueSummary, ProviderId } from "../shared/types.js";
 import { errorMessage } from "./helpers.js";
 
 /** Every query of this plugin starts with this key, so a new API key can refresh them all. */
 export const ROOT_KEY = "issue-desk";
-export const ISSUES_KEY = [ROOT_KEY, "issues"] as const;
-const DETAIL_KEY = [ROOT_KEY, "detail"] as const;
 
-export function issueDetailKey(id: string) {
-  return [...DETAIL_KEY, id] as const;
+export function issuesKey(provider: ProviderId) {
+  return [ROOT_KEY, provider, "issues"] as const;
+}
+
+export function detailRootKey(provider: ProviderId) {
+  return [ROOT_KEY, provider, "detail"] as const;
+}
+
+export function issueDetailKey(provider: ProviderId, id: string) {
+  return [...detailRootKey(provider), id] as const;
+}
+
+export function catalogKey(provider: ProviderId) {
+  return [ROOT_KEY, provider, "catalog"] as const;
+}
+
+export function containerFacetsKey(provider: ProviderId, containerId: string | null) {
+  return [ROOT_KEY, provider, "container-facets", containerId] as const;
 }
 
 const DEFAULT_SETTINGS: IssueDeskSettings = issueDeskSettings.schema.parse({});
@@ -61,10 +79,26 @@ export function useSaveApiKey() {
   const saveKey = useRpc(saveApiKeyRpc);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (apiKey: string) => saveKey({ apiKey: apiKey.trim() }),
+    mutationFn: (input: { provider: ProviderId; apiKey: string }) =>
+      saveKey({ provider: input.provider, apiKey: input.apiKey.trim() }),
     // The variables hold the key, so do not keep them in the mutation cache.
     gcTime: 0,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [ROOT_KEY] }),
+    onSuccess: async (_data, variables) => {
+      await queryClient.resetQueries({ queryKey: [ROOT_KEY, variables.provider] });
+      await queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "connection"] });
+    },
+  });
+}
+
+export function useEnableGhCli() {
+  const enable = useRpc(enableGhCliRpc);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => enable({}),
+    onSuccess: async () => {
+      await queryClient.resetQueries({ queryKey: [ROOT_KEY, "github"] });
+      await queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "connection"] });
+    },
   });
 }
 
@@ -72,54 +106,127 @@ export function useClearApiKey() {
   const clearKey = useRpc(clearApiKeyRpc);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => clearKey({}),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [ROOT_KEY] }),
+    mutationFn: (provider: ProviderId) => clearKey({ provider }),
+    onSuccess: async (_data, provider) => {
+      await queryClient.resetQueries({ queryKey: [ROOT_KEY, provider] });
+      await queryClient.invalidateQueries({ queryKey: [ROOT_KEY, "connection"] });
+    },
   });
 }
 
-export function useCatalog() {
+export function useCatalog(provider: ProviderId) {
   const listCatalog = useRpc(listCatalogRpc);
-  return useQuery({ queryKey: [ROOT_KEY, "catalog"], queryFn: () => listCatalog({}), staleTime: 5 * 60_000 });
-}
-
-export function useTeamFacets(teamId: string | null) {
-  const getFacets = useRpc(teamFacetsRpc);
   return useQuery({
-    queryKey: [ROOT_KEY, "team-facets", teamId],
-    queryFn: () => getFacets({ teamId: teamId ?? "" }),
-    enabled: Boolean(teamId),
+    queryKey: catalogKey(provider),
+    queryFn: () => listCatalog({ provider }),
     staleTime: 5 * 60_000,
   });
 }
 
-export function useIssueDetail(id: string) {
-  const getDetail = useRpc(getIssueDetailRpc);
-  return useQuery({ queryKey: issueDetailKey(id), queryFn: () => getDetail({ id }), staleTime: 30_000 });
+export function useContainerFacets(provider: ProviderId, containerId: string | null) {
+  const getFacets = useRpc(containerFacetsRpc);
+  return useQuery({
+    queryKey: containerFacetsKey(provider, containerId),
+    queryFn: () => getFacets({ provider, containerId: containerId ?? "" }),
+    enabled: Boolean(containerId),
+    staleTime: 5 * 60_000,
+  });
 }
 
-/** Changes the status or the assignee of an issue in Linear. */
-export function useUpdateIssue() {
+export function useSearchMembers(
+  provider: ProviderId,
+  containerId: string | null,
+  query: string,
+  enabled: boolean,
+) {
+  const search = useRpc(searchMembersRpc);
+  const trimmed = query.trim();
+  return useQuery({
+    queryKey: [ROOT_KEY, provider, "member-search", containerId, trimmed],
+    queryFn: () => search({ provider, containerId: containerId ?? "", query: trimmed }).then((res) => res.members),
+    enabled: enabled && Boolean(containerId) && trimmed.length > 0,
+    staleTime: 60_000,
+  });
+}
+
+export function useIssueDetail(provider: ProviderId, id: string) {
+  const getDetail = useRpc(getIssueDetailRpc);
+  return useQuery({
+    queryKey: issueDetailKey(provider, id),
+    queryFn: () => getDetail({ provider, id }),
+    staleTime: 30_000,
+  });
+}
+
+interface IssuesPageData {
+  issues: IssueSummary[];
+  hasNextPage: boolean;
+  endCursor: string | null;
+  warning?: string | null;
+}
+
+/** Changes the status or assignees of an issue, patching cached detail and list pages immediately. */
+export function useUpdateIssue(provider: ProviderId) {
   const updateIssue = useRpc(updateIssueRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
-    mutationFn: (change: { issueId: string; stateId?: string; assigneeId?: string | null }) => updateIssue(change),
+    mutationFn: (change: {
+      issueId: string;
+      stateId?: string;
+      addAssigneeIds?: string[];
+      removeAssigneeIds?: string[];
+    }) => updateIssue({ provider, ...change }),
     onSuccess: async (updated, variables) => {
+      if (updated.warning) {
+        toast.show(updated.warning, { variant: "warning", durationMs: 5_000 });
+      }
+      const changedState = variables.stateId !== undefined;
+      const changedAssignees =
+        (variables.addAssigneeIds?.length ?? 0) > 0 || (variables.removeAssigneeIds?.length ?? 0) > 0;
+
       // A load that started before the change would put the old values back.
-      await queryClient.cancelQueries({ queryKey: issueDetailKey(variables.issueId) });
+      await queryClient.cancelQueries({ queryKey: issueDetailKey(provider, variables.issueId) });
       // Patch only the field this change sent, so a status change and an assignee change in flight do not overwrite each other.
-      queryClient.setQueryData<IssueDetail>(issueDetailKey(variables.issueId), (issue) =>
+      queryClient.setQueryData<IssueDetail>(issueDetailKey(provider, variables.issueId), (issue) =>
         issue
           ? {
               ...issue,
-              ...(variables.stateId !== undefined ? { state: updated.state } : {}),
-              ...(variables.assigneeId !== undefined ? { assignee: updated.assignee } : {}),
+              ...(changedState ? { state: updated.state } : {}),
+              ...(changedAssignees ? { assignees: updated.assignees } : {}),
             }
           : issue,
       );
-      void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
+
+      // Patch cached list pages immediately so GitHub's search index lag does not flash the old state.
+      queryClient.setQueriesData<InfiniteData<IssuesPageData>>({ queryKey: issuesKey(provider) }, (data) => {
+        if (!data) return data;
+        return {
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            issues: page.issues.map((issue) =>
+              issue.id === variables.issueId
+                ? {
+                    ...issue,
+                    ...(changedState ? { state: updated.state } : {}),
+                    ...(changedAssignees ? { assignees: updated.assignees } : {}),
+                  }
+                : issue,
+            ),
+          })),
+        };
+      });
+
+      const refreshLists = () => void queryClient.invalidateQueries({ queryKey: issuesKey(provider) });
+      const refreshDelayMs = PROVIDER_META[provider].listRefreshDelayMs;
+      if (refreshDelayMs > 0) {
+        setTimeout(refreshLists, refreshDelayMs);
+      } else {
+        refreshLists();
+      }
       // Every open detail, because a parent issue lists this one with its status and assignee.
-      void queryClient.invalidateQueries({ queryKey: DETAIL_KEY });
+      void queryClient.invalidateQueries({ queryKey: detailRootKey(provider) });
     },
     onError: (error) => toast.error(`Could not update the issue: ${errorMessage(error)}`),
   });
@@ -151,4 +258,13 @@ export function useAgentProfiles() {
     queryKey: [ROOT_KEY, "agent-profiles"],
     queryFn: async () => (await paseo.config.get()).config.agentProfiles ?? [],
   });
+}
+
+export function useDebounced(value: string, delay: number): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
 }

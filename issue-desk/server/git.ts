@@ -3,6 +3,10 @@ import type { LinkedPr, ProjectGitInfo } from "../shared/types.js";
 
 const GIT_TIMEOUT_MS = 5000;
 const LS_REMOTE_TIMEOUT_MS = 4000;
+const ORIGIN_CACHE_TTL_MS = 60_000;
+
+const originCache = new Map<string, { repo: string | null; expiresAt: number }>();
+const originInFlight = new Map<string, Promise<string | null>>();
 
 /** Runs git with argv (never a shell). Returns trimmed stdout, or null when git fails. */
 async function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string | null> {
@@ -28,9 +32,52 @@ export function parseGitHubRepoFromRemote(remoteUrl: string): string | null {
   return `${match[1]}/${match[2]}`.toLowerCase();
 }
 
-function pickLinkedPr(linkedPrs: readonly LinkedPr[], originRepo: string | null): LinkedPr | null {
-  if (!originRepo) return null;
-  const candidates = linkedPrs.filter((pr) => pr.repo?.toLowerCase() === originRepo);
+async function readOriginRepo(rootPath: string, useCache = true): Promise<string | null> {
+  if (useCache) {
+    const cached = originCache.get(rootPath);
+    if (cached && cached.expiresAt > Date.now()) return cached.repo;
+    const pending = originInFlight.get(rootPath);
+    if (pending) return pending;
+  }
+  const load = (async () => {
+    const originUrl = await git(rootPath, ["remote", "get-url", "origin"]);
+    const repo = originUrl ? parseGitHubRepoFromRemote(originUrl) : null;
+    if (useCache) {
+      originCache.set(rootPath, { repo, expiresAt: Date.now() + ORIGIN_CACHE_TTL_MS });
+    }
+    return repo;
+  })();
+  if (!useCache) return load;
+  const tracked = load.finally(() => {
+    if (originInFlight.get(rootPath) === tracked) originInFlight.delete(rootPath);
+  });
+  originInFlight.set(rootPath, tracked);
+  return tracked;
+}
+
+export async function discoverProjectGitHubRepos(
+  projects: readonly { id: string; rootPath: string }[],
+  options: { useCache?: boolean } = {},
+): Promise<{ projectId: string; repo: string }[]> {
+  const entries = await Promise.all(
+    projects.map(async (project) => {
+      const repo = await readOriginRepo(project.rootPath, options.useCache ?? true);
+      return repo ? { projectId: project.id, repo } : null;
+    }),
+  );
+  return entries.filter((entry): entry is { projectId: string; repo: string } => entry !== null);
+}
+
+function pickLinkedPr(
+  linkedPrs: readonly LinkedPr[],
+  originRepo: string | null,
+  canonicalRepo?: string | null,
+): LinkedPr | null {
+  const accepted = new Set(
+    [originRepo, canonicalRepo].map((r) => r?.trim().toLowerCase()).filter((r): r is string => Boolean(r)),
+  );
+  if (accepted.size === 0) return null;
+  const candidates = linkedPrs.filter((pr) => pr.repo !== null && accepted.has(pr.repo.toLowerCase()));
   const isClosed = (pr: LinkedPr) => ["merged", "closed"].includes(pr.status?.toLowerCase() ?? "");
   return candidates.find((pr) => !isClosed(pr)) ?? candidates[0] ?? null;
 }
@@ -39,8 +86,9 @@ export async function inspectProjectGit(input: {
   rootPath: string;
   branchName: string;
   linkedPrs: readonly LinkedPr[];
+  canonicalRepo?: string | null;
 }): Promise<ProjectGitInfo> {
-  const { rootPath, branchName, linkedPrs } = input;
+  const { rootPath, branchName, linkedPrs, canonicalRepo } = input;
   const notRepo: ProjectGitInfo = {
     isGitRepo: false,
     defaultBranch: null,
@@ -92,21 +140,35 @@ export async function inspectProjectGit(input: {
     originRepo,
     issueBranchLocal,
     issueBranchOrigin,
-    matchedPr: pickLinkedPr(linkedPrs, originRepo),
+    matchedPr: pickLinkedPr(linkedPrs, originRepo, canonicalRepo),
   };
 }
 
-export async function matchProjectsToPrs(input: {
+export async function matchProjectsToRepos(input: {
   prRepos: readonly string[];
+  issueRepo: string | null;
   projects: readonly { id: string; rootPath: string }[];
-}): Promise<{ matchedProjectIds: string[] }> {
-  const wanted = new Set(input.prRepos.map((repo) => repo.trim().toLowerCase()).filter(Boolean));
-  const matches = await Promise.all(
-    input.projects.map(async (project) => {
-      const originUrl = await git(project.rootPath, ["remote", "get-url", "origin"]);
-      const repo = originUrl ? parseGitHubRepoFromRemote(originUrl) : null;
-      return repo !== null && wanted.has(repo) ? project.id : null;
-    }),
-  );
-  return { matchedProjectIds: matches.filter((id): id is string => id !== null) };
+  /** Optional map of lowercased local origin -> canonical owner/repo (handles renames and forks). */
+  originToCanonical?: Readonly<Record<string, string>>;
+}): Promise<{ prMatchedProjectIds: string[]; issueRepoMatchedProjectIds: string[] }> {
+  const wantedPrs = new Set(input.prRepos.map((repo) => repo.trim().toLowerCase()).filter(Boolean));
+  const wantedIssue = input.issueRepo?.trim().toLowerCase() || null;
+  const canonicalMap = input.originToCanonical ?? {};
+
+  const discovered = await discoverProjectGitHubRepos(input.projects);
+  const prMatchedProjectIds: string[] = [];
+  const issueRepoMatchedProjectIds: string[] = [];
+
+  for (const entry of discovered) {
+    const origin = entry.repo.toLowerCase();
+    const canonical = canonicalMap[origin]?.toLowerCase() ?? origin;
+    if (wantedPrs.has(origin) || wantedPrs.has(canonical)) {
+      prMatchedProjectIds.push(entry.projectId);
+    }
+    if (wantedIssue && (origin === wantedIssue || canonical === wantedIssue)) {
+      issueRepoMatchedProjectIds.push(entry.projectId);
+    }
+  }
+
+  return { prMatchedProjectIds, issueRepoMatchedProjectIds };
 }

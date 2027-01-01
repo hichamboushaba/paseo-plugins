@@ -1,25 +1,23 @@
 import type {
-  AssigneeScope,
-  CatalogCycle,
   CatalogLabel,
+  CatalogPeriod,
+  ContainerFacets,
   FilterCatalog,
   IssueComment,
+  IssueContainer,
   IssueDetail,
   IssueLabel,
   IssuePerson,
   IssueProject,
   IssueRef,
   IssueRelation,
-  IssueCycle,
   IssueState,
   IssueSummary,
-  IssueTeam,
   LinkedPr,
-  SortField,
-  TeamFacets,
 } from "../shared/types.js";
 import { CLOSED_STATE_TYPES, isClosedState, normalizeStateType, STATE_TYPE_ORDER } from "../shared/types.js";
 import { sortIssues } from "../shared/sort.js";
+import { timeoutSignal, type IssueListFilters, type IssueUpdateInput, type IssueUpdateResult } from "./providers/types.js";
 
 const LINEAR_ENDPOINT = "https://api.linear.app/graphql";
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -29,10 +27,6 @@ const CATALOG_TEAM_PAGE_SIZE = 100;
 const CATALOG_TEAM_MAX_PAGES = 20;
 const CATALOG_LABEL_PAGE_SIZE = 250;
 const CATALOG_LABEL_MAX_PAGES = 12;
-
-// @types/node 22 does not declare AbortSignal.timeout under this tsconfig's lib, but Node 22 provides it.
-const timeoutSignal = (ms: number): AbortSignal =>
-  (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(ms);
 
 export interface LinearOptions {
   fetch?: typeof fetch;
@@ -47,17 +41,6 @@ export class LinearApiError extends Error {
     this.name = "LinearApiError";
     this.status = status;
   }
-}
-
-export interface IssueListFilters {
-  assigneeScope: AssigneeScope;
-  search: string;
-  teamId: string | null;
-  cycleFilter: string;
-  labelName: string | null;
-  includeClosed: boolean;
-  sortField: SortField;
-  after: string | null;
 }
 
 interface Connection<T> {
@@ -75,6 +58,18 @@ interface RawState {
   type: string;
   color: string;
   position: number;
+}
+
+interface RawTeam {
+  id: string;
+  key: string;
+  name: string;
+}
+
+interface RawCycle {
+  id: string;
+  number: number;
+  name: string | null;
 }
 
 interface RawMember {
@@ -111,10 +106,10 @@ interface RawIssueBase {
   updatedAt: string;
   createdAt: string;
   state: RawState;
-  team: IssueTeam;
+  team: RawTeam;
   assignee: IssuePerson | null;
   project: IssueProject | null;
-  cycle: IssueCycle | null;
+  cycle: RawCycle | null;
   labels: Connection<IssueLabel>;
   attachments: Connection<RawAttachment>;
 }
@@ -312,6 +307,10 @@ export function parseGitHubPrUrl(url: string): { repo: string; number: number } 
   return { repo: `${match[1]}/${match[2]}`, number: Number(match[3]) };
 }
 
+function formatCycleLabel(cycle: { name: string | null; number: number }): string {
+  return cycle.name?.trim() || `Cycle ${cycle.number}`;
+}
+
 function linkedPrsFrom(attachments: readonly RawAttachment[]): LinkedPr[] {
   const seen = new Set<string>();
   const prs: LinkedPr[] = [];
@@ -334,6 +333,7 @@ function linkedPrsFrom(attachments: readonly RawAttachment[]): LinkedPr[] {
 
 function toSummary(raw: RawIssueBase): IssueSummary {
   return {
+    provider: "linear",
     id: raw.id,
     identifier: raw.identifier,
     title: raw.title,
@@ -345,12 +345,14 @@ function toSummary(raw: RawIssueBase): IssueSummary {
     updatedAt: raw.updatedAt,
     createdAt: raw.createdAt,
     state: { ...raw.state, type: normalizeStateType(raw.state.type) },
-    team: raw.team,
-    assignee: raw.assignee,
+    container: { id: raw.team.id, key: raw.team.key, name: raw.team.name },
+    assignees: raw.assignee ? [raw.assignee] : [],
     project: raw.project,
-    cycle: raw.cycle,
+    period: raw.cycle ? { id: raw.cycle.id, label: formatCycleLabel(raw.cycle) } : null,
     labels: raw.labels.nodes,
     linkedPrs: linkedPrsFrom(raw.attachments.nodes),
+    canChangeState: true,
+    canAssign: true,
   };
 }
 
@@ -384,14 +386,18 @@ function parseIdentifier(search: string): { teamKey: string; number: number } | 
   return { teamKey: match[1], number };
 }
 
-function cycleClause(cycleFilter: string): Record<string, unknown> | null {
-  const value = cycleFilter.trim();
+function cycleClause(periodFilter: string): Record<string, unknown> | null {
+  const value = periodFilter.trim();
   if (!value || value === "any") return null;
   if (value === "current") return { isActive: { eq: true } };
   if (value === "next") return { isNext: { eq: true } };
   if (value === "previous") return { isPrevious: { eq: true } };
   if (value === "none") return { null: true };
-  const id = value.startsWith("cycle:") ? value.slice("cycle:".length) : value;
+  const id = value.startsWith("period:")
+    ? value.slice("period:".length)
+    : value.startsWith("cycle:")
+      ? value.slice("cycle:".length)
+      : value;
   return id ? { id: { eq: id } } : null;
 }
 
@@ -415,10 +421,10 @@ function buildIssueFilter(filters: IssueListFilters): Record<string, unknown> {
   if (filters.assigneeScope === "mine") filter.assignee = { isMe: { eq: true } };
   if (filters.assigneeScope === "unassigned") filter.assignee = { null: true };
   if (!filters.includeClosed) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
-  if (filters.teamId) filter.team = { id: { eq: filters.teamId } };
+  if (filters.containerId) filter.team = { id: { eq: filters.containerId } };
   // Linear keeps a copy of each label per team, so the name matches the label in every team.
   if (filters.labelName) filter.labels = { some: { name: { eq: filters.labelName } } };
-  const cycle = cycleClause(filters.cycleFilter);
+  const cycle = cycleClause(filters.periodFilter);
   if (cycle) filter.cycle = cycle;
   if (search) {
     filter.or = [{ title: { containsIgnoreCase: search } }, { description: { containsIgnoreCase: search } }];
@@ -432,7 +438,6 @@ export async function fetchViewer(apiKey: string, options: LinearOptions = {}): 
   return { id, name, displayName };
 }
 
-type RawCycle = Omit<CatalogCycle, "teamId">;
 type Page<T> = Connection<T> & { pageInfo: PageInfo };
 interface RawCatalogLabel {
   id: string;
@@ -447,7 +452,7 @@ function toCatalogLabel(label: RawCatalogLabel): CatalogLabel {
     id: label.id,
     name: label.name,
     color: label.color,
-    teamId: label.team?.id ?? null,
+    containerId: label.team?.id ?? null,
     groupName: label.parent?.name ?? null,
   };
 }
@@ -485,11 +490,11 @@ function fetchIssueLabels(
 
 export async function fetchCatalog(apiKey: string, options: LinearOptions = {}): Promise<FilterCatalog> {
   const viewerPromise = request<{
-    viewer: IssuePerson & { teamMemberships: Connection<{ team: IssueTeam & { cycles: Connection<RawCycle> } }> };
+    viewer: IssuePerson & { teamMemberships: Connection<{ team: RawTeam & { cycles: Connection<RawCycle> } }> };
   }>(apiKey, CATALOG_VIEWER_QUERY, {}, options);
   const teamsPromise = readAllPages(
     (after) =>
-      request<{ teams: Page<IssueTeam> }>(apiKey, CATALOG_TEAMS_QUERY, { after }, options).then((data) => data.teams),
+      request<{ teams: Page<RawTeam> }>(apiKey, CATALOG_TEAMS_QUERY, { after }, options).then((data) => data.teams),
     CATALOG_TEAM_MAX_PAGES,
   );
   const workspaceLabelsPromise = fetchIssueLabels(apiKey, { team: { null: true }, isGroup: { eq: false } }, options);
@@ -510,20 +515,28 @@ export async function fetchCatalog(apiKey: string, options: LinearOptions = {}):
   const memberTeams = viewerData.viewer.teamMemberships.nodes.map((membership) => membership.team);
 
   // A member team is always listed, even if it fell outside the paged team list.
-  const teamsById = new Map<string, IssueTeam>();
-  for (const team of teamNodes) teamsById.set(team.id, { id: team.id, key: team.key, name: team.name, isMember: false });
-  for (const team of memberTeams) teamsById.set(team.id, { id: team.id, key: team.key, name: team.name, isMember: true });
-  const teams = [...teamsById.values()].sort(
-    (a, b) => (a.isMember ? 0 : 1) - (b.isMember ? 0 : 1) || a.name.localeCompare(b.name),
+  const containersById = new Map<string, IssueContainer>();
+  for (const team of teamNodes) {
+    containersById.set(team.id, { id: team.id, key: team.key, name: team.name, isPreferred: false });
+  }
+  for (const team of memberTeams) {
+    containersById.set(team.id, { id: team.id, key: team.key, name: team.name, isPreferred: true });
+  }
+  const containers = [...containersById.values()].sort(
+    (a, b) => (a.isPreferred ? 0 : 1) - (b.isPreferred ? 0 : 1) || a.name.localeCompare(b.name),
   );
 
-  const cycles: CatalogCycle[] = memberTeams.flatMap((team) =>
-    team.cycles.nodes.map((cycle) => ({ ...cycle, teamId: team.id })),
+  const periods: CatalogPeriod[] = memberTeams.flatMap((team) =>
+    team.cycles.nodes.map((cycle) => ({
+      id: cycle.id,
+      containerId: team.id,
+      label: formatCycleLabel(cycle),
+    })),
   );
   const labelsById = new Map<string, RawCatalogLabel>();
   for (const label of [...workspaceLabelNodes, ...memberLabelNodes]) labelsById.set(label.id, label);
   const labels = [...labelsById.values()].map(toCatalogLabel).sort((a, b) => a.name.localeCompare(b.name));
-  return { viewer: { id, name, displayName }, teams, cycles, labels };
+  return { viewer: { id, name, displayName }, containers, periods, labels };
 }
 
 /**
@@ -534,7 +547,7 @@ export async function fetchTeamFacets(
   apiKey: string,
   teamId: string,
   options: LinearOptions = {},
-): Promise<TeamFacets> {
+): Promise<ContainerFacets> {
   const facetsPromise = request<{
     team: {
       id: string;
@@ -563,22 +576,30 @@ export async function fetchTeamFacets(
   const members = [...membersById.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
-    cycles: team.cycles.nodes.map((cycle) => ({ ...cycle, teamId })),
+    periods: team.cycles.nodes.map((cycle) => ({
+      id: cycle.id,
+      containerId: teamId,
+      label: formatCycleLabel(cycle),
+    })),
     labels: labelNodes.map(toCatalogLabel).sort((a, b) => a.name.localeCompare(b.name)),
     states,
     members,
   };
 }
 
-/** Sets a new workflow state and/or assignee. Pass `assigneeId: null` to unassign. */
+/** Sets a new workflow state and/or assignee using delta inputs (Linear holds at most one assignee). */
 export async function updateIssue(
   apiKey: string,
-  input: { issueId: string; stateId?: string; assigneeId?: string | null },
+  input: IssueUpdateInput,
   options: LinearOptions = {},
-): Promise<{ id: string; state: IssueState; assignee: IssuePerson | null }> {
+): Promise<IssueUpdateResult> {
   const update: Record<string, unknown> = {};
   if (input.stateId !== undefined) update.stateId = input.stateId;
-  if (input.assigneeId !== undefined) update.assigneeId = input.assigneeId;
+  if (input.addAssigneeIds && input.addAssigneeIds.length > 0) {
+    update.assigneeId = input.addAssigneeIds[0];
+  } else if (input.removeAssigneeIds && input.removeAssigneeIds.length > 0) {
+    update.assigneeId = null;
+  }
 
   const data = await request<{
     issueUpdate: {
@@ -592,7 +613,7 @@ export async function updateIssue(
   return {
     id: issue.id,
     state: { ...issue.state, type: normalizeStateType(issue.state.type) },
-    assignee: issue.assignee,
+    assignees: issue.assignee ? [issue.assignee] : [],
   };
 }
 

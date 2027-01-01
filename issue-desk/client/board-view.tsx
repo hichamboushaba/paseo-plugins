@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { groupIssuesByState, type StateGroup } from "./helpers.js";
 import { type IssueCollectionProps, LoadMore } from "./list-view.js";
-import { Badge, IssueCard, type PluginTheme, sizes, StateDot } from "./ui.js";
+import { IssueCard, type PluginTheme, sizes, StateDot } from "./ui.js";
 
 const COLUMN_WIDTH = 296;
 
@@ -19,7 +19,9 @@ function ColumnTitle({ theme, group }: { theme: PluginTheme; group: StateGroup }
       >
         {group.state.name}
       </Text>
-      <Badge theme={theme} label={String(group.issues.length)} />
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: sz.sm, fontVariant: ["tabular-nums"] }}>
+        {group.issues.length}
+      </Text>
     </>
   );
 }
@@ -91,11 +93,11 @@ export function IssueBoardView({
       <ScrollView
         horizontal
         style={{ flex: 1, minHeight: 0 }}
-        contentContainerStyle={{ gap: 12, height: "100%", paddingHorizontal: 16, paddingTop: 14 }}
+        contentContainerStyle={{ gap: 12, height: "100%", paddingHorizontal: 16, paddingTop: 12 }}
       >
         {groups.map((group) => (
           <View key={group.key} style={{ width: COLUMN_WIDTH, height: "100%", minHeight: 0 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 10 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingHorizontal: 4, marginBottom: 8 }}>
               <ColumnTitle theme={theme} group={group} />
             </View>
             <ScrollView

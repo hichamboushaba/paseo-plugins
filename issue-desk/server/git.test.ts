@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { LinkedPr } from "../shared/types.js";
-import { inspectProjectGit, matchProjectsToPrs, parseGitHubRepoFromRemote } from "./git.js";
+import {
+  discoverProjectGitHubRepos,
+  inspectProjectGit,
+  matchProjectsToRepos,
+  parseGitHubRepoFromRemote,
+} from "./git.js";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
@@ -155,9 +160,25 @@ describe("inspectProjectGit", () => {
     assert.equal(info.issueBranchOrigin, false);
     assert.deepEqual(info.branches, ["main"]);
   });
+
+  it("matches a linked PR against the resolved canonical repo when origin is renamed or forked", async () => {
+    const repo = path.join(root, "forked");
+    await makeRepo(repo);
+    git(repo, "remote", "add", "origin", "git@github.com:facebook/react.git");
+
+    const info = await inspectProjectGit({
+      rootPath: repo,
+      branchName: "",
+      canonicalRepo: "react/react",
+      linkedPrs: [pr({ id: "pr-canonical", number: 77, repo: "react/react", status: "open" })],
+    });
+
+    assert.equal(info.originRepo, "facebook/react");
+    assert.equal(info.matchedPr?.number, 77);
+  });
 });
 
-describe("matchProjectsToPrs", () => {
+describe("discoverProjectGitHubRepos & matchProjectsToRepos", () => {
   let root: string;
 
   before(async () => {
@@ -178,15 +199,34 @@ describe("matchProjectsToPrs", () => {
     git(web, "remote", "add", "origin", "git@github.com:Acme/Web.git");
     git(api, "remote", "add", "origin", "https://github.com/acme/api.git");
 
-    const result = await matchProjectsToPrs({
-      prRepos: ["acme/web", "ACME/API", "acme/unrelated"],
-      projects: [
-        { id: "p-web", rootPath: web },
-        { id: "p-api", rootPath: api },
-        { id: "p-plain", rootPath: plain },
-      ],
-    });
+    const projects = [
+      { id: "p-web", rootPath: web },
+      { id: "p-api", rootPath: api },
+      { id: "p-plain", rootPath: plain },
+    ];
 
-    assert.deepEqual(result, { matchedProjectIds: ["p-web", "p-api"] });
+    assert.deepEqual(await discoverProjectGitHubRepos(projects, { useCache: false }), [
+      { projectId: "p-web", repo: "acme/web" },
+      { projectId: "p-api", repo: "acme/api" },
+    ]);
+
+    const prOnly = await matchProjectsToRepos({
+      prRepos: ["acme/web", "ACME/API", "acme/unrelated"],
+      issueRepo: null,
+      projects,
+    });
+    assert.deepEqual(prOnly, { prMatchedProjectIds: ["p-web", "p-api"], issueRepoMatchedProjectIds: [] });
+
+    // Matches a forked/renamed local remote to its canonical upstream repo.
+    const forkMatch = await matchProjectsToRepos({
+      prRepos: ["acme/web"],
+      issueRepo: "upstream/api",
+      projects,
+      originToCanonical: { "acme/api": "upstream/api" },
+    });
+    assert.deepEqual(forkMatch, {
+      prMatchedProjectIds: ["p-web"],
+      issueRepoMatchedProjectIds: ["p-api"],
+    });
   });
 });
