@@ -1,6 +1,6 @@
 {
   "name": "paseo-changes-plus",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The Changes tab, upgraded with a folder sidebar, multi-line selection, commit-safe anchors, and inline AI threads.",
   "keywords": [
     "paseo",

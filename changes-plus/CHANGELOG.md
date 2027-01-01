@@ -2,7 +2,7 @@
 
 Versions match the npm package and the `changes-plus/v<version>` tags.
 
-## Unreleased
+## 0.1.1 - 2027-01-01
 
 ### Fixed
 
