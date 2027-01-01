@@ -2,6 +2,20 @@
 
 Versions match the npm package and the `changes-plus/v<version>` tags.
 
+## Unreleased
+
+### Added
+
+- Resizable file sidebar on desktop and web (both docked and overlay modes, 180–640px, double-click or keyboard reset, persisted in tab state and `localStorage`), plus full-path hover tooltips on file and folder rows.
+- Model and thinking-level chips (with provider icons) in the thread composer and headers, with new threads inheriting the selected main chat's thinking level.
+- Collapsible thinking traces for reasoning entries, grouped and expandable tool-call cards with detailed command/output/diff/error drawers, inline timeline error and notice cards, animated loading indicators, a **Copy** button on completed assistant replies, and a one-click **Full chat** header button.
+
+### Changed
+
+- Folder rows in the file tree now show open thread counts only while collapsed, avoiding repeated badges across open ancestor folders.
+- Thread **Edit** mode now defaults to Auto mode when the provider supports it (falling back to Accept Edits) and clears Ask-mode permission restrictions when creating or switching into Edit mode.
+- Threads linked to a main chat now set Paseo's native `parent` alongside `background: true` so plugins such as Account Profiles inherit overridden or switched chat profiles automatically, while archived thread agents remain idle and resumable.
+
 ## 0.1.1 - 2027-01-01
 
 ### Fixed
