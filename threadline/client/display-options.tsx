@@ -171,7 +171,7 @@ function SegmentedRow<T extends string>({
                 {
                   minHeight: compact ? 32 : 28,
                   opacity: disabled ? 0.5 : 1,
-                  backgroundColor: active ? extraColors(theme).surface3 : undefined,
+                  backgroundColor: active ? extraColors(theme).segmentThumb : undefined,
                   borderColor: active ? theme.colors.border : "transparent",
                 },
               ]}
